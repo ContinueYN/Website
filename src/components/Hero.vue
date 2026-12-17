@@ -2,7 +2,8 @@
   <section id="home" class="hero">
 
     <div class="container">
-      <div class="hero-content">
+      <div class="hero-card-slot" ref="slotRef">
+      <div class="hero-content" ref="cardRef">
         <div class="hero-text">
           <h1 class="hero-title fade-in-up">
             <span class="hello-line">HELLO, I'M</span>
@@ -91,6 +92,10 @@
           </div>
         </div>
       </div>
+      <!-- 碎裂层：玻璃底板（模糊+投影，随进度淡出）/ 碎片克隆 -->
+      <div class="card-ghost" ref="ghostRef" aria-hidden="true"></div>
+      <div class="shatter-layer" ref="shatterRef" aria-hidden="true"></div>
+      </div>
     </div>
   </section>
 </template>
@@ -98,6 +103,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import backgroundMusic from '@/assets/audio/background-music.mp3'
+import { buildShards, separation, shardOpacity, smoothstep } from '@/utils/heroShatter'
 
 const waveCanvas = ref(null)
 const avatarElement = ref(null)
@@ -170,6 +176,241 @@ function calligraphyLoop() {
   drawRafId = requestAnimationFrame(calligraphyLoop)
 }
 // ---------- 书法描边动画结束 ----------
+
+// ---------- 卡片碎裂（滚动驱动，可逆） ----------
+// 进度 p = scrollY / 终点，全部属性都是 p 的纯函数 → 上下滚天然可逆。
+// p=0      完整卡片
+// p>0      卡片换成碎片克隆，沿裂缝分离、旋转，p≥fadeStart 起淡出；
+//          p=1 时整层隐藏（卡片滚出视野前完全消失）
+const cardRef = ref(null)
+const slotRef = ref(null)
+const ghostRef = ref(null)
+const shatterRef = ref(null)
+
+const SHATTER_TAU = 0.1 // 进度平滑时间常数（秒）：够小，快速滚动时碎片不会拖到卡片滚出视野之后
+let shatterRafId = 0
+let shatterP = 0
+let shatterLastT = 0
+let shatterEndPx = 1
+let shatterPhase = -1
+let shatterGeos = []
+let shardEls = []
+let cardObserver = null
+let rebuildTimer = 0
+const shatterEnabled =
+  typeof window !== 'undefined' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const svgEl = (tag, attrs) => {
+  const el = document.createElementNS(SVG_NS, tag)
+  for (const k in attrs) el.setAttribute(k, attrs[k])
+  return el
+}
+
+// 克隆体里的 id 会重复（渐变定义等），改名并同步改写 url(#id) 引用
+function dedupeIds(root, i) {
+  const map = new Map()
+  root.querySelectorAll('[id]').forEach((el) => {
+    const nid = `${el.id}-s${i}`
+    map.set(el.id, nid)
+    el.id = nid
+  })
+  if (!map.size) return
+  root.querySelectorAll('*').forEach((el) => {
+    for (const attr of [...el.attributes]) {
+      if (!attr.value.includes('url(#')) continue
+      let v = attr.value
+      map.forEach((nid, oid) => {
+        v = v.split(`url(#${oid})`).join(`url(#${nid})`)
+      })
+      if (v !== attr.value) el.setAttribute(attr.name, v)
+    }
+  })
+}
+
+function buildShatter() {
+  const card = cardRef.value
+  const slot = slotRef.value
+  const layer = shatterRef.value
+  const ghost = ghostRef.value
+  if (!shatterEnabled || !card || !slot || !layer || !ghost) return
+  const w = card.offsetWidth
+  const h = card.offsetHeight
+  if (!w || !h) return
+  const left = card.offsetLeft
+  const top = card.offsetTop
+  for (const el of [ghost, layer]) {
+    el.style.left = `${left}px`
+    el.style.top = `${top}px`
+    el.style.width = `${w}px`
+    el.style.height = `${h}px`
+  }
+
+  // 终点：卡片底边还留在视口内 15vh 时 p 必须到 1
+  shatterEndPx = Math.max(
+    1,
+    card.getBoundingClientRect().bottom + window.scrollY - window.innerHeight * 0.15,
+  )
+
+  // ---- 碎片：每块 = 卡片克隆 + clip-path ----
+  layer.textContent = ''
+  shatterGeos = buildShards(w, h)
+  shardEls = shatterGeos.map((g, i) => {
+    const wrap = document.createElement('div')
+    wrap.className = 'shard'
+    wrap.style.transformOrigin = `${g.cx.toFixed(1)}px ${g.cy.toFixed(1)}px`
+    const clone = card.cloneNode(true)
+    clone.classList.add('is-shard')
+    clone.style.clipPath = g.clip
+    clone.style.webkitClipPath = g.clip
+    clone.style.width = `${w}px`
+    clone.style.height = `${h}px`
+    dedupeIds(clone, i)
+    clone.querySelectorAll('.fade-in-up').forEach((el) => {
+      el.classList.add('is-visible')
+      el.style.animation = 'none'
+      el.style.opacity = '1'
+      el.style.transform = 'none'
+    })
+    wrap.appendChild(clone)
+    // 断面高光：只描裂缝边（不含卡片外缘），跟着碎片一起动
+    const edges = svgEl('svg', {
+      class: 'shard-edges',
+      viewBox: `0 0 ${w} ${h}`,
+      width: w,
+      height: h,
+    })
+    edges.appendChild(svgEl('path', { class: 'edge-glow', d: g.crack }))
+    edges.appendChild(svgEl('path', { class: 'edge-line', d: g.crack }))
+    wrap.appendChild(edges)
+    layer.appendChild(wrap)
+    const canvas = clone.querySelector('canvas')
+    return {
+      wrap,
+      ctx: canvas ? canvas.getContext('2d') : null,
+      host: clone.querySelector('.swing-volume'),
+      cap: clone.querySelector('.swing-capsule'),
+      lines: clone.querySelectorAll('.swing-line'),
+      docks: clone.querySelectorAll('.swing-dock'),
+      paths: clone.querySelectorAll('.animated-svg path'),
+      drawn: false,
+    }
+  })
+
+  shatterPhase = -1
+  applyShatter(shatterP)
+}
+
+// 换成碎片的瞬间，把真实卡片上还在跑的伪元素动画（流光 / 虚线光环）定格到碎片上，避免跳变
+function freezePseudo() {
+  const card = cardRef.value
+  const layer = shatterRef.value
+  if (!card || !layer) return
+  const sheen = getComputedStyle(card, '::before').backgroundPosition
+  if (sheen) layer.style.setProperty('--sheen', sheen)
+  const ring = card.querySelector('.avatar-wrapper')
+  if (ring) {
+    const t = getComputedStyle(ring, '::before').transform
+    if (t && t !== 'none') layer.style.setProperty('--spin', t)
+  }
+}
+
+// 碎片可见期间，把真实卡片里的动态内容同步进克隆体（声波画布 / 摆锤 / 书法进度）
+function syncShardContent() {
+  const srcCanvas = waveCanvas.value
+  const srcHost = swingHost.value
+  const srcCap = capsuleRef.value
+  const srcLines = [lineLRef.value, lineRRef.value]
+  const srcDocks = [dockLRef.value, dockRRef.value]
+  const playing = animationId !== null
+  for (const s of shardEls) {
+    if (s.ctx && srcCanvas && (playing || s.drawn)) {
+      s.ctx.clearRect(0, 0, srcCanvas.width, srcCanvas.height)
+      s.ctx.drawImage(srcCanvas, 0, 0)
+      s.drawn = playing
+    }
+    if (srcHost && s.host) s.host.className = srcHost.className
+    if (srcCap && s.cap) {
+      s.cap.className = srcCap.className
+      s.cap.style.transform = srcCap.style.transform
+      s.cap.style.setProperty('--vol', srcCap.style.getPropertyValue('--vol'))
+    }
+    for (let i = 0; i < 2; i++) {
+      const a = srcLines[i]
+      const b = s.lines[i]
+      if (a && b) {
+        for (const k of ['x1', 'y1', 'x2', 'y2']) b.setAttribute(k, a.getAttribute(k))
+      }
+      const da = srcDocks[i]
+      const db = s.docks[i]
+      if (da && db) {
+        // 胶囊仓是 SVG <g>，className 只读，必须走 setAttribute
+        db.setAttribute('class', da.getAttribute('class') || '')
+        db.style.opacity = da.style.opacity
+        const pa = da.querySelectorAll('path')
+        const pb = db.querySelectorAll('path')
+        for (let k = 0; k < pa.length; k++) pb[k]?.setAttribute('d', pa[k].getAttribute('d'))
+      }
+    }
+    for (let i = 0; i < strokePaths.length; i++) {
+      const b = s.paths[i]
+      if (!b) continue
+      b.style.strokeDashoffset = strokePaths[i].el.style.strokeDashoffset
+      b.style.fillOpacity = strokePaths[i].el.style.fillOpacity
+    }
+  }
+}
+
+function applyShatter(p) {
+  const card = cardRef.value
+  const layer = shatterRef.value
+  const ghost = ghostRef.value
+  if (!shatterEnabled || !card || !layer || !ghost) return
+
+  const broken = p > 0
+  if (broken && shatterPhase !== 1) freezePseudo()
+  shatterPhase = broken ? 1 : 0
+
+  const sep = separation(p)
+  const op = shardOpacity(p)
+  const gone = broken && op <= 0 // p=1：碎片必须完全消失
+  const show = broken && !gone
+
+  card.style.visibility = broken ? 'hidden' : ''
+  layer.style.visibility = show ? 'visible' : 'hidden'
+  ghost.style.visibility = show ? 'visible' : 'hidden'
+  if (!show) return
+
+  ghost.style.opacity = `${1 - smoothstep(clamp01(p / 0.4))}`
+  // 断面高光随裂缝张开渐显（p=0 时不画，避免完整卡片上凭空出现线条）
+  layer.style.setProperty('--edge', smoothstep(clamp01(p / 0.12)).toFixed(3))
+  shardEls.forEach((s, i) => {
+    const geo = shatterGeos[i]
+    s.wrap.style.transform = `translate3d(${(geo.dx * sep).toFixed(2)}px, ${(geo.dy * sep).toFixed(2)}px, 0) rotate(${(geo.rot * sep).toFixed(2)}deg)`
+    s.wrap.style.opacity = `${op}`
+  })
+  syncShardContent()
+}
+
+function shatterLoop() {
+  // 先排下一帧再渲染：单帧出错也不会让循环死掉（卡片再也回不来）
+  shatterRafId = requestAnimationFrame(shatterLoop)
+  const now = performance.now()
+  const dt = Math.min(Math.max((now - shatterLastT) / 1000, 0), 0.1)
+  shatterLastT = now
+  let target = window.scrollY / shatterEndPx
+  if (!Number.isFinite(target)) target = 0
+  target = clamp01(target)
+  if (target >= 1) {
+    // 滚过终点立刻归零：平滑尾巴会拖到卡片滚出视野之后
+    shatterP = 1
+  } else {
+    shatterP += (target - shatterP) * (1 - Math.exp(-dt / SHATTER_TAU))
+    if (Math.abs(target - shatterP) < 0.0005) shatterP = target
+  }
+  applyShatter(shatterP)
+}
+// ---------- 卡片碎裂结束 ----------
 let audioContext = null
 let analyser = null
 let source = null
@@ -202,6 +443,18 @@ onMounted(() => {
   checkTheme()
   resizeCanvas()
   window.addEventListener('resize', resizeCanvas)
+
+  // 卡片碎裂：先建好碎片克隆与红线，再启动滚动循环；卡片尺寸变化时重建
+  buildShatter()
+  shatterLastT = performance.now()
+  shatterRafId = requestAnimationFrame(shatterLoop)
+  if (window.ResizeObserver && cardRef.value) {
+    cardObserver = new ResizeObserver(() => {
+      clearTimeout(rebuildTimer)
+      rebuildTimer = setTimeout(buildShatter, 120)
+    })
+    cardObserver.observe(cardRef.value)
+  }
 
   // 书法描边：mounted 同步置初始 offset（避免首帧闪现完整字形），再启动绘制循环；
   // 起笔时刻由 updateCalligraphy 检测遮罩卸载后决定
@@ -673,6 +926,15 @@ const resizeCanvas = () => {
 onBeforeUnmount(() => {
   if (drawRafId) {
     cancelAnimationFrame(drawRafId)
+  }
+
+  if (shatterRafId) {
+    cancelAnimationFrame(shatterRafId)
+  }
+  clearTimeout(rebuildTimer)
+  if (cardObserver) {
+    cardObserver.disconnect()
+    cardObserver = null
   }
 
   if (swingRafId) {
@@ -1377,7 +1639,114 @@ const scrollToSection = (sectionId) => {
   color: #97b9f2;
 }
 
+/* ---------- 卡片碎裂 ---------- */
+.hero-card-slot {
+  position: relative;
+}
+
+/* 玻璃底板：只留模糊与投影，碎片分离时整体淡出（碎片自身不再各做一次背景模糊） */
+.hero-card-slot :deep(.card-ghost) {
+  position: absolute;
+  z-index: 2;
+  border-radius: 36px;
+  box-shadow: 0 24px 70px rgba(31, 45, 61, 0.18);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.dark .hero-card-slot :deep(.card-ghost) {
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+}
+
+.hero-card-slot :deep(.shatter-layer) {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.hero-card-slot :deep(.shard) {
+  position: absolute;
+  inset: 0;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+/* 断面高光：只描裂缝边（不含卡片外缘），跟着碎片一起动；强度由 --edge 控制 */
+.hero-card-slot :deep(.shard-edges) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+  opacity: var(--edge, 0);
+}
+
+.hero-card-slot :deep(.edge-glow) {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.34);
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hero-card-slot :deep(.edge-line) {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.92);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dark .hero-card-slot :deep(.edge-glow) {
+  stroke: rgba(255, 255, 255, 0.2);
+}
+
+.dark .hero-card-slot :deep(.edge-line) {
+  stroke: rgba(255, 255, 255, 0.7);
+}
+
+.hero-card-slot :deep(.hero-content.is-shard) {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0;
+  max-width: none;
+  box-sizing: border-box;
+  overflow: visible;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* 克隆体不重跑入场与循环动画：入场定格终态，流光 / 光环取真实卡片换片瞬间的值 */
+.hero-card-slot :deep(.hero-content.is-shard .fade-in-up) {
+  animation: none;
+  opacity: 1;
+  transform: none;
+}
+
+.hero-card-slot :deep(.hero-content.is-shard::before) {
+  animation: none;
+  background-position: var(--sheen, 130% 0);
+}
+
+.hero-card-slot :deep(.hero-content.is-shard .avatar-wrapper::before) {
+  animation: none;
+  transform: var(--spin, none);
+}
+
+.hero-card-slot :deep(.hero-content.is-shard .wave-canvas) {
+  filter: none;
+}
+
 @media (max-width: 968px) {
+  .hero-card-slot :deep(.card-ghost) {
+    border-radius: 28px;
+  }
+
   .hero-content {
     grid-template-columns: 1fr;
     gap: 2rem;
@@ -1440,6 +1809,10 @@ const scrollToSection = (sectionId) => {
   .hero-content {
     gap: 3rem;
     padding: 1.5rem 1rem;
+    border-radius: 24px;
+  }
+
+  .hero-card-slot :deep(.card-ghost) {
     border-radius: 24px;
   }
   

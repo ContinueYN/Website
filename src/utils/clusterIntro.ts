@@ -24,7 +24,6 @@ import {
   positionLocal,
   float,
   mx_noise_float,
-  time,
   vec3,
   normalWorld,
   positionWorld,
@@ -143,13 +142,19 @@ export async function createClusterIntro(
   const flattenMix = uniform(0)
 
   // 悬停衰减函数：世界坐标点到 hoverPointWS 的距离 → [0,1]
+  // （用「1 - smoothstep(近, 远)」而不是反向的 smoothstep(远, 近)：后者在 WGSL/GLSL 里属未定义行为）
   const hoverEffectFn = Fn(([p]: [unknown]) => {
-    return distance(p, hoverPointWS).clamp(0, 1).smoothstep(0.8, 0.2).mul(effectStrength)
+    return float(1)
+      .sub(distance(p, hoverPointWS).clamp(0, 1).smoothstep(0.2, 0.8))
+      .mul(effectStrength)
   })
 
   // ---------- 内球材质：不可见，仅作拾取目标 ----------
+  // 注意：必须是 FrontSide。three 的 Mesh.raycast 会按 material.side 决定命中哪一面，
+  // BackSide 只会命中「背向相机」的那半球 → 悬停点落在球背面，正面的碎面永远够不着，
+  // 于是「移入没反应、只有透过缝隙看到的背面在变色」。
   const InnerMaterial = new THREE.MeshBasicNodeMaterial({
-    side: THREE.BackSide,
+    side: THREE.FrontSide,
     colorWrite: false,
     depthWrite: false,
   })
@@ -159,8 +164,14 @@ export async function createClusterIntro(
   const scaleMin = float(0.15)
   const scaleMax = float(0.75)
   const centered = attribute('position', 'vec3')
-  const centroid = positionLocal.sub(centered)
-  const centroidWS = modelWorldMatrix.mul(centroid)
+  /**
+   * 面心（球心坐标系）。必须用显式的 a_centroid 属性：
+   * NodeMaterial.setupPosition 中 batch() 先于 positionNode 执行，positionNode 内部
+   * 读到的 positionLocal 还没应用批处理矩阵，与 attribute('position') 相同 → 差值恒为 0。
+   * 顶点阶段拿不到面心，悬停缩放就永远为 0（片元阶段正常，所以只有染色、没有变大）。
+   */
+  const centroid = attribute('a_centroid', 'vec3')
+  const centroidWS = modelWorldMatrix.mul(centroid).xyz
   const hover = hoverEffectFn(centroidWS)
   /** a_base：每个顶点塌缩到的「标准半正方形三角」本地坐标（平铺时几何退化为平面） */
   const baseLocal = attribute('a_base', 'vec3')
@@ -229,13 +240,17 @@ export async function createClusterIntro(
   ClusterMaterial.opacityNode = mix(glassAlpha, float(1), flattenMix)
 
   ClusterMaterial.positionNode = Fn(() => {
-    const t = time.mul(0.5)
-    const noise = mx_noise_float(centroid.yz.add(t))
+    // 噪声只跟面心位置有关、不随时间变化：碎面的缩放是静态的，
+    // 小球等待点击时不再「呼吸」（自身循环动画已去掉），只保留缓慢自旋
+    const noise = mx_noise_float(centroid.yz)
     noise.remapAssign(-1, 1, scaleMin, scaleMax)
-    const scaleByHover = hover.remap(0, 1, 0, 0.45)
+    // 悬停：指针附近的碎面朝「原始大小 1」长大 → 变大并彼此贴连（几乎封合成球面）
+    const hoveredScale = mix(noise, float(1), hover.clamp(0, 1).mul(0.92))
     // assembleGain=1 时缩放精确为 1：碎面回到细分二十面体原始位置，严丝合缝拼成完整球
-    const growScale = mix(noise.add(scaleByHover), float(1), assembleGain)
-    const displaced = centroid.add(centered.mul(growScale))
+    const growScale = mix(hoveredScale, float(1), assembleGain)
+    // 只用 centered（实例本地坐标）缩放，面心由批处理矩阵平移；
+    // 不能在这里加 centroid —— positionNode 的输出还会再经过一次批处理平移，加了就重复平移
+    const displaced = centered.mul(growScale)
     // radialGain=1 时 = 参考位移；=0 时退化为标准半正方形三角
     return mix(baseLocal, displaced, radialGain)
   })()
@@ -353,6 +368,21 @@ export async function createClusterIntro(
     ])
     instanceGeometry.setAttribute('a_base', new THREE.Float32BufferAttribute(baseArray, 3))
 
+    // a_centroid：这个面的面心（球心坐标系，未平移）。24 个顶点都填同一个值。
+    // 不能靠 positionLocal - attribute('position') 求面心：NodeMaterial.setupPosition 里
+    // batch() 先于 positionNode 执行，positionNode 内部读到的 positionLocal 尚未应用
+    // 批处理矩阵，与 attribute('position') 完全相同 → 差值恒为 0（悬停缩放永远失效）。
+    const centroidArray = new Float32Array(24 * 3)
+    for (let v = 0; v < 24; v++) {
+      centroidArray[v * 3 + 0] = faceCentroid.x
+      centroidArray[v * 3 + 1] = faceCentroid.y
+      centroidArray[v * 3 + 2] = faceCentroid.z
+    }
+    instanceGeometry.setAttribute(
+      'a_centroid',
+      new THREE.Float32BufferAttribute(centroidArray, 3)
+    )
+
     instanceGeometry.translate(-faceCentroid.x, -faceCentroid.y, -faceCentroid.z)
 
     const instanceGeometryID = facesMesh.addGeometry(instanceGeometry)
@@ -446,7 +476,8 @@ export async function createClusterIntro(
   function startAssemble() {
     if (state !== 'spin') return
     state = 'assemble'
-    gsap.to(effectStrength, { value: 0, duration: 0.2, overwrite: true })
+    hovering = false
+    // effectStrength 交给 updateHover 的阻尼衰减（state !== 'spin' 时目标为 0）
     // 自旋角先卷绕到 (-π, π] 再平滑归零（球/世界同系，便于平铺矩阵计算），
     // 球封合时恰好停稳；也避免长时间停留后归零时倒转多圈
     innerMesh.rotation.y = wrapAngle(innerMesh.rotation.y)
@@ -531,9 +562,27 @@ export async function createClusterIntro(
     }, 800)
   }
 
-  // ---------- 交互：悬停扩散 + 点击爆开（射线拾取隐形内球） ----------
+  // ---------- 交互：悬停扩散 + 点击爆开 ----------
+  // 悬停状态完全在渲染循环里用「逐帧指数阻尼」驱动，事件里只更新目标值：
+  //  · 之前每次 pointermove 都 overwrite 重启 gsap 补间，鼠标晃得快时补间被反复杀掉重启，
+  //    悬停点一顿一顿 → 碎面跟着抖；现在事件里不碰任何补间，帧率无关地平滑跟随。
+  //  · 拾取改为解析求交（理想球面），不再 Raycaster 打会自旋的 80 面棱角体
+  //    —— 同一屏幕位置在不同帧命中不同面，命中点深度会来回跳。
+  //  · 进出带滞回（进 1.0 / 出 1.3），鼠标在球边缘来回晃不会反复开关。
   const ndc = new THREE.Vector2()
   const raycaster = new THREE.Raycaster()
+  const HIT_RADIUS = 1.0
+  const HOVER_ENTER_R = 1.0
+  const HOVER_EXIT_R = 1.3
+  const sphereCenter = new THREE.Vector3()
+  const pickSphere = new THREE.Sphere(new THREE.Vector3(), HIT_RADIUS)
+  const closest = new THREE.Vector3()
+  const entry = new THREE.Vector3()
+  const dirA = new THREE.Vector3()
+  const dirB = new THREE.Vector3()
+  /** 目标悬停点（世界坐标，球面上） */
+  const hoverTarget = new THREE.Vector3(0, 0, 1)
+  let hovering = false
 
   function updateNdc(clientX: number, clientY: number) {
     const w = container.clientWidth || window.innerWidth
@@ -541,48 +590,101 @@ export async function createClusterIntro(
     ndc.set((clientX / w) * 2 - 1, -(clientY / h) * 2 + 1)
   }
 
-  function raycastInner(): any[] {
+  /** 指针射线 → 球面上的落点（未命中时取射线离球心最近点投影到球面，边界处连续） */
+  function pickHover(clientX: number, clientY: number): number {
+    updateNdc(clientX, clientY)
     raycaster.setFromCamera(ndc, camera)
-    return raycaster.intersectObject(innerMesh, false)
+    const ray = raycaster.ray
+    innerMesh.getWorldPosition(sphereCenter)
+    pickSphere.center.copy(sphereCenter)
+    const hit = ray.intersectSphere(pickSphere, entry)
+    if (hit) {
+      hoverTarget.copy(entry)
+      return ray.distanceToPoint(sphereCenter)
+    }
+    ray.closestPointToPoint(sphereCenter, closest)
+    const d = closest.distanceTo(sphereCenter)
+    if (d > 1e-5) {
+      hoverTarget.copy(closest).sub(sphereCenter).multiplyScalar(HIT_RADIUS / d).add(sphereCenter)
+    }
+    return d
   }
 
-  function setHover(value: boolean) {
-    gsap.to(effectStrength, {
-      value: value ? 1 : 0,
-      duration: value ? 0.5 : 0.2,
-      ease: 'power2.out',
-      overwrite: true,
-    })
+  /** 指针是否落在球上（带滞回，避免边缘快速晃动时反复开关） */
+  function isOverSphere(d: number): boolean {
+    if (hovering) return d <= HOVER_EXIT_R
+    return d <= HOVER_ENTER_R
   }
 
   function onPointerMove(e: PointerEvent) {
     if (state !== 'spin') return
-    updateNdc(e.clientX, e.clientY)
-    const hit = raycastInner()
-    const isHover = hit.length > 0
-    if (isHover) {
-      gsap.to(hoverPointWS.value, {
-        x: hit[0].point.x,
-        y: hit[0].point.y,
-        z: hit[0].point.z,
-        duration: 0.5,
-        ease: 'power2.out',
-        overwrite: true,
-      })
-    }
-    setHover(isHover)
+    hovering = isOverSphere(pickHover(e.clientX, e.clientY))
   }
 
   function onPointerDown(e: PointerEvent) {
     if (state !== 'spin') return
-    updateNdc(e.clientX, e.clientY)
-    if (raycastInner().length > 0) {
+    const d = pickHover(e.clientX, e.clientY)
+    if (d <= HIT_RADIUS) {
+      hovering = false
       startAssemble()
     }
   }
 
+  /** 指针离开整个覆盖层：恢复原状（否则最后一次命中的悬停会一直留着） */
+  function onPointerLeave() {
+    hovering = false
+  }
+
   container.addEventListener('pointermove', onPointerMove)
   container.addEventListener('pointerdown', onPointerDown)
+  container.addEventListener('pointerleave', onPointerLeave)
+
+  // ---------- 悬停阻尼（每帧调用，dt 单位：秒） ----------
+  const HOVER_POINT_TAU = 0.06
+  const HOVER_IN_TAU = 0.1
+  const HOVER_OUT_TAU = 0.18
+
+  function updateHover(dt: number) {
+    if (state !== 'spin') hovering = false
+    innerMesh.getWorldPosition(sphereCenter)
+    // 刚从「完全未悬停」进入时，悬停点直接对位，避免生长区从上一次的位置扫过来
+    if (hovering && effectStrength.value < 0.02) {
+      hoverPointWS.value.copy(hoverTarget)
+    } else {
+      // 沿球面插值（slerp），不能用直线 lerp：
+      // 直线 lerp 走的是弦，快速横穿球体时中间点会陷进球内部（实测半径掉到 0.85），
+      // 生长区随之先缩后胀 —— 这正是「快速穿过时晃动」的来源。
+      const k = 1 - Math.exp(-dt / HOVER_POINT_TAU)
+      dirA.copy(hoverPointWS.value).sub(sphereCenter)
+      dirB.copy(hoverTarget).sub(sphereCenter)
+      const la = dirA.length()
+      const lb = dirB.length()
+      if (la > 1e-5 && lb > 1e-5) {
+        dirA.divideScalar(la)
+        dirB.divideScalar(lb)
+        const cos = Math.min(1, Math.max(-1, dirA.dot(dirB)))
+        const theta = Math.acos(cos)
+        const sinT = Math.sin(theta)
+        if (sinT > 1e-4) {
+          const wa = Math.sin((1 - k) * theta) / sinT
+          const wb = Math.sin(k * theta) / sinT
+          hoverPointWS.value
+            .copy(dirA.multiplyScalar(wa).add(dirB.multiplyScalar(wb)))
+            .multiplyScalar(HIT_RADIUS)
+            .add(sphereCenter)
+        } else {
+          // 两方向几乎重合（或正好反向）：直接落位到目标
+          hoverPointWS.value.copy(hoverTarget)
+        }
+      } else {
+        hoverPointWS.value.copy(hoverTarget)
+      }
+    }
+    // 强度：同样走阻尼，不使用逐事件补间
+    const target = hovering ? 1 : 0
+    const tau = hovering ? HOVER_IN_TAU : HOVER_OUT_TAU
+    effectStrength.value += (target - effectStrength.value) * (1 - Math.exp(-dt / tau))
+  }
 
   // ---------- 动画循环 ----------
   let lastT = performance.now()
@@ -599,6 +701,7 @@ export async function createClusterIntro(
     const dt = Math.min((now - lastT) / 1000, 0.05)
     lastT = now
     if (state === 'spin') innerMesh.rotation.y += dt * SPIN_SPEED
+    updateHover(dt)
     renderPipeline.render()
   })
 
@@ -626,12 +729,11 @@ export async function createClusterIntro(
     window.clearTimeout(assembleTimer)
     container.removeEventListener('pointermove', onPointerMove)
     container.removeEventListener('pointerdown', onPointerDown)
+    container.removeEventListener('pointerleave', onPointerLeave)
     resizeObserver.disconnect()
     gsap.killTweensOf(radialGain)
     gsap.killTweensOf(assembleGain)
     gsap.killTweensOf(flattenMix)
-    gsap.killTweensOf(effectStrength)
-    gsap.killTweensOf(hoverPointWS.value)
     gsap.killTweensOf(innerMesh.rotation)
     if (flattenProgress) gsap.killTweensOf(flattenProgress)
     renderer.setAnimationLoop(null)

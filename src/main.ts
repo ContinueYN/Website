@@ -1,3 +1,9 @@
+// 样式加载顺序（从低到高）：
+// 1) layers.css —— 先声明 @layer 顺序（reset 最低），否则后面 globals.css 的未分层重置
+//    会压过组件库的 @layer utilities，把按钮内部的留白清零
+// 2) globals.css —— 项目自己的样式，排在最后说了算
+// 液态玻璃组件库的样式表由 Contact.vue 随按钮一起按需加载（不进首屏）
+import '@/styles/layers.css'
 import '@/styles/globals.css'
 import { createApp } from 'vue'
 import App from './App.vue'

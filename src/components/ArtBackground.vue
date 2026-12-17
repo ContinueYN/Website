@@ -15,14 +15,13 @@ import type { CSSProperties } from 'vue'
  * ArtBackground —— 油画家式背景「湖畔昼夜」
  *
  * 浅色「晨曦湖岸」Morning by the Lake
- *   · 晨雾中的叠嶂山峦 + 洒金的晨光 + 缓缓漂移的云
- *   · 下方是平静的湖面 —— 指针像指尖按入水面：移动处压出凹痕、
- *     向两侧绽开短促的水痕（划开水面），按住拖动会留下渐渐愈合
- *     的划痕；浮光尘埃被指尖轻轻推开
+ *   · 浅粉与浅蓝交融的天空 + 大片大片相互遮掩的云（浅蓝 / 浅粉渐变）+ 纷飞的半透明叶片
+ *   · 下方是平静的湖面 —— 指针像指尖按入水面：移动处压出一圈随指针
+ *     移动的凹痕，按住拖动会留下渐渐愈合的划痕；浮光尘埃被指尖轻轻推开
  *
  * 深色「星月夜」Starry Night
  *   · 圆润的旋涡星涡（螺旋星臂 + 明亮核心，整图烘焙、缓缓旋转）
- *   · 斜贯夜空的银河星尘带 + 满月 + 画出来般的大星星 + 山脚暖灯村落
+ *   · 斜贯夜空的银河星尘带 + 满月 + 画出来般的大星星
  *   · 油画尾迹的流星雨（带碎屑星尘），鼠标扫过溅起星屑
  *
  * 性能设计
@@ -154,107 +153,374 @@ function ringSprite(color: string, size = 256): HTMLCanvasElement {
   return s
 }
 
-/** 云朵：几团交叠的软椭圆 */
-let cloudSprite: HTMLCanvasElement | null = null
-function getCloudSprite(): HTMLCanvasElement {
-  if (cloudSprite) return cloudSprite
-  cloudSprite = document.createElement('canvas')
-  cloudSprite.width = 320
-  cloudSprite.height = 140
-  const x = cloudSprite.getContext('2d')
-  if (!x) return cloudSprite
-  const blobs: Array<[number, number, number, number]> = [
-    [120, 74, 90, 42],
-    [200, 68, 70, 36],
-    [60, 80, 55, 32],
-    [255, 84, 45, 30],
-    [160, 58, 60, 30]
-  ]
-  for (const [bx, by, brx, bry] of blobs) {
-    const g = x.createRadialGradient(bx, by, 0, bx, by, brx)
-    g.addColorStop(0, 'rgba(255,255,255,0.85)')
-    g.addColorStop(0.7, 'rgba(255,255,255,0.35)')
-    g.addColorStop(1, 'rgba(255,255,255,0)')
+/**
+ * 云朵贴图：底部较平、顶部起伏的云团，整体按「上浅下深」着色。
+ * 每朵云自带一组浅蓝 / 浅粉渐变（top → bottom），烘焙一次、每帧只做 drawImage。
+ */
+const cloudCache = new Map<string, HTMLCanvasElement>()
+const CLOUD_W = 760
+const CLOUD_H = 340
+
+function cloudSprite(top: string, bottom: string, seed: number): HTMLCanvasElement {
+  const key = `cloud:${top}:${bottom}:${seed}`
+  const hit = cloudCache.get(key)
+  if (hit) return hit
+
+  const c = document.createElement('canvas')
+  c.width = CLOUD_W
+  c.height = CLOUD_H
+  const x = c.getContext('2d')
+  if (!x) return c
+
+  let sd = seed * 9301 + 49297
+  const rnd = () => {
+    sd = (sd * 16807) % 2147483647
+    return sd / 2147483647
+  }
+
+  // 1) 形状：中间高两边低的云团 + 顶上再叠一层小云包 + 一条扁平的云底
+  const puffs: Array<[number, number, number, number]> = []
+  const n = 11 + Math.floor(rnd() * 5)
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1)
+    const arch = Math.sin(t * Math.PI)
+    const px = CLOUD_W * (0.13 + 0.74 * t) + (rnd() - 0.5) * 34
+    const pr = 48 + arch * 62 + rnd() * 26
+    const py = CLOUD_H * 0.74 - arch * CLOUD_H * 0.26 - rnd() * 22
+    puffs.push([px, py, pr, pr * (0.62 + rnd() * 0.18)])
+  }
+  const m = 5 + Math.floor(rnd() * 3)
+  for (let i = 0; i < m; i++) {
+    const t = 0.24 + (i / Math.max(1, m - 1)) * 0.52 + (rnd() - 0.5) * 0.06
+    const arch = Math.sin(t * Math.PI)
+    const pr = 34 + arch * 30 + rnd() * 18
+    puffs.push([
+      CLOUD_W * t,
+      CLOUD_H * 0.74 - arch * CLOUD_H * 0.4 - rnd() * 20,
+      pr,
+      pr * (0.7 + rnd() * 0.16)
+    ])
+  }
+  for (const [px, py, rx, ry] of puffs) {
+    // 核心实、边缘软：云团之间才有清楚的轮廓，前后遮掩才看得出来
+    const g = x.createRadialGradient(px, py, 0, px, py, rx)
+    g.addColorStop(0, 'rgba(255, 255, 255, 1)')
+    g.addColorStop(0.6, 'rgba(255, 255, 255, 0.94)')
+    g.addColorStop(0.86, 'rgba(255, 255, 255, 0.42)')
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)')
     x.save()
-    x.translate(bx, by)
-    x.scale(1, (bry ?? 30) / (brx ?? 40))
-    x.translate(-bx, -by)
+    x.translate(px, py)
+    x.scale(1, ry / rx)
+    x.translate(-px, -py)
     x.fillStyle = g
     x.beginPath()
-    x.arc(bx, by, brx, 0, Math.PI * 2)
+    x.arc(px, py, rx, 0, Math.PI * 2)
     x.fill()
     x.restore()
   }
-  return cloudSprite
+  // 云底：把下缘补平
+  const belly = x.createLinearGradient(0, CLOUD_H * 0.58, 0, CLOUD_H * 0.94)
+  belly.addColorStop(0, 'rgba(255, 255, 255, 0)')
+  belly.addColorStop(0.5, 'rgba(255, 255, 255, 0.85)')
+  belly.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  x.fillStyle = belly
+  x.beginPath()
+  x.ellipse(CLOUD_W * 0.5, CLOUD_H * 0.76, CLOUD_W * 0.38, CLOUD_H * 0.17, 0, 0, Math.PI * 2)
+  x.fill()
+
+  // 2) 着色：只给已有的云形上色（source-in），上浅下深
+  x.globalCompositeOperation = 'source-in'
+  const tint = x.createLinearGradient(0, CLOUD_H * 0.1, 0, CLOUD_H * 0.95)
+  tint.addColorStop(0, top)
+  tint.addColorStop(1, bottom)
+  x.fillStyle = tint
+  x.fillRect(0, 0, CLOUD_W, CLOUD_H)
+
+  // 3) 体积：左上受光的柔光（source-atop 只落在云上）
+  x.globalCompositeOperation = 'source-atop'
+  for (const [px, py, rx] of puffs) {
+    const hx = px - rx * 0.28
+    const hy = py - rx * 0.34
+    const g = x.createRadialGradient(hx, hy, 0, hx, hy, rx * 0.9)
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.3)')
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)')
+    x.fillStyle = g
+    x.beginPath()
+    x.arc(hx, hy, rx * 0.9, 0, Math.PI * 2)
+    x.fill()
+  }
+  x.globalCompositeOperation = 'source-over'
+
+  cloudCache.set(key, c)
+  return c
 }
 
-/** 满月：温润月盘 + 油彩光晕 */
+/** 云的配色：浅蓝渐变 / 浅粉渐变 / 蓝粉交融 */
+const CLOUD_TINTS: Array<[string, string]> = [
+  ['#f2f9ff', '#a9d4f6'],
+  ['#e3f1fe', '#8fc4f0'],
+  ['#fff3f8', '#f8b9d5'],
+  ['#fde6f0', '#f3a5c8'],
+  ['#e6f2ff', '#f7c3dc'],
+  ['#fdeaf3', '#b7d9f7']
+]
+
+/**
+ * 叶片贴图：半透明的叶身 + 发光叶脉（粉光或蓝光，比浅粉/浅蓝深一档）。
+ * 叶尖朝上，绕自身中心旋转 / 翻转使用。
+ */
+const leafCache = new Map<string, HTMLCanvasElement>()
+const LEAF_SIZE = 160
+
+function leafSprite(vein: string, body: string, seed: number): HTMLCanvasElement {
+  const key = `leaf:${vein}:${body}:${seed}`
+  const hit = leafCache.get(key)
+  if (hit) return hit
+
+  const n = LEAF_SIZE
+  const c = document.createElement('canvas')
+  c.width = n
+  c.height = n
+  const x = c.getContext('2d')
+  if (!x) return c
+
+  let sd = seed * 7919 + 104729
+  const rnd = () => {
+    sd = (sd * 16807) % 2147483647
+    return sd / 2147483647
+  }
+
+  x.translate(n / 2, n / 2)
+  const L = n * 0.78 // 叶长
+  const Wd = n * (0.3 + rnd() * 0.08) // 叶宽
+  const bend = (rnd() - 0.5) * 0.16 // 叶尖略偏
+
+  const outline = () => {
+    x.beginPath()
+    x.moveTo(bend * L, -L / 2)
+    x.bezierCurveTo(Wd * 0.95, -L * 0.22, Wd * 0.72, L * 0.3, 0, L / 2)
+    x.bezierCurveTo(-Wd * 0.72, L * 0.3, -Wd * 0.95, -L * 0.22, bend * L, -L / 2)
+    x.closePath()
+  }
+
+  // 叶身：半透明，两侧略深、中间通透
+  const bodyGrad = x.createLinearGradient(-Wd / 2, 0, Wd / 2, 0)
+  bodyGrad.addColorStop(0, rgba(body, 0.46))
+  bodyGrad.addColorStop(0.5, rgba(body, 0.24))
+  bodyGrad.addColorStop(1, rgba(body, 0.42))
+  x.fillStyle = bodyGrad
+  outline()
+  x.fill()
+
+  // 叶缘一道细亮边
+  x.strokeStyle = rgba(vein, 0.5)
+  x.lineWidth = 1.4
+  outline()
+  x.stroke()
+
+  // 叶脉：主脉 + 两侧羽状侧脉，先画一层宽的柔光再画细亮芯（发光感）
+  const veins = () => {
+    x.beginPath()
+    x.moveTo(0, L / 2)
+    x.quadraticCurveTo(bend * L * 0.4, 0, bend * L, -L / 2)
+    const pairs = 5 + Math.floor(rnd() * 2)
+    for (let i = 0; i < pairs; i++) {
+      const t = 0.14 + (i / pairs) * 0.72
+      const y0 = L / 2 - L * t
+      const reach = Wd * 0.44 * (1 - t * 0.62)
+      const rise = L * 0.12
+      for (const sgn of [-1, 1]) {
+        x.moveTo(bend * L * t * t, y0)
+        x.quadraticCurveTo(sgn * reach * 0.55, y0 - rise * 0.35, sgn * reach, y0 - rise)
+      }
+    }
+  }
+  x.lineCap = 'round'
+  x.shadowColor = rgba(vein, 0.9)
+  x.shadowBlur = 9
+  x.strokeStyle = rgba(vein, 0.46)
+  x.lineWidth = 4.4
+  veins()
+  x.stroke()
+  x.shadowBlur = 0
+  x.strokeStyle = rgba(vein, 0.95)
+  x.lineWidth = 1.5
+  veins()
+  x.stroke()
+
+  leafCache.set(key, c)
+  return c
+}
+
+/** 叶脉发光色（比浅粉 / 浅蓝深一档）与对应的半透明叶身色 */
+const LEAF_TINTS: Array<{ vein: string; body: string }> = [
+  { vein: '#f07fb0', body: '#ffd9ea' }, // 粉光
+  { vein: '#ee6fa9', body: '#ffd3e6' }, // 粉光
+  { vein: '#5fa8e8', body: '#d6ebff' }, // 蓝光
+  { vein: '#6fb4ee', body: '#dcf0ff' } // 蓝光
+]
+
+
+/** 满月：写实月面 —— 高地/月海明暗、辐射纹、环形山、细颗粒质感（整图只烘焙一次） */
 let moonSprite: HTMLCanvasElement | null = null
 function getMoonSprite(): HTMLCanvasElement {
   if (moonSprite) return moonSprite
-  const n = 360
+  const n = 560
   moonSprite = makeSprite(n, (x, s) => {
     const c = s / 2
     const mr = s * 0.21
 
-    // 大范围柔光
-    const halo = x.createRadialGradient(c, c, mr * 0.5, c, c, s * 0.5)
-    halo.addColorStop(0, 'rgba(253, 230, 160, 0.34)')
-    halo.addColorStop(0.4, 'rgba(253, 230, 160, 0.13)')
-    halo.addColorStop(1, 'rgba(253, 230, 160, 0)')
+    // 1) 月晕：只留一层很淡的大气辉光，不画任何同心圆环
+    const halo = x.createRadialGradient(c, c, mr * 0.92, c, c, s * 0.5)
+    halo.addColorStop(0, 'rgba(248, 232, 186, 0.17)')
+    halo.addColorStop(0.3, 'rgba(248, 232, 186, 0.055)')
+    halo.addColorStop(1, 'rgba(248, 232, 186, 0)')
     x.fillStyle = halo
     x.fillRect(0, 0, s, s)
 
-    // 油彩般的光晕环（两层，不均匀叠色）
-    x.lineCap = 'round'
-    x.strokeStyle = 'rgba(253, 235, 175, 0.16)'
-    x.lineWidth = 5
-    x.beginPath()
-    x.arc(c, c, s * 0.33, 0, Math.PI * 2)
-    x.stroke()
-    x.strokeStyle = 'rgba(253, 235, 175, 0.09)'
-    x.lineWidth = 8
-    x.beginPath()
-    x.arc(c, c, s * 0.4, 0, Math.PI * 2)
-    x.stroke()
-
-    // 月盘
-    const g = x.createRadialGradient(c - mr * 0.25, c - mr * 0.3, mr * 0.1, c, c, mr)
-    g.addColorStop(0, '#fffef7')
-    g.addColorStop(0.65, '#fdf0c8')
-    g.addColorStop(1, '#f3cf7a')
-    x.fillStyle = g
+    x.save()
     x.beginPath()
     x.arc(c, c, mr, 0, Math.PI * 2)
-    x.fill()
+    x.clip()
 
-    // 画家笔触的月海斑点
-    x.globalAlpha = 0.14
-    x.fillStyle = '#d9a94e'
-    const craters: Array<[number, number, number]> = [
-      [c - mr * 0.28, c - mr * 0.12, mr * 0.16],
-      [c + mr * 0.18, c + mr * 0.24, mr * 0.13],
-      [c + mr * 0.32, c - mr * 0.3, mr * 0.09],
-      [c - mr * 0.05, c + mr * 0.38, mr * 0.07]
-    ]
-    for (const [px, py, pr] of craters) {
+    // 2) 月盘底色：满月几乎没有临边昏暗，只在最外缘收一点
+    const base = x.createRadialGradient(c, c, mr * 0.2, c, c, mr)
+    base.addColorStop(0, '#f4efe0')
+    base.addColorStop(0.72, '#e9e1cb')
+    base.addColorStop(0.93, '#d8cbaa')
+    base.addColorStop(1, '#bfae8b')
+    x.fillStyle = base
+    x.fillRect(c - mr, c - mr, mr * 2, mr * 2)
+
+    // 3) 月海：多团软椭圆叠出不规则暗区（坐标单位 = 月半径）
+    const mare = (dx: number, dy: number, rx: number, ry: number, a: number, rot = 0) => {
+      const g = x.createRadialGradient(0, 0, 0, 0, 0, rx * mr)
+      g.addColorStop(0, `rgba(106, 101, 94, ${a})`)
+      g.addColorStop(0.62, `rgba(106, 101, 94, ${a * 0.82})`)
+      g.addColorStop(1, 'rgba(106, 101, 94, 0)')
+      x.save()
+      x.translate(c + dx * mr, c + dy * mr)
+      x.rotate(rot)
+      x.scale(1, ry / rx)
+      x.fillStyle = g
       x.beginPath()
-      x.arc(px, py, pr, 0, Math.PI * 2)
+      x.arc(0, 0, rx * mr, 0, Math.PI * 2)
+      x.fill()
+      x.restore()
+    }
+    // 雨海 / 澄海 / 静海 / 危海 / 风暴洋 / 云海 / 丰富海 / 湿海 / 冷海
+    mare(-0.3, -0.36, 0.32, 0.25, 0.48, -0.2)
+    mare(-0.06, -0.26, 0.22, 0.18, 0.38, 0.1)
+    mare(0.16, -0.2, 0.19, 0.17, 0.44, 0)
+    mare(0.34, -0.05, 0.21, 0.17, 0.46, 0.3)
+    mare(0.57, -0.22, 0.11, 0.13, 0.46, 0)
+    mare(-0.56, 0.02, 0.22, 0.38, 0.42, 0.1)
+    mare(-0.3, 0.26, 0.22, 0.18, 0.38, -0.3)
+    mare(0.26, 0.3, 0.18, 0.14, 0.36, 0.2)
+    mare(-0.02, 0.42, 0.15, 0.1, 0.28, 0)
+    mare(-0.74, -0.2, 0.15, 0.22, 0.34, 0)
+    // 几处零碎的小暗区，把大块月海的边缘打散
+    mare(0.02, -0.02, 0.1, 0.08, 0.22, 0.4)
+    mare(-0.18, -0.58, 0.14, 0.07, 0.24, -0.1)
+    mare(0.46, 0.14, 0.09, 0.07, 0.2, 0.5)
+    mare(-0.44, -0.12, 0.1, 0.08, 0.2, 0)
+
+    // 4) 辐射纹：第谷（下方）、哥白尼与开普勒（左侧）甩出的亮纹
+    const rays = (dx: number, dy: number, count: number, len: number, a: number, seed: number) => {
+      const px = c + dx * mr
+      const py = c + dy * mr
+      let sd = seed
+      const rnd = () => {
+        sd = (sd * 16807) % 2147483647
+        return sd / 2147483647
+      }
+      x.lineCap = 'round'
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + rnd() * 0.5
+        const l = len * mr * (0.45 + 0.55 * rnd())
+        const g = x.createLinearGradient(px, py, px + Math.cos(ang) * l, py + Math.sin(ang) * l)
+        g.addColorStop(0, `rgba(255, 253, 244, ${a})`)
+        g.addColorStop(1, 'rgba(255, 253, 244, 0)')
+        x.strokeStyle = g
+        x.lineWidth = Math.max(1, mr * 0.014 * (0.6 + rnd()))
+        x.beginPath()
+        x.moveTo(px, py)
+        x.lineTo(px + Math.cos(ang) * l, py + Math.sin(ang) * l)
+        x.stroke()
+      }
+    }
+    rays(-0.1, 0.62, 16, 0.78, 0.42, 7)
+    rays(-0.34, -0.1, 10, 0.3, 0.34, 23)
+    rays(-0.62, -0.02, 8, 0.24, 0.3, 41)
+
+    // 5) 环形山：亮斑（带辐射纹的小坑）+ 暗底亮缘的大坑
+    const spot = (dx: number, dy: number, r: number, a: number) => {
+      const px = c + dx * mr
+      const py = c + dy * mr
+      const g = x.createRadialGradient(px, py, 0, px, py, r * mr)
+      g.addColorStop(0, `rgba(255, 254, 246, ${a})`)
+      g.addColorStop(0.55, `rgba(255, 254, 246, ${a * 0.5})`)
+      g.addColorStop(1, 'rgba(255, 254, 246, 0)')
+      x.fillStyle = g
+      x.beginPath()
+      x.arc(px, py, r * mr, 0, Math.PI * 2)
       x.fill()
     }
-    x.globalAlpha = 1
+    spot(-0.1, 0.62, 0.085, 0.75) // 第谷
+    spot(-0.34, -0.1, 0.07, 0.7) // 哥白尼
+    spot(-0.62, -0.02, 0.055, 0.65) // 开普勒
+    spot(-0.66, -0.34, 0.045, 0.8) // 阿里斯塔克（最亮）
+    spot(0.06, 0.2, 0.04, 0.4)
+    spot(0.44, 0.46, 0.045, 0.42)
+    spot(-0.42, 0.52, 0.04, 0.4)
+    const pit = (dx: number, dy: number, r: number) => {
+      const px = c + dx * mr
+      const py = c + dy * mr
+      const R = r * mr
+      x.fillStyle = 'rgba(116, 109, 96, 0.26)'
+      x.beginPath()
+      x.arc(px, py, R, 0, Math.PI * 2)
+      x.fill()
+      x.strokeStyle = 'rgba(255, 253, 244, 0.5)'
+      x.lineWidth = Math.max(0.8, R * 0.2)
+      x.beginPath()
+      x.arc(px, py, R, 0, Math.PI * 2)
+      x.stroke()
+    }
+    pit(0.24, 0.56, 0.075)
+    pit(-0.2, 0.06, 0.06)
+    pit(0.5, 0.12, 0.05)
+    pit(-0.48, 0.44, 0.055)
 
-    // 月盘边缘提亮
-    x.strokeStyle = 'rgba(255, 250, 225, 0.5)'
-    x.lineWidth = 1.5
-    x.beginPath()
-    x.arc(c, c, mr * 0.98, 0, Math.PI * 2)
-    x.stroke()
+    // 6) 一点点体积感：左上受光、右下略暗（满月本身很平，只给一点）
+    const vol = x.createRadialGradient(c - mr * 0.3, c - mr * 0.35, mr * 0.2, c, c, mr * 1.05)
+    vol.addColorStop(0, 'rgba(255, 255, 255, 0.06)')
+    vol.addColorStop(0.6, 'rgba(255, 255, 255, 0)')
+    vol.addColorStop(1, 'rgba(52, 44, 32, 0.16)')
+    x.fillStyle = vol
+    x.fillRect(c - mr, c - mr, mr * 2, mr * 2)
+
+    // 7) 细颗粒：月面粗糙的质感（putImageData 不受 clip 影响，alpha 原样保留）
+    const bx = Math.floor(c - mr)
+    const size = Math.ceil(mr * 2)
+    const img = x.getImageData(bx, bx, size, size)
+    const d = img.data
+    let sd = 12345
+    for (let i = 0; i < d.length; i += 4) {
+      sd = (sd * 1103515245 + 12345) & 0x7fffffff
+      const nz = (sd / 0x7fffffff - 0.5) * 15
+      d[i] = clamp(d[i]! + nz, 0, 255)
+      d[i + 1] = clamp(d[i + 1]! + nz, 0, 255)
+      d[i + 2] = clamp(d[i + 2]! + nz * 0.9, 0, 255)
+    }
+    x.putImageData(img, bx, bx)
+
+    x.restore()
   })
   return moonSprite
 }
 
-/** 「画出来」的大星星：辉光 + 油彩同心晕环 */
+/** 「画出来」的大星星：只留一层柔和的辉光（同心晕环已去掉——太机械） */
 function paintedStarSprite(color: string, size = 256): HTMLCanvasElement {
   const key = `pstar:${color}:${size}`
   let s = spriteCache.get(key)
@@ -262,21 +528,12 @@ function paintedStarSprite(color: string, size = 256): HTMLCanvasElement {
   s = makeSprite(size, (x, n) => {
     const c = n / 2
     const g = x.createRadialGradient(c, c, 0, c, c, n * 0.48)
-    g.addColorStop(0, rgba(color, 0.9))
-    g.addColorStop(0.25, rgba(color, 0.4))
+    g.addColorStop(0, rgba(color, 0.95))
+    g.addColorStop(0.1, rgba(color, 0.52))
+    g.addColorStop(0.34, rgba(color, 0.13))
     g.addColorStop(1, rgba(color, 0))
     x.fillStyle = g
     x.fillRect(0, 0, n, n)
-    x.strokeStyle = rgba(color, 0.3)
-    x.lineWidth = 1.6
-    x.beginPath()
-    x.arc(c, c, n * 0.3, 0, Math.PI * 2)
-    x.stroke()
-    x.strokeStyle = rgba(color, 0.16)
-    x.lineWidth = 1
-    x.beginPath()
-    x.arc(c, c, n * 0.38, 0, Math.PI * 2)
-    x.stroke()
   })
   spriteCache.set(key, s)
   return s
@@ -296,13 +553,35 @@ function makeFullLayer(): HTMLCanvasElement | null {
 }
 
 // ============================================================
-//  浅色「晨曦湖岸」—— 山峦 + 晨光 + 湖面涟漪
+//  浅色「晨曦湖岸」—— 粉蓝天空 + 层叠的云 + 纷飞叶片 + 湖面涟漪
 // ============================================================
 interface Cloud {
   x: number
   y: number
   s: number
   vx: number
+  /** 0=远（慢、淡、被挡） 1=近（快、实、遮住别人） */
+  depth: number
+  bob: number
+  sprite: HTMLCanvasElement
+}
+/** 纷飞的叶片：半透明叶身 + 发光叶脉，随风斜飘、翻转，被指针推开 */
+interface Leaf {
+  x: number
+  y: number
+  vx: number
+  vy: number
+  kx: number
+  ky: number
+  rot: number
+  vrot: number
+  flip: number
+  flipSpeed: number
+  sway: number
+  swaySpeed: number
+  size: number
+  alpha: number
+  sprite: HTMLCanvasElement
 }
 interface Caustic {
   x: number
@@ -335,15 +614,6 @@ interface Ripple {
   maxR: number
   seed: number
 }
-/** 水痕：指针划开水面的一次绽开，短寿命即回收 */
-interface Slice {
-  x: number
-  y: number
-  ang: number
-  scale: number
-  life: number
-  maxLife: number
-}
 /** 划痕：按住拖动留下的沟线，松手后开始愈合 */
 interface Scratch {
   pts: Array<{ x: number; y: number }>
@@ -363,20 +633,20 @@ const SCRATCH_MAX_PTS = 160
 const SCRATCH_LIFE = 1.0
 
 const MOTE_COLORS = ['#ffd27a', '#8ee8e0', '#f5b5c8', '#b7e9a8', '#a9c8f0']
-const CAUSTIC_COLORS = ['#fff1c4', '#bff0e8', '#ffd9a0']
+const CAUSTIC_COLORS = ['#fff1c4', '#bff0e8', '#ffd9a0', '#ffd3e6', '#cfe6ff']
 
 let lightSky: HTMLCanvasElement | null = null
 let clouds: Cloud[] = []
+let leaves: Leaf[] = []
 let caustics: Caustic[] = []
 let motes: Mote[] = []
 let ripples: Ripple[] = []
-let slices: Slice[] = []
 let scratches: Scratch[] = []
 let pressPulses: PressPulse[] = []
 let ambientTimer = 0
 let lakeTop = 0.66 // 湖面起始高度（相对画布高）
 
-/** 晨光天空 + 叠嶂山峦 + 湖面（一次性烘焙的静态层） */
+/** 浅粉浅蓝交融的天空 + 湖面（一次性烘焙的静态层；起伏的山已去掉） */
 function buildLightSky() {
   const c = makeFullLayer()
   if (!c) return
@@ -385,64 +655,82 @@ function buildLightSky() {
   const h = cssH
   lakeTop = 0.66
 
-  // 天空：奶油白 → 雾青 → 桃色地平线
-  const sky = x.createLinearGradient(0, 0, 0, h * 0.72)
-  sky.addColorStop(0, '#fdf9f0')
-  sky.addColorStop(0.45, '#e7f3f1')
-  sky.addColorStop(0.72, '#fcecd9')
+  // 天空：自上而下由浅蓝过渡到浅粉
+  const sky = x.createLinearGradient(0, 0, 0, h * 0.74)
+  sky.addColorStop(0, '#cfe6fb')
+  sky.addColorStop(0.38, '#e2e6fb')
+  sky.addColorStop(0.72, '#fbdcea')
+  sky.addColorStop(1, '#fdeaf1')
   x.fillStyle = sky
   x.fillRect(0, 0, w, h * 0.74)
 
-  // 晨光（右上，与深色的月亮同位置 = 昼夜呼应）
+  // 交融：几团大色晕互相渗透，浅蓝与浅粉在天空里彼此晕开
+  const minSide = Math.min(w, h)
+  const wash = (cx: number, cy: number, r: number, color: string, a: number) => {
+    const g = x.createRadialGradient(cx, cy, 0, cx, cy, r)
+    g.addColorStop(0, rgba(color, a))
+    g.addColorStop(0.55, rgba(color, a * 0.45))
+    g.addColorStop(1, rgba(color, 0))
+    x.fillStyle = g
+    x.fillRect(cx - r, cy - r, r * 2, r * 2)
+  }
+  wash(w * 0.16, h * 0.16, minSide * 0.62, '#b9dcfb', 0.6)
+  wash(w * 0.74, h * 0.34, minSide * 0.66, '#fbc6dd', 0.55)
+  wash(w * 0.46, h * 0.06, minSide * 0.5, '#d5e8fd', 0.5)
+  wash(w * 0.92, h * 0.08, minSide * 0.46, '#fddbe9', 0.45)
+  wash(w * 0.04, h * 0.48, minSide * 0.48, '#f9cfe2', 0.42)
+  wash(w * 0.52, h * 0.42, minSide * 0.42, '#cfe4fb', 0.34)
+
+  // 一道斜向的蓝→粉薄雾，把上下两种颜色再揉一次
+  const diag = x.createLinearGradient(0, 0, w, h * 0.7)
+  diag.addColorStop(0, 'rgba(186, 219, 250, 0.28)')
+  diag.addColorStop(0.5, 'rgba(255, 255, 255, 0)')
+  diag.addColorStop(1, 'rgba(251, 198, 221, 0.28)')
+  x.fillStyle = diag
+  x.fillRect(0, 0, w, h * 0.74)
+
+  // 晨光（右上，与深色的月亮同位置 = 昼夜呼应），柔白偏暖
   const sunX = w * 0.78
   const sunY = h * 0.17
-  const sunR = Math.min(w, h) * 0.4
+  const sunR = Math.min(w, h) * 0.42
   const sun = x.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR)
-  sun.addColorStop(0, 'rgba(255, 236, 180, 0.5)')
-  sun.addColorStop(0.4, 'rgba(255, 236, 180, 0.16)')
-  sun.addColorStop(1, 'rgba(255, 236, 180, 0)')
+  sun.addColorStop(0, 'rgba(255, 250, 240, 0.6)')
+  sun.addColorStop(0.4, 'rgba(255, 246, 236, 0.2)')
+  sun.addColorStop(1, 'rgba(255, 246, 236, 0)')
   x.fillStyle = sun
   x.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2)
 
-  // 叠嶂山峦：三片雾色山脊
-  const ridges: Array<{ base: number; amp: number; f1: number; f2: number; p1: number; p2: number; color: string; alpha: number }> = [
-    { base: 0.47, amp: 0.05, f1: 1.4, f2: 3.1, p1: 0.6, p2: 1.9, color: '#cfe8e9', alpha: 0.75 },
-    { base: 0.56, amp: 0.06, f1: 1.1, f2: 2.6, p1: 2.4, p2: 0.8, color: '#bcdcdd', alpha: 0.8 },
-    { base: 0.64, amp: 0.05, f1: 0.9, f2: 2.2, p1: 4.1, p2: 3.2, color: '#a8cfd3', alpha: 0.85 }
-  ]
-  for (const rd of ridges) {
-    const step = 48
-    const pts: Array<[number, number]> = []
-    for (let i = 0; i <= step; i++) {
-      const px = (i / step) * w
-      const py = h * (rd.base + rd.amp * (Math.sin(px * rd.f1 / w * Math.PI * 2 + rd.p1) + 0.6 * Math.sin(px * rd.f2 / w * Math.PI * 2 + rd.p2)))
-      pts.push([px, py])
-    }
-    const g = x.createLinearGradient(0, h * 0.45, 0, h)
-    g.addColorStop(0, rgba(rd.color, rd.alpha * 0.25))
-    g.addColorStop(1, rgba(rd.color, rd.alpha))
-    x.fillStyle = g
-    x.beginPath()
-    x.moveTo(0, h)
-    for (const [px, py] of pts) x.lineTo(px, py)
-    x.lineTo(w, h)
-    x.closePath()
-    x.fill()
-  }
-
-  // 湖面：水色薄雾 + 水平水纹 + 山影
+  // 湖面：水色薄雾 + 水平水纹（原有水色保留）
   const lakeY = h * lakeTop
+  const lakeH = h - lakeY
   const water = x.createLinearGradient(0, lakeY, 0, h)
-  water.addColorStop(0, 'rgba(255, 250, 235, 0.85)')
-  water.addColorStop(0.25, 'rgba(226, 240, 240, 0.75)')
-  water.addColorStop(1, 'rgba(206, 230, 234, 0.8)')
+  water.addColorStop(0, 'rgba(255, 248, 251, 0.88)')
+  water.addColorStop(0.25, 'rgba(232, 242, 252, 0.78)')
+  water.addColorStop(1, 'rgba(208, 232, 246, 0.82)')
   x.fillStyle = water
-  x.fillRect(0, lakeY, w, h - lakeY)
+  x.fillRect(0, lakeY, w, lakeH)
+
+  // 江面再罩一层浅蓝 / 浅粉的光（像天光洒在水面上）：只叠加，不改原有水色
+  x.save()
+  x.beginPath()
+  x.rect(0, lakeY, w, lakeH)
+  x.clip()
+  wash(w * 0.2, lakeY + lakeH * 0.32, minSide * 0.58, '#b7dcfb', 0.52)
+  wash(w * 0.8, lakeY + lakeH * 0.26, minSide * 0.62, '#fbc2db', 0.52)
+  wash(w * 0.48, h * 1.02, minSide * 0.52, '#d3e8fd', 0.42)
+  // 自右上（晨光方向）斜洒下来的一片浅色光带
+  const spill = x.createLinearGradient(w * 0.96, lakeY, w * 0.22, h)
+  spill.addColorStop(0, 'rgba(255, 236, 245, 0.6)')
+  spill.addColorStop(0.45, 'rgba(255, 255, 255, 0.14)')
+  spill.addColorStop(1, 'rgba(204, 231, 253, 0.36)')
+  x.fillStyle = spill
+  x.fillRect(0, lakeY, w, lakeH)
+  x.restore()
 
   // 水平线微光
   const hl = x.createLinearGradient(0, lakeY - 3, 0, lakeY + 3)
   hl.addColorStop(0, 'rgba(255,255,255,0)')
-  hl.addColorStop(0.5, 'rgba(255,255,255,0.55)')
+  hl.addColorStop(0.5, 'rgba(255,255,255,0.6)')
   hl.addColorStop(1, 'rgba(255,255,255,0)')
   x.fillStyle = hl
   x.fillRect(0, lakeY - 3, w, 6)
@@ -458,25 +746,6 @@ function buildLightSky() {
     x.fillStyle = wave
     x.fillRect(0, wy - amp - 4, w, amp * 2 + 8)
   }
-
-  // 山峦在湖中的倒影
-  x.globalAlpha = 0.16
-  for (let i = 0; i < 3; i++) {
-    const sx = w * (0.18 + i * 0.26)
-    const sw = w * 0.2
-    const sy = lakeY + (h - lakeY) * 0.14
-    const sg = x.createLinearGradient(0, lakeY, 0, sy)
-    sg.addColorStop(0, rgba('#b9d6d9', 0.5))
-    sg.addColorStop(1, rgba('#b9d6d9', 0))
-    x.fillStyle = sg
-    x.beginPath()
-    x.moveTo(sx - sw / 2, lakeY + 2)
-    x.lineTo(sx + sw / 2, lakeY + 2)
-    x.quadraticCurveTo(sx, lakeY + 2, sx, sy)
-    x.quadraticCurveTo(sx, lakeY + 2, sx - sw / 2, lakeY + 2)
-    x.fill()
-  }
-  x.globalAlpha = 1
 
   lightSky = c
 }
@@ -503,17 +772,48 @@ function buildLight() {
   }
 
   clouds = []
-  for (let i = 0; i < 3; i++) {
+  const cloudCount = REDUCED ? 6 : 9
+  for (let i = 0; i < cloudCount; i++) {
+    const depth = (i + rand(0, 0.8)) / cloudCount
+    const tint = CLOUD_TINTS[i % CLOUD_TINTS.length]!
     clouds.push({
+      x: rand(-0.15, 1.15) * cssW,
+      y: rand(0.03, 0.42) * cssH,
+      // 大片大片的云：近处的更大、更实，会把远处的遮住
+      s: lerp(0.55, 1.3, depth) * clamp(cssW / 1440, 0.62, 1.25),
+      vx: REDUCED ? 0 : lerp(5, 22, depth),
+      depth,
+      bob: rand(0, Math.PI * 2),
+      sprite: cloudSprite(tint[0], tint[1], i + 1)
+    })
+  }
+  // 由远及近绘制：近处的云压住远处的云，形成层层遮掩
+  clouds.sort((a, b) => a.depth - b.depth)
+
+  leaves = []
+  const leafCount = Math.round(clamp(cssW / 90, 10, 20) * (REDUCED ? 0.5 : 1))
+  for (let i = 0; i < leafCount; i++) {
+    const tint = LEAF_TINTS[i % LEAF_TINTS.length]!
+    leaves.push({
       x: rand(-0.1, 1.1) * cssW,
-      y: rand(0.08, 0.42) * cssH,
-      s: rand(0.5, 1),
-      vx: rand(4, 10)
+      y: rand(-0.1, 1.05) * cssH,
+      vx: REDUCED ? 0 : rand(26, 74),
+      vy: REDUCED ? 0 : rand(16, 48),
+      kx: 0,
+      ky: 0,
+      rot: rand(0, Math.PI * 2),
+      vrot: REDUCED ? 0 : rand(-1.1, 1.1),
+      flip: rand(0, Math.PI * 2),
+      flipSpeed: REDUCED ? 0 : rand(0.9, 2.4) * (Math.random() < 0.5 ? -1 : 1),
+      sway: rand(0, Math.PI * 2),
+      swaySpeed: REDUCED ? 0 : rand(0.6, 1.5),
+      size: rand(0.5, 1),
+      alpha: rand(0.55, 0.9),
+      sprite: leafSprite(tint.vein, tint.body, i + 1)
     })
   }
 
   ripples = []
-  slices = []
   scratches = []
   pressPulses = []
   ambientTimer = rand(6, 10)
@@ -546,66 +846,6 @@ function spawnRipple(x: number, y: number, strength = 1) {
     maxR: Math.min(cssW, cssH) * rand(0.2, 0.3) * scale,
     seed: rand(0, Math.PI * 2)
   })
-}
-
-/** 水痕沟（暗部贴图）：被指尖压暗的沟槽，前端（右）贴着指针，向尾部收细 */
-let sliceGroove: HTMLCanvasElement | null = null
-function sliceGrooveSprite(): HTMLCanvasElement {
-  if (sliceGroove) return sliceGroove
-  sliceGroove = document.createElement('canvas')
-  sliceGroove.width = 160
-  sliceGroove.height = 64
-  const x = sliceGroove.getContext('2d')
-  if (!x) return sliceGroove
-  const g = x.createLinearGradient(10, 0, 150, 0)
-  g.addColorStop(0, 'rgba(44, 94, 107, 0)')
-  g.addColorStop(0.55, 'rgba(44, 94, 107, 0.2)')
-  g.addColorStop(1, 'rgba(44, 94, 107, 0.5)')
-  x.fillStyle = g
-  x.beginPath()
-  x.moveTo(10, 32)
-  x.quadraticCurveTo(64, 8, 150, 18)
-  x.quadraticCurveTo(157, 32, 150, 46)
-  x.quadraticCurveTo(64, 56, 10, 32)
-  x.closePath()
-  x.fill()
-  return sliceGroove
-}
-
-/** 水痕棱线（亮部贴图）：沟槽两侧翻开的水脊 + 尾部向后绽开的八字水花 */
-let sliceCrest: HTMLCanvasElement | null = null
-function sliceCrestSprite(): HTMLCanvasElement {
-  if (sliceCrest) return sliceCrest
-  sliceCrest = document.createElement('canvas')
-  sliceCrest.width = 160
-  sliceCrest.height = 64
-  const x = sliceCrest.getContext('2d')
-  if (!x) return sliceCrest
-  x.lineCap = 'round'
-  const g = x.createLinearGradient(10, 0, 150, 0)
-  g.addColorStop(0, 'rgba(255, 246, 220, 0)')
-  g.addColorStop(0.6, 'rgba(255, 250, 230, 0.32)')
-  g.addColorStop(1, 'rgba(255, 255, 255, 0.92)')
-  x.strokeStyle = g
-  x.lineWidth = 2.6
-  x.beginPath()
-  x.moveTo(12, 31)
-  x.quadraticCurveTo(64, 8, 148, 19)
-  x.stroke()
-  x.beginPath()
-  x.moveTo(12, 33)
-  x.quadraticCurveTo(64, 56, 148, 45)
-  x.stroke()
-  // 尾部八字水花
-  x.strokeStyle = 'rgba(255, 250, 230, 0.34)'
-  x.lineWidth = 2
-  x.beginPath()
-  x.moveTo(34, 29)
-  x.lineTo(12, 16)
-  x.moveTo(34, 35)
-  x.lineTo(12, 48)
-  x.stroke()
-  return sliceCrest
 }
 
 /** 指尖凹痕（暗部）：水面被按下去的一小片阴影 */
@@ -642,12 +882,6 @@ function dimpleRimSprite(): HTMLCanvasElement {
     x.stroke()
   })
   return dimpleRim
-}
-
-function spawnSlice(x: number, y: number, ang: number, scale: number) {
-  // 与深色星屑（0.35–0.7s）同量级的短寿命：拖尾只贴着指针一小段
-  if (slices.length >= 12) slices.shift()
-  slices.push({ x, y, ang, scale, life: 0.28, maxLife: 0.28 })
 }
 
 function spawnPressPulse(x: number, y: number) {
@@ -693,10 +927,38 @@ function updateLight(dt: number) {
     else if (m.x > cssW + 32) m.x = -32
   }
 
-  // 云朵漂移
+  // 云朵漂移（各自的层深决定速度：近快远慢）
   for (const cl of clouds) {
     cl.x += cl.vx * dt
-    if (cl.x > cssW + 160) { cl.x = -160; cl.y = rand(0.08, 0.42) * cssH }
+    const half = (CLOUD_W * cl.s) / 2
+    if (cl.x - half > cssW + 40) {
+      cl.x = -half - rand(0, 120)
+      cl.y = rand(0.03, 0.42) * cssH
+    }
+  }
+
+  // 叶片：随风斜飘 + 翻转 + 轻摆，被指针推开后阻尼回落到风速
+  for (const lf of leaves) {
+    lf.sway += lf.swaySpeed * dt
+    lf.flip += lf.flipSpeed * dt
+    lf.rot += lf.vrot * dt
+    lf.x += (lf.vx + lf.kx + Math.sin(lf.sway) * 22) * dt
+    lf.y += (lf.vy + lf.ky + Math.cos(lf.sway * 0.8) * 12) * dt
+    lf.kx *= Math.max(0, 1 - 1.6 * dt)
+    lf.ky *= Math.max(0, 1 - 1.6 * dt)
+    const m = 70
+    if (lf.x > cssW + m || lf.y > cssH + m) {
+      // 从左侧或上缘重新飘入
+      if (Math.random() < 0.55) {
+        lf.x = -m
+        lf.y = rand(-0.1, 0.9) * cssH
+      } else {
+        lf.x = rand(-0.1, 0.9) * cssW
+        lf.y = -m
+      }
+      lf.kx = 0
+      lf.ky = 0
+    }
   }
 
   // 涟漪
@@ -707,14 +969,6 @@ function updateLight(dt: number) {
     rp.speed *= Math.max(0.25, 1 - 0.55 * dt)
     rp.alpha *= Math.max(0, 1 - 0.6 * dt)
     if (rp.r >= rp.maxR || rp.alpha < 0.014) ripples.splice(i, 1)
-  }
-
-  // 水痕：短寿命，到点即回收（拖尾不过几个身位）
-  for (let i = slices.length - 1; i >= 0; i--) {
-    const s = slices[i]
-    if (!s) continue
-    s.life -= dt
-    if (s.life <= 0) slices.splice(i, 1)
   }
 
   // 按压脉冲
@@ -735,7 +989,7 @@ function updateLight(dt: number) {
     }
   }
 
-  // 指尖推开浮尘（单点 O(motes)，取代旧的波前推尘双重循环）
+  // 指尖推开浮尘与叶片（单点 O(n)，取代旧的波前推尘双重循环）
   if (mouse.inWindow) {
     const R = 64 * (pointerDown ? 1.5 : 1)
     const strength = 30 * (pointerDown ? 2.2 : 1)
@@ -748,6 +1002,17 @@ function updateLight(dt: number) {
       const f = (1 - d / R) * strength * dt
       m.vx += (dx / d) * f * m.depth
       m.vy += (dy / d) * f * m.depth
+    }
+    const LR = R * 1.8
+    for (const lf of leaves) {
+      const dx = lf.x - smoothX
+      const dy = lf.y - smoothY
+      const d2 = dx * dx + dy * dy
+      if (d2 >= LR * LR) continue
+      const d = Math.sqrt(d2) || 1
+      const f = (1 - d / LR) * strength * dt * 6
+      lf.kx += (dx / d) * f
+      lf.ky += (dy / d) * f
     }
   }
 
@@ -778,20 +1043,35 @@ function drawLight() {
   if (!x) return
   x.clearRect(0, 0, cssW, cssH)
 
-  // 1. 天空 + 山峦 + 湖面（静态层）
+  // 1. 天空 + 湖面（静态层）
   if (lightSky) x.drawImage(lightSky, 0, 0, cssW, cssH)
 
-  // 2. 云
-  x.globalCompositeOperation = 'lighter'
-  const cloud = getCloudSprite()
+  // 2. 云：由远及近依次绘制（source-over），近处的云实打实地遮住远处的云
+  x.globalCompositeOperation = 'source-over'
   for (const cl of clouds) {
-    const s = 320 * cl.s
-    x.globalAlpha = 0.5 * cl.s
-    x.drawImage(cloud, cl.x - s / 2, cl.y - s / 4, s, s * 0.44)
+    const w = CLOUD_W * cl.s
+    const h = CLOUD_H * cl.s
+    const y = cl.y + Math.sin(time * 0.18 + cl.bob) * 5
+    x.globalAlpha = lerp(0.7, 0.96, cl.depth)
+    x.drawImage(cl.sprite, cl.x - w / 2, y - h / 2, w, h)
   }
   x.globalAlpha = 1
 
-  // 3. 湖面粼光
+  // 3. 叶片：半透明叶身 + 发光叶脉；横向按 cos 压缩 = 叶片在空中翻转
+  for (const lf of leaves) {
+    const cs = Math.cos(lf.flip)
+    const squash = Math.abs(cs) < 0.28 ? (cs < 0 ? -0.28 : 0.28) : cs
+    x.save()
+    x.translate(lf.x, lf.y)
+    x.rotate(lf.rot)
+    x.scale(lf.size * squash, lf.size)
+    x.globalAlpha = lf.alpha
+    x.drawImage(lf.sprite, -LEAF_SIZE / 2, -LEAF_SIZE / 2)
+    x.restore()
+  }
+  x.globalAlpha = 1
+
+  // 4. 湖面粼光
   x.globalCompositeOperation = 'lighter'
   for (const c of caustics) {
     const pulse = 0.7 + 0.3 * Math.sin(c.phase)
@@ -801,7 +1081,7 @@ function drawLight() {
   }
   x.globalAlpha = 1
 
-  // 4. 浮光尘埃
+  // 5. 浮光尘埃
   for (const m of motes) {
     const pulse = 0.62 + 0.38 * Math.sin(m.phase * 1.6)
     const s = m.r * 9
@@ -815,7 +1095,7 @@ function drawLight() {
   }
   x.globalAlpha = 1
 
-  // 5. 涟漪（偶发雨滴的环境点缀）
+  // 6. 涟漪（偶发雨滴的环境点缀）
   const ring = ringSprite('#d89a4e')
   for (const rp of ripples) {
     const prog = 1 - rp.r / rp.maxR
@@ -834,26 +1114,13 @@ function drawLight() {
   }
   x.globalAlpha = 1
 
-  // 6. 划开水面 · 暗部：指尖凹痕 + 水痕沟 + 划痕沟（压暗水面 = 按进去的感觉）
+  // 7. 划开水面 · 暗部：指尖凹痕 + 划痕沟（压暗水面 = 按进去的感觉）
   //    注意切回 source-over：前面的云/粼光/浮尘都叠在 lighter 模式上
   x.globalCompositeOperation = 'source-over'
   if (mouse.inWindow) {
     const ds = 30 + smoothSpd * 0.035 + (pointerDown ? 18 : 0)
     x.globalAlpha = 0.5 + (pointerDown ? 0.28 : 0)
     x.drawImage(dentSprite(), smoothX - ds / 2, smoothY - ds / 2, ds, ds)
-  }
-  const groove = sliceGrooveSprite()
-  for (const s of slices) {
-    const f = s.life / s.maxLife
-    if (f <= 0) continue
-    const w = 150 * s.scale
-    const h = 64 * s.scale
-    x.save()
-    x.translate(s.x, s.y)
-    x.rotate(s.ang)
-    x.globalAlpha = 0.85 * f
-    x.drawImage(groove, -w * 0.94, -h / 2, w, h)
-    x.restore()
   }
   x.globalAlpha = 1
   x.lineJoin = 'round'
@@ -869,21 +1136,8 @@ function drawLight() {
     x.stroke()
   }
 
-  // 7. 划开水面 · 亮部：水痕棱线 + 划痕切光 + 凹痕反光 + 按压回拢圈
+  // 8. 划开水面 · 亮部：划痕切光 + 凹痕反光 + 按压回拢圈
   x.globalCompositeOperation = 'lighter'
-  const crest = sliceCrestSprite()
-  for (const s of slices) {
-    const f = s.life / s.maxLife
-    if (f <= 0) continue
-    const w = 150 * s.scale
-    const h = 64 * s.scale
-    x.save()
-    x.translate(s.x, s.y)
-    x.rotate(s.ang)
-    x.globalAlpha = 0.8 * f
-    x.drawImage(crest, -w * 0.94, -h / 2, w, h)
-    x.restore()
-  }
   for (const sc of scratches) {
     if (sc.pts.length < 2) continue
     const fade = sc.done ? clamp(sc.life / sc.maxLife, 0, 1) : 1
@@ -966,7 +1220,6 @@ const moon = { x: 0, y: 0, r: 40 }
 
 let darkSky: HTMLCanvasElement | null = null
 let farStars: HTMLCanvasElement | null = null
-let village: HTMLCanvasElement | null = null
 let stars: Star[] = []
 let paintedStars: PaintedStar[] = []
 let galaxySprite: HTMLCanvasElement | null = null
@@ -1067,58 +1320,6 @@ function buildFarStars() {
   farStars = c
 }
 
-/** 山脚村落：两层山影 + 亮着暖灯的窗户 */
-function buildVillage() {
-  const c = makeFullLayer()
-  if (!c) return
-  const x = c.getContext('2d')!
-  const w = cssW
-  const h = cssH
-  const baseY = h * 0.78
-
-  // 远山
-  x.fillStyle = '#0d1230'
-  x.beginPath()
-  x.moveTo(0, h)
-  for (let i = 0; i <= 30; i++) {
-    const px = (i / 30) * w
-    const py = baseY + h * 0.06 * Math.sin(i * 0.55 + 1.2)
-    x.lineTo(px, py)
-  }
-  x.lineTo(w, h)
-  x.closePath()
-  x.fill()
-
-  // 近山（更深）
-  x.fillStyle = '#080c22'
-  x.beginPath()
-  x.moveTo(0, h)
-  for (let i = 0; i <= 30; i++) {
-    const px = (i / 30) * w
-    const py = baseY + h * 0.13 + h * 0.05 * Math.sin(i * 0.4 + 4)
-    x.lineTo(px, py)
-  }
-  x.lineTo(w, h)
-  x.closePath()
-  x.fill()
-
-  // 暖灯窗户（沿近山分布）
-  const winCount = Math.round(clamp(w / 160, 8, 14))
-  for (let i = 0; i < winCount; i++) {
-    const wx = rand(0.05, 0.95) * w
-    const wy = baseY + h * 0.13 + h * 0.05 * Math.sin((wx / w) * 30 * 0.4 + 4) + rand(-6, 10)
-    const glow = glowSprite('#fbbf24')
-    const gs = rand(14, 26)
-    x.globalAlpha = rand(0.35, 0.6)
-    x.drawImage(glow, wx - gs / 2, wy - gs / 2, gs, gs)
-    x.globalAlpha = 1
-    x.fillStyle = 'rgba(255, 232, 170, 0.95)'
-    x.fillRect(wx - 1, wy - 1, 2.2, 2.2)
-  }
-
-  village = c
-}
-
 /** 圆星涡（旋涡星系）：螺旋星臂 + 明亮核心 —— 整张贴图一次烘焙，每帧只旋转贴图 */
 function buildGalaxy() {
   galaxyCx = cssW * 0.45
@@ -1197,7 +1398,6 @@ function buildGalaxy() {
 function buildDark() {
   buildDarkSky()
   buildFarStars()
-  buildVillage()
 
   const starCount = Math.round(clamp(props.particleCount * 0.42 * (REDUCED ? 0.6 : 1), 26, 58))
   stars = []
@@ -1445,10 +1645,7 @@ function drawDark() {
   x.globalAlpha = 1
   x.drawImage(getMoonSprite(), moon.x - ms / 2, moon.y - ms / 2, ms, ms)
 
-  // 7. 村落（覆盖底部星空）
-  if (village) x.drawImage(village, 0, 0, w, h)
-
-  // 8. 流星（油画尾迹 + 碎屑）
+  // 7. 流星（油画尾迹 + 碎屑）
   x.lineCap = 'round'
   for (const m of meteors) {
     const fade = clamp(m.life / m.maxLife, 0, 1)
@@ -1530,29 +1727,17 @@ let prevSy = -9999
 let smoothSpd = 0
 let lastMouseX = -9999
 let lastMouseY = -9999
-let sliceDistAccum = 0
-let lastSliceTime = 0
 let pointerDown = false
 
-/** 指针在湖面上划动：按距离节流地绽开水痕；按住时追加划痕 */
+/** 指针在湖面上移动：首次进入给一个回拢圈；按住时追加划痕 */
 function interactMove(px: number, py: number) {
   if (lastMouseX < -500) {
-    // 首次进入只对位 + 一个轻轻的回拢圈，不出拖痕
+    // 首次进入只对位 + 一个轻轻的回拢圈
     spawnPressPulse(px, py)
     return
   }
-  const dx = px - lastMouseX
-  const dy = py - lastMouseY
-  const dist = Math.hypot(dx, dy)
-  if (dist <= 0.5) return
-  const now = performance.now()
-  sliceDistAccum += dist
-  if (sliceDistAccum >= 24 && now - lastSliceTime > 24) {
-    spawnSlice(px, py, Math.atan2(dy, dx), clamp(dist / 42, 0.5, 1.15))
-    sliceDistAccum = 0
-    lastSliceTime = now
-  }
-  if (pointerDown) appendScratchPoint(px, py)
+  if (!pointerDown) return
+  appendScratchPoint(px, py)
 }
 
 function pointerPressAt(px: number, py: number) {
@@ -1590,7 +1775,6 @@ function handleMouseLeave() {
   mouse.inWindow = false
   lastMouseX = -9999
   lastMouseY = -9999
-  sliceDistAccum = 0
   smoothSpd = 0
   pointerRelease()
 }
@@ -1729,9 +1913,9 @@ onUnmounted(() => {
   window.removeEventListener('touchstart', handleTouchStart)
   window.removeEventListener('touchmove', handleTouchMove)
   window.removeEventListener('touchend', handleTouchEnd)
-  slices = []
   scratches = []
   pressPulses = []
+  leaves = []
 })
 </script>
 

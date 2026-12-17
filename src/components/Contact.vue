@@ -24,16 +24,15 @@
         <form
           ref="cardRef"
           class="contact-card"
+          :class="{ warping }"
           novalidate
-          @submit.prevent="handleSubmit"
+          @submit.prevent="onFormSubmit"
+          @pointermove="onPointerMove"
+          @pointerdown="onPointerDown"
         >
           <!-- 卡内液体：初始没过姓名球，展开某栏即被撑到该栏下方，收起又涨回 -->
           <div class="card-liquid" aria-hidden="true">
-            <i
-              ref="poolRef"
-              class="card-pool"
-              :class="{ stir: stirred }"
-            ><i class="pool-stir"><i class="pool-slosh"></i></i></i>
+            <canvas ref="poolRef" class="card-pool"></canvas>
           </div>
 
           <p class="card-caption">想发什么到我的邮箱？</p>
@@ -74,10 +73,9 @@
               </button>
 
               <div class="morph-clip">
-                <!-- 液体层：静止层贴壁打底；晃动层平时微荡，展开瞬间水平冲撞 -->
+                <!-- 液体层：真实水面模拟（弹簧-波动高度场），平时微荡，展开/输入时晃荡 -->
                 <div class="morph-liquid" aria-hidden="true">
-                  <i class="liquid-still"></i>
-                  <i class="liquid-stir"><i class="liquid-slosh"></i></i>
+                  <canvas :ref="(el) => setLiquidRef(el, f.key)" class="liquid-canvas"></canvas>
                 </div>
                 <textarea
                   v-if="f.type === 'textarea'"
@@ -88,6 +86,7 @@
                   rows="3"
                   :tabindex="expanded === f.key ? 0 : -1"
                   :aria-label="f.label"
+                  @input="onType(f.key)"
                   @blur="onFieldBlur"
                   @keydown.esc="onEsc"
                 ></textarea>
@@ -100,6 +99,7 @@
                   :placeholder="f.placeholder"
                   :tabindex="expanded === f.key ? 0 : -1"
                   :aria-label="f.label"
+                  @input="onType(f.key)"
                   @blur="onFieldBlur"
                   @keydown.esc="onEsc"
                 >
@@ -107,13 +107,52 @@
             </div>
           </div>
 
-          <button type="submit" class="btn-submit" :disabled="loading" @click="stirPool">
-            <span class="btn-body">
-              <span v-if="loading">发送中...</span>
-              <span v-else>发送消息</span>
-            </span>
-            <div class="btn-shine"></div>
-          </button>
+          <!-- 按钮按需加载：先占住高度，滚到附近才拉 chunk，换上后不跳版 -->
+          <div class="btn-slot">
+            <GlassActionButton
+              v-if="btnReady"
+              ref="btnRef"
+              type="button"
+              size="lg"
+              material="tinted"
+              class="btn-send"
+              pending-label="发送中"
+              success-label="已发送"
+              error-label="没发出去，再试一次"
+              :reset-after="3200"
+              :on-action="submitAction"
+            >
+              发送消息
+            </GlassActionButton>
+          </div>
+
+          <!-- 震荡圈：波前从按钮中心荡开，扫过卡内内容（盖在内容之上，不拦点击） -->
+          <canvas ref="shockRef" class="card-shock" aria-hidden="true"></canvas>
+
+          <!-- 空间扭曲：位移贴图每帧由 canvas 生成（环形矢量场），把波前经过处的像素推开 -->
+          <svg class="warp-defs" aria-hidden="true" focusable="false">
+            <filter
+              id="blast-warp"
+              ref="warpFilterRef"
+              filterUnits="userSpaceOnUse"
+              primitiveUnits="userSpaceOnUse"
+              color-interpolation-filters="sRGB"
+            >
+              <feImage
+                ref="warpMapRef"
+                preserveAspectRatio="none"
+                result="map"
+              />
+              <feDisplacementMap
+                ref="warpScaleRef"
+                in="SourceGraphic"
+                in2="map"
+                scale="0"
+                xChannelSelector="R"
+                yChannelSelector="G"
+              />
+            </filter>
+          </svg>
         </form>
 
         <!-- 竖排大标题：整串 ~~CONTACT~~ 一起旋转，紧贴卡片右侧，自上而下阅读 -->
@@ -124,7 +163,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, nextTick, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { Liquid } from '@/utils/liquid'
+import { Shockwave } from '@/utils/shockwave'
+
+// 液态玻璃按钮库有 190 kB（gzip 70 kB）且只服务页面最底部的一个按钮，
+// 所以按需加载：组件与它的样式表一起拆成独立 chunk，不进首屏关键路径。
+const GlassActionButton = defineAsyncComponent(async () => {
+  const [mod] = await Promise.all([
+    import('@techglint/liquid-glass-vue'),
+    import('@techglint/liquid-glass-vue/style.css'),
+  ])
+  return mod.GlassActionButton
+})
 
 interface ContactForm {
   name: string
@@ -161,21 +212,72 @@ const expanded = ref<FieldKey | null>(null)
 const shakeField = ref<FieldKey | null>(null)
 const loading = ref(false)
 
-// ============ 卡内液体：液面跟随展开字段升降 ============
+// 液态玻璃按钮的 chunk：滚到联系区附近才加载（不看的访客完全不用下载）
+const btnReady = ref(false)
+
+// ============ 液体：卡内液池 + 每个胶囊里的小液面 ============
+// 真实水面模拟（见 utils/liquid.ts）：液面是一排带速度的水柱，扰动会传播、反射、衰减。
 const cardRef = ref<HTMLFormElement | null>(null)
-const poolRef = ref<HTMLElement | null>(null)
+const poolRef = ref<HTMLCanvasElement | null>(null)
+const shockRef = ref<HTMLCanvasElement | null>(null)
+const warpMapRef = ref<SVGFEImageElement | null>(null)
+const warpScaleRef = ref<SVGFEDisplacementMapElement | null>(null)
+const warpFilterRef = ref<SVGFilterElement | null>(null)
+// 空间扭曲只在震荡进行时打开（滤镜有开销）
+const warping = ref(false)
 
 const rowRefs: Partial<Record<FieldKey, HTMLElement | null>> = {}
 const setRowRef = (el: unknown, key: FieldKey) => {
   rowRefs[key] = (el as HTMLElement | null) || null
 }
 
+const pillCanvases: Partial<Record<FieldKey, HTMLCanvasElement>> = {}
+const setLiquidRef = (el: unknown, key: FieldKey) => {
+  if (el) pillCanvases[key] = el as HTMLCanvasElement
+  else delete pillCanvases[key]
+}
+
+let pool: Liquid | null = null
+const pillLiquids: Partial<Record<FieldKey, Liquid>> = {}
+const morphEls: Partial<Record<FieldKey, HTMLElement>> = {}
+
+// 震荡圈（盖在卡内内容之上）+ 被波前推开的内容
+let shock: Shockwave | null = null
+interface Pushed {
+  el: HTMLElement
+  /** 元素中心（相对卡片左上角） */
+  cx: number
+  cy: number
+  dx: number
+  dy: number
+  vx: number
+  vy: number
+}
+let pushed: Pushed[] = []
+let shockX = 0
+let shockY = 0
+let pushActive = false
+
+const reducedMotion =
+  typeof window !== 'undefined'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null
+
+const allLiquids = (): Liquid[] => [
+  ...(pool ? [pool] : []),
+  ...(Object.keys(pillLiquids) as FieldKey[]).map((k) => pillLiquids[k]!),
+]
+
+const redraw = () => {
+  allLiquids().forEach((l) => l.draw())
+  shock?.draw()
+}
+
 // 液面规则：初始没过姓名球上方（球泡在水里）；展开某栏即撑到该栏下方；收起涨回初始
 const setLevel = (key: FieldKey | null) => {
   const card = cardRef.value
-  const pool = poolRef.value
   const row = rowRefs[key ?? 'name']
-  if (!card || !pool || !row) return
+  if (!card || !row || !pool) return
 
   const cardTop = card.getBoundingClientRect().top
   const rowRect = row.getBoundingClientRect()
@@ -194,24 +296,378 @@ const setLevel = (key: FieldKey | null) => {
     }
   }
 
-  pool.style.top = `${Math.round(level)}px`
+  pool.setLevel(level)
+  if (reducedMotion?.matches) redraw()
 }
 
-// 按压发送按钮：搅动一次液面
-const stirred = ref(false)
-let stirTimer = 0
-const stirPool = () => {
-  stirred.value = false
-  requestAnimationFrame(() => { stirred.value = true })
-  window.clearTimeout(stirTimer)
-  stirTimer = window.setTimeout(() => { stirred.value = false }, 1500)
+const initLiquids = () => {
+  const card = cardRef.value
+  const poolCanvas = poolRef.value
+  if (!card || !poolCanvas) return
+
+  pool = new Liquid(poolCanvas, {
+    columns: 56,
+    fill: 0.3,
+    couple: 4200,
+    bubbles: 8,
+    bubbleSize: [2, 5],
+    alpha: 0.92,
+    wallClimb: 3,
+    ambient: 3.6,
+    surfaceDepth: 8,
+  })
+  pool.resize(card.clientWidth, card.clientHeight)
+
+  for (const f of fields) {
+    const canvas = pillCanvases[f.key]
+    const morph = rowRefs[f.key]?.querySelector('.morph') as HTMLElement | null
+    if (!canvas || !morph) continue
+    morphEls[f.key] = morph
+    const liquid = new Liquid(canvas, {
+      columns: 18,
+      fill: 0.52,
+      couple: 1500,
+      bubbles: 2,
+      bubbleSize: [1.2, 2.6],
+      wallClimb: 1.6,
+      idle: 0.5,
+      ambient: 1.6,
+      surfaceDepth: 3,
+    })
+    liquid.resize(morph.clientWidth, morph.clientHeight)
+    pillLiquids[f.key] = liquid
+  }
+
+  applyReducedMotion()
+  setLevel(expanded.value)
+  redraw()
 }
+
+// 震荡圈画布：盖在内容之上，跟随卡片尺寸与主题色
+const initShock = () => {
+  const card = cardRef.value
+  const canvas = shockRef.value
+  if (!card || !canvas) return
+  shock = new Shockwave(canvas, { rings: 4 })
+  shock.resize(card.clientWidth, card.clientHeight)
+  shock.setColor(getComputedStyle(document.documentElement).getPropertyValue('--primary-color'))
+}
+
+// ---- 空间扭曲：每帧生成一张环形矢量位移贴图，喂给 SVG feDisplacementMap ----
+// 贴图 R/G 通道 = 该像素被推开的方向与强度（0.5 为不动），于是波前经过处真的发生折射。
+const WARP_N = 96 // 贴图边长（像素）；矢量场很平滑，小图足够
+// 滤镜区域向外扩一圈（px）：卡片的阴影（0 20px 60px）和被推开的像素不能被裁掉
+const WARP_PAD = 100
+// feDisplacementMap 的 scale：最大位移 ≈ scale / 2（px）。按卡片宽度取，窄卡不至于被扭坏
+const warpScaleFor = (w: number) => Math.max(34, Math.min(110, w * 0.15))
+let warpCanvas: HTMLCanvasElement | null = null
+let warpCtx: CanvasRenderingContext2D | null = null
+
+// 滤镜区域与位移贴图必须用「同一块明确的像素矩形」。
+// 用百分比时 feImage 只会铺到卡片边框盒，盒外 in2 是透明黑（=0），
+// feDisplacementMap 把它读成「往右下推 scale/2」，卡片外面就会多出一份整体平移的重影。
+const syncWarpGeometry = (): boolean => {
+  const card = cardRef.value
+  const filter = warpFilterRef.value
+  const img = warpMapRef.value
+  if (!card || !filter || !img) return false
+  const w = card.clientWidth
+  const h = card.clientHeight
+  if (!w || !h) return false
+  const W = w + WARP_PAD * 2
+  const H = h + WARP_PAD * 2
+  filter.setAttribute('filterUnits', 'userSpaceOnUse')
+  filter.setAttribute('x', String(-WARP_PAD))
+  filter.setAttribute('y', String(-WARP_PAD))
+  filter.setAttribute('width', String(W))
+  filter.setAttribute('height', String(H))
+  img.setAttribute('x', String(-WARP_PAD))
+  img.setAttribute('y', String(-WARP_PAD))
+  img.setAttribute('width', String(W))
+  img.setAttribute('height', String(H))
+  return true
+}
+
+const updateWarp = (): boolean => {
+  const card = cardRef.value
+  const img = warpMapRef.value
+  const disp = warpScaleRef.value
+  if (!card || !img || !disp || !shock) return false
+  if (!syncWarpGeometry()) return false
+
+  const fronts = shock.wavefronts
+  const charge = shock.chargeProgress
+  if (!fronts.length && charge <= 0) return false
+
+  if (!warpCanvas) {
+    warpCanvas = document.createElement('canvas')
+    warpCanvas.width = warpCanvas.height = WARP_N
+    warpCtx = warpCanvas.getContext('2d')
+  }
+  if (!warpCtx) return false
+
+  const w = card.clientWidth
+  const h = card.clientHeight
+  if (!w || !h) return false
+  const W = w + WARP_PAD * 2
+  const H = h + WARP_PAD * 2
+  const cx = shockX
+  const cy = shockY
+  const far = Math.max(
+    Math.hypot(cx, cy),
+    Math.hypot(w - cx, cy),
+    Math.hypot(cx, h - cy),
+    Math.hypot(w - cx, h - cy)
+  )
+  const ease = charge * charge
+  const data = warpCtx.createImageData(WARP_N, WARP_N)
+  const px = data.data
+
+  for (let j = 0; j < WARP_N; j++) {
+    const y = -WARP_PAD + (j / (WARP_N - 1)) * H
+    for (let i = 0; i < WARP_N; i++) {
+      const x = -WARP_PAD + (i / (WARP_N - 1)) * W
+      const dx = x - cx
+      const dy = y - cy
+      const d = Math.hypot(dx, dy) || 1
+      let m = 0
+      if (charge > 0) {
+        // 蓄力：几圈波前往震源收拢，空间往里塌
+        for (let k = 0; k < 4; k++) {
+          const r = far * 0.95 * (1 - ease) * (1 - k * 0.2) + 6
+          const gap = d - r
+          m -= (0.4 + 0.5 * charge) * (1 - k * 0.18) * Math.exp(-(gap * gap) / (2 * 48 * 48))
+        }
+      }
+      for (const f of fronts) {
+        if (f.r <= 0) continue
+        const gap = d - f.r
+        const s = f.width * 0.45
+        const fade = Math.pow(Math.max(0, 1 - f.r / f.max), 1.15) * f.alpha
+        m += fade * Math.exp(-(gap * gap) / (2 * s * s))
+      }
+      const k = (j * WARP_N + i) * 4
+      px[k] = 128 + 127 * Math.max(-1, Math.min(1, (dx / d) * m))
+      px[k + 1] = 128 + 127 * Math.max(-1, Math.min(1, (dy / d) * m))
+      px[k + 2] = 128
+      px[k + 3] = 255
+    }
+  }
+
+  warpCtx.putImageData(data, 0, 0)
+  img.setAttribute('href', warpCanvas.toDataURL('image/png'))
+  disp.setAttribute('scale', String(Math.round(warpScaleFor(w))))
+  return true
+}
+
+// 波前扫过时把卡内内容推开（远离震源），再由弹簧拉回原位 —— 原版 sweep 的「折射位移」
+// 蓄力阶段则相反：内容被微微吸向震源，蓄满才炸开
+const stepPush = (dt: number) => {
+  if (!pushActive || !shock) return
+  const span = Math.min(Math.max(dt, 0), 0.05)
+  const charge = shock.chargeProgress
+  let alive = false
+  for (const p of pushed) {
+    const d = Math.hypot(p.cx - shockX, p.cy - shockY) || 1
+    const ux = (p.cx - shockX) / d
+    const uy = (p.cy - shockY) / d
+    if (charge > 0) {
+      // 蓄力：往震源方向吸，越蓄越紧
+      const pull = 1500 * charge * charge
+      p.vx -= ux * pull * span
+      p.vy -= uy * pull * span
+    }
+    for (const f of shock.wavefronts) {
+      if (f.r <= 0) continue
+      const gap = d - f.r
+      if (Math.abs(gap) > f.width) continue
+      const k = Math.exp(-(gap * gap) / (2 * (f.width * 0.5) ** 2))
+      const acc = 9000 * f.alpha * k
+      p.vx += ux * acc * span
+      p.vy += uy * acc * span
+    }
+    // 弹簧回位（欠阻尼：推出去再荡回来）
+    p.vx += (-p.dx * 210 - p.vx * 15) * span
+    p.vy += (-p.dy * 210 - p.vy * 15) * span
+    p.dx += p.vx * span
+    p.dy += p.vy * span
+    if (Math.abs(p.dx) > 0.05 || Math.abs(p.dy) > 0.05 || Math.abs(p.vx) > 0.5 || Math.abs(p.vy) > 0.5) {
+      alive = true
+      // 被推开时略微放大：读作「被波顶起来」
+      const s = 1 + Math.min(0.08, Math.hypot(p.dx, p.dy) * 0.006)
+      p.el.style.transform = `translate3d(${p.dx.toFixed(2)}px, ${p.dy.toFixed(2)}px, 0) scale(${s.toFixed(3)})`
+    } else if (p.el.style.transform) {
+      p.el.style.transform = ''
+    }
+  }
+  if (!alive && !shock.active) {
+    pushActive = false
+    for (const p of pushed) p.el.style.transform = ''
+  }
+}
+
+// ---- 尺寸 / 可见性 / 主题 ----
+let sizeObserver: ResizeObserver | null = null
+let viewObserver: IntersectionObserver | null = null
+let themeObserver: MutationObserver | null = null
+let rafId = 0
+let lastT = 0
+let inView = true
 
 const onResize = () => setLevel(expanded.value)
 
-onMounted(() => nextTick(() => setLevel(null)))
+const tick = (now: number) => {
+  rafId = requestAnimationFrame(tick)
+  const dt = (now - lastT) / 1000
+  lastT = now
+  if (!inView) return
+  for (const l of allLiquids()) {
+    l.step(dt)
+    l.draw()
+  }
+  if (shock?.active) {
+    shock.step(dt)
+    shock.draw()
+    // 空间扭曲：只在震荡进行时挂上滤镜，结束后摘掉
+    if (updateWarp()) warping.value = true
+  } else if (warping.value) {
+    warping.value = false
+  }
+  stepPush(dt)
+}
+
+const applyReducedMotion = () => {
+  const on = !!reducedMotion?.matches
+  allLiquids().forEach((l) => l.setStatic(on))
+  if (on) {
+    shock?.clear()
+    pushActive = false
+    warping.value = false
+    for (const p of pushed) p.el.style.transform = ''
+    if (rafId) cancelAnimationFrame(rafId)
+    rafId = 0
+    redraw()
+  } else if (!rafId) {
+    lastT = performance.now()
+    rafId = requestAnimationFrame(tick)
+  }
+}
+
+const onThemeChange = () => {
+  allLiquids().forEach((l) => l.refreshTheme())
+  shock?.setColor(getComputedStyle(document.documentElement).getPropertyValue('--primary-color'))
+  redraw()
+}
+
+onMounted(() => {
+  nextTick(() => {
+    initLiquids()
+    initShock()
+
+    const card = cardRef.value
+    if (card && typeof ResizeObserver !== 'undefined') {
+      sizeObserver = new ResizeObserver(() => {
+        const c = cardRef.value
+        if (c && pool) pool.resize(c.clientWidth, c.clientHeight)
+        if (c && shock) shock.resize(c.clientWidth, c.clientHeight)
+        for (const key of Object.keys(morphEls) as FieldKey[]) {
+          const el = morphEls[key]
+          const liquid = pillLiquids[key]
+          if (el && liquid) liquid.resize(el.clientWidth, el.clientHeight)
+        }
+        if (!expanded.value) setLevel(null)
+        redraw()
+      })
+      sizeObserver.observe(card)
+      for (const key of Object.keys(morphEls) as FieldKey[]) {
+        sizeObserver.observe(morphEls[key]!)
+      }
+    }
+
+    if (card && typeof IntersectionObserver !== 'undefined') {
+      viewObserver = new IntersectionObserver(
+        (entries) => {
+          inView = entries[0]?.isIntersecting ?? true
+        },
+        { rootMargin: '200px' }
+      )
+      viewObserver.observe(card)
+    }
+
+    // 按钮的 chunk：首屏渲染完就预取（不等滚到联系区，用的时候才不用等）
+    const startPreload = () => {
+      const run = () => { btnReady.value = true }
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2500 })
+      else window.setTimeout(run, 1200)
+    }
+    if (document.readyState === 'complete') startPreload()
+    else window.addEventListener('load', startPreload, { once: true })
+
+    themeObserver = new MutationObserver(onThemeChange)
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+  })
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+  reducedMotion?.removeEventListener('change', applyReducedMotion)
+  if (rafId) cancelAnimationFrame(rafId)
+  sizeObserver?.disconnect()
+  viewObserver?.disconnect()
+  themeObserver?.disconnect()
+})
+
 onMounted(() => window.addEventListener('resize', onResize))
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+onMounted(() => reducedMotion?.addEventListener('change', applyReducedMotion))
+
+// ---- 交互：指针划过液面会推开水，输入时液面起涟漪，按发送按钮搅动液池 ----
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+let lastPlunge = 0
+
+const hitLiquid = (e: PointerEvent) => {
+  for (const key of Object.keys(morphEls) as FieldKey[]) {
+    const el = morphEls[key]
+    const liquid = pillLiquids[key]
+    if (!el || !liquid) continue
+    const r = el.getBoundingClientRect()
+    if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
+      const x = (e.clientX - r.left) / r.width
+      return { liquid, x, dy: e.clientY - r.top - liquid.surfaceAt(x), reach: 22 }
+    }
+  }
+  const card = cardRef.value
+  if (!card || !pool) return null
+  const r = card.getBoundingClientRect()
+  const x = clamp((e.clientX - r.left) / r.width, 0, 1)
+  return { liquid: pool, x, dy: e.clientY - r.top - pool.surfaceAt(x), reach: 56 }
+}
+
+const onPointerMove = (e: PointerEvent) => {
+  const now = performance.now()
+  if (now - lastPlunge < 45) return
+  const hit = hitLiquid(e)
+  if (!hit || Math.abs(hit.dy) > hit.reach) return
+  const speed = Math.hypot(e.movementX || 0, e.movementY || 0)
+  lastPlunge = now
+  // 指针在液面上方 → 把液面往下按；在液体里 → 把水往上顶
+  hit.liquid.plunge(hit.x, clamp(speed * 8, 40, 260) * (hit.dy > 0 ? -1 : 1))
+}
+
+const onPointerDown = (e: PointerEvent) => {
+  const hit = hitLiquid(e)
+  if (!hit || Math.abs(hit.dy) > hit.reach) return
+  hit.liquid.plunge(hit.x, hit.dy > 0 ? -260 : 380)
+}
+
+const onType = (key: FieldKey) => {
+  pillLiquids[key]?.plunge(0.15 + Math.random() * 0.7, 40 + Math.random() * 40)
+}
+
+// 按压发送按钮：搅动一次液池
+const stirPool = () => {
+  pool?.slosh(220)
+  pool?.plunge(0.5, 140)
+}
 
 const fieldRefs: Partial<Record<FieldKey, HTMLInputElement | HTMLTextAreaElement | null>> = {}
 const setFieldRef = (el: unknown, key: FieldKey) => {
@@ -224,6 +680,7 @@ const expand = (key: FieldKey) => {
   nextTick(() => {
     fieldRefs[key]?.focus()
     setLevel(key)
+    pillLiquids[key]?.slosh(130)
   })
 }
 
@@ -236,36 +693,135 @@ const onEsc = (e: KeyboardEvent) => {
   ;(e.target as HTMLInputElement | HTMLTextAreaElement).blur()
 }
 
-// 未通过校验的字段：展开 + 抖动提示
-const reject = (key: FieldKey) => {
+// 未通过校验的字段：展开 + 抖动提示，并抛错让按钮进入失败态（显示 errorLabel）
+const reject = (key: FieldKey): never => {
   expand(key)
   shakeField.value = key
   window.setTimeout(() => {
     if (shakeField.value === key) shakeField.value = null
   }, 600)
+  throw new Error(`invalid:${key}`)
 }
 
 // Web3Forms 访问密钥：https://web3forms.com/
 // 也可以放入环境变量 VITE_WEB3FORMS_ACCESS_KEY（.env.development / .env.production）
 const WEB3FORMS_ACCESS_KEY = import.meta.env.VITE_WEB3FORMS_ACCESS_KEY || '096a318a-081f-403d-8087-bf1501030837'
 
-const handleSubmit = async () => {
-  if (loading.value) return
+const btnRef = ref<{ $el?: HTMLElement } | null>(null)
 
-  if (!form.name.trim()) return reject('name')
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return reject('email')
-  if (!form.subject.trim()) return reject('subject')
-  if (!form.message.trim()) return reject('message')
+// 回车提交：借按钮自己的点击走一遍，按钮的 pending / success 状态才会跟着变
+const onFormSubmit = () => {
+  const el = btnRef.value?.$el as HTMLElement | undefined
+  el?.click()
+}
+
+// 发送成功：先蓄力（波前往按钮收拢、液面向按钮下陷），蓄满再震开卡内液体
+const CHARGE_SEC = 0.62
+const blastLiquids = () => {
+  const card = cardRef.value
+  if (!card || !pool) return
+  const cr = card.getBoundingClientRect()
+  const btn = btnRef.value?.$el as HTMLElement | undefined
+  const br = btn?.getBoundingClientRect()
+  const bx = br ? br.left + br.width / 2 : cr.left + cr.width / 2
+  const by = br ? br.top + br.height / 2 : cr.bottom
+  const ox = bx - cr.left
+  const oy = by - cr.top
+
+  // 1) 蓄力 → 炸开
+  const detonate = () => {
+    // 震荡圈：从按钮中心荡开，盖在内容之上（减弱动态偏好下不播）
+    if (shock && !reducedMotion?.matches) shock.fire(ox, oy)
+
+    // 卡内液池：只让它「被震开」而不是被灌满 —— 气势交给上面那层波前环
+    pool?.blast(ox / cr.width, 1500, {
+      y: oy,
+      lift: Math.min(72, cr.height * 0.11),
+      hold: 1,
+      rings: 3,
+    })
+
+    // 胶囊里的小液面：冲击波扫到时依次晃一下，并带一圈小震荡
+    for (const key of Object.keys(morphEls) as FieldKey[]) {
+      const el = morphEls[key]
+      const liquid = pillLiquids[key]
+      if (!el || !liquid) continue
+      const r = el.getBoundingClientRect()
+      const dist = Math.hypot(r.left + r.width / 2 - bx, r.top + r.height / 2 - by)
+      window.setTimeout(() => {
+        // 震源落在胶囊外（下方），波前从那个方向扫进来
+        liquid.blast(clamp((bx - r.left) / r.width, -0.5, 1.5), 1500, {
+          y: by - r.top,
+          rings: 2,
+        })
+      }, Math.min(650, dist * 0.9))
+    }
+  }
+
+  // 蓄力期间：液面往按钮方向下陷、内容被吸向震源（stepPush 里处理）
+  const gather = (k: number) => {
+    pool?.plunge(clamp(ox / cr.width, 0, 1), 260 + 160 * k)
+    pool?.slosh(-70)
+  }
+
+  if (!shock || reducedMotion?.matches) {
+    detonate()
+    return
+  }
+
+  shockX = ox
+  shockY = oy
+  // 波前扫到谁，就把谁推开（标题 + 四个字段行；按钮是震源，不动）
+  pushed = Array.from(card.querySelectorAll<HTMLElement>('.card-caption, .field-row')).map((el) => {
+    const r = el.getBoundingClientRect()
+    return {
+      el,
+      cx: r.left + r.width / 2 - cr.left,
+      cy: r.top + r.height / 2 - cr.top,
+      dx: 0,
+      dy: 0,
+      vx: 0,
+      vy: 0,
+    }
+  })
+  pushActive = true
+
+  shock.charge(ox, oy, CHARGE_SEC, detonate)
+  for (let i = 0; i < 4; i++) window.setTimeout(() => gather(i / 3), (i * CHARGE_SEC * 1000) / 4)
+}
+
+const onSent = () => {
+  // 重置表单并收起所有字段
+  Object.assign(form, {
+    name: '',
+    email: '',
+    subject: '',
+    message: '',
+    botcheck: ''
+  })
+  expanded.value = null
+  nextTick(() => setLevel(null))
+  blastLiquids()
+}
+
+// 按钮的 onAction：返回 Promise → 按钮保持 pending；抛错 → 按钮进入失败态
+const submitAction = async () => {
+  if (loading.value) return
+  stirPool()
+
+  if (!form.name.trim()) reject('name')
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) reject('email')
+  if (!form.subject.trim()) reject('subject')
+  if (!form.message.trim()) reject('message')
 
   loading.value = true
-
   try {
     // Web3Forms：无需后端，直接向表单服务提交，邮件会发到你在 web3forms.com 确认过的收件邮箱
     const response = await fetch('https://api.web3forms.com/submit', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Accept': 'application/json',
+        'Accept': 'application/json'
       },
       body: JSON.stringify({
         access_key: WEB3FORMS_ACCESS_KEY,
@@ -278,24 +834,11 @@ const handleSubmit = async () => {
     })
 
     const result = await response.json()
-
-    if (result.success) {
-      alert('消息发送成功！我会尽快回复您。')
-      // 重置表单并收起所有字段
-      Object.assign(form, {
-        name: '',
-        email: '',
-        subject: '',
-        message: '',
-        botcheck: ''
-      })
-      expanded.value = null
-    } else {
-      alert(result.message || '发送失败，请重试')
-    }
+    if (!result.success) throw new Error(result.message || '发送失败，请重试')
+    onSent()
   } catch (error) {
     console.error('提交表单失败:', error)
-    alert('网络错误，请检查网络连接或稍后重试')
+    throw error
   } finally {
     loading.value = false
   }
@@ -448,10 +991,22 @@ const handleSubmit = async () => {
   padding: clamp(1.6rem, 4vw, 2.6rem) clamp(1.2rem, 4vw, 2.4rem);
   border-radius: clamp(1.8rem, 6vw, 3rem);
   background: var(--glass-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow-lg);
+}
+
+/* 卡片的毛玻璃模糊放在伪元素上，而不是卡片本身：
+   液态玻璃按钮（GlassActionButton）的引擎在宿主祖先带 backdrop-filter 时会放弃「液滴分离」，
+   按钮会退化成一条合并的胶囊。伪元素不参与按钮的祖先链，模糊照旧、液滴也照旧分开。 */
+.contact-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
 }
 
 .card-caption {
@@ -474,72 +1029,25 @@ const handleSubmit = async () => {
   z-index: 2;
 }
 
-/* 液池外壳：上下锚定（top 由 JS 按当前展开栏设置，bottom 贴卡片底），
-   top 过渡即液面升降 */
-.card-pool {
-  position: absolute;
-  left: -12%;
-  width: 124%;
-  top: 30%;
-  bottom: 0;
-  border-radius: 42% 42% 0 0 / 6% 6% 0 0;
-  transition: top 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* 搅动层：按压缩放按钮时液面倾斜涨落晃一次（与内层待机荡漾分离，避免动画覆盖） */
-.pool-stir {
+/* 液面由 canvas 实时绘制（utils/liquid.ts），这里只负责铺满容器 */
+.card-pool,
+.liquid-canvas {
   position: absolute;
   inset: 0;
-  border-radius: inherit;
-  transform-origin: 50% 100%;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
-.card-pool.stir .pool-stir {
-  animation: pool-stir 1.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* 液池本体：平时液面轻微荡漾 + 轻微涨落 */
-.pool-slosh {
+/* 震荡圈画布：盖在卡内内容之上，不拦点击 */
+.card-shock {
   position: absolute;
   inset: 0;
+  width: 100%;
+  height: 100%;
   border-radius: inherit;
-  transform-origin: 50% 100%;
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--primary-light) 28%, transparent),
-    color-mix(in srgb, var(--primary-color) 46%, transparent) 55%,
-    color-mix(in srgb, var(--primary-color) 54%, transparent));
-  animation: pool-sway 6s ease-in-out infinite alternate;
-}
-
-/* 液面高光 */
-.pool-slosh::before {
-  content: '';
-  position: absolute;
-  top: 2.5%;
-  left: 18%;
-  right: 18%;
-  height: 4%;
-  border-radius: 50%;
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--primary-light) 50%, transparent),
-    transparent);
-  filter: blur(3px);
-}
-
-@keyframes pool-sway {
-  from { transform: translateX(-1.2%) scaleY(1.04); }
-  to { transform: translateX(1.2%) scaleY(0.98); }
-}
-
-/* 按压发送按钮 → 液面倾斜涨落被搅动 */
-@keyframes pool-stir {
-  0% { transform: translateX(0) skewX(0deg) scaleY(1); }
-  18% { transform: translateX(4%) skewX(1.2deg) scaleY(1.07); }
-  38% { transform: translateX(-3.2%) skewX(-1deg) scaleY(0.95); }
-  56% { transform: translateX(2%) skewX(0.6deg) scaleY(1.04); }
-  72% { transform: translateX(-1.1%) skewX(-0.4deg) scaleY(0.97); }
-  86% { transform: translateX(0.5%) skewX(0.2deg) scaleY(1.02); }
-  100% { transform: translateX(0) skewX(0deg) scaleY(1); }
+  pointer-events: none;
+  z-index: 6;
 }
 
 /* ============ 字段行：默认圆钮，点击延展 ============ */
@@ -669,90 +1177,13 @@ const handleSubmit = async () => {
   pointer-events: none;
 }
 
-/* ============ 液体层（底部晃动，不旋转） ============ */
-/* 装液体的容器：跟随圆/胶囊外形裁剪 */
+/* ============ 液体层（canvas 实时液面，跟随圆/胶囊外形裁剪） ============ */
 .morph-liquid {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
-}
-
-/* 静止层：贴壁打底，保证液体始终贴着左右壁 */
-.liquid-still,
-.liquid-slosh {
-  position: absolute;
-  left: -25%;
-  width: 150%;
-  height: 200%;
-  top: 56%;
-}
-
-.liquid-still {
-  border-radius: 46% 46% 0 0 / 9% 9% 0 0;
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--primary-light) 30%, transparent),
-    color-mix(in srgb, var(--primary-color) 48%, transparent));
-}
-
-/* 晃动层：略高于静止层。晃动动画在外层容器上（与内层待机动画分离，
-   避免同元素两个动画互相覆盖——否则待机动画永不重启，会一直压住晃动） */
-.liquid-stir {
-  position: absolute;
-  left: -25%;
-  width: 150%;
-  height: 200%;
-  top: 52%;
-  /* 以底中心为原点：涨落沿液面上下，倾斜绕底摆动 */
-  transform-origin: 50% 100%;
-}
-
-.morph.open .liquid-stir {
-  animation: liquid-slosh 1.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-/* 内层液体本体：平时液面微微荡漾 + 轻微涨落 */
-.liquid-slosh {
-  position: absolute;
-  inset: 0;
-  transform-origin: 50% 100%;
-  border-radius: 46% 46% 0 0 / 8% 8% 0 0;
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--primary-light) 40%, transparent),
-    color-mix(in srgb, var(--primary-color) 56%, transparent));
-  animation: liquid-idle 7s ease-in-out infinite alternate;
-}
-
-/* 液面高光（提亮放大，晃动时肉眼可见） */
-.liquid-slosh::before {
-  content: '';
-  position: absolute;
-  top: 1%;
-  left: 18%;
-  right: 18%;
-  height: 6%;
-  border-radius: 50%;
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--primary-light) 70%, transparent),
-    transparent);
-  filter: blur(1.5px);
-}
-
-@keyframes liquid-idle {
-  from { transform: translateX(-3%) scaleY(1.03); }
-  to { transform: translateX(3%) scaleY(0.98); }
-}
-
-/* 展开瞬间：液体涌向一侧（液面倾斜）再反弹回落，伴随整体涨落 */
-@keyframes liquid-slosh {
-  0% { transform: translateX(0) skewX(0deg) scaleY(1); }
-  18% { transform: translateX(15%) skewX(6deg) scaleY(1.14); }
-  38% { transform: translateX(-12%) skewX(-5deg) scaleY(0.9); }
-  56% { transform: translateX(7.5%) skewX(3deg) scaleY(1.08); }
-  72% { transform: translateX(-4%) skewX(-2deg) scaleY(0.95); }
-  86% { transform: translateX(2%) skewX(1deg) scaleY(1.03); }
-  100% { transform: translateX(0) skewX(0deg) scaleY(1); }
 }
 
 /* 输入框：展开时淡入可输入，内容居中显示 */
@@ -789,79 +1220,22 @@ const handleSubmit = async () => {
   color: var(--text-muted);
 }
 
-/* ============ 发送按钮：漂浮在液体里的浮标 ============ */
-.btn-submit {
-  position: relative;
-  overflow: hidden;
+/* ============ 发送按钮：液态玻璃（GlassActionButton） ============ */
+/* 按钮按需加载，槽位先占住高度（按钮自身 48px + 上间距），chunk 到了不跳版 */
+.btn-slot {
+  display: flex;
+  justify-content: center;
+  min-height: calc(48px + 0.4rem);
   margin-top: 0.4rem;
-  padding: 0.95rem 3.2rem;
-  border: none;
-  border-radius: 2rem;
-  background: var(--gradient-primary);
+}
+
+/* tinted 材质从宿主自身的 CSS 背景取色，所以底色写在这里 */
+.btn-send {
+  margin-top: 0;
+  background: var(--primary-color);
   color: #fff;
-  font-size: 1.05rem;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 5px 20px color-mix(in srgb, var(--primary-color) 35%, transparent);
-  transition: transform 0.3s ease, box-shadow 0.3s ease, opacity 0.3s ease;
-}
-
-/* 文字随波轻浮：像漂在液面上的浮标 */
-.btn-body {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  animation: btn-bob 3.2s ease-in-out infinite alternate;
-}
-
-@keyframes btn-bob {
-  from { transform: translateY(0.5px); }
-  to { transform: translateY(-3.5px); }
-}
-
-.btn-submit:hover:not(:disabled) {
-  transform: translateY(-4px);
-  box-shadow: 0 8px 30px color-mix(in srgb, var(--primary-color) 55%, transparent);
-}
-
-/* 按压：往液面下压一截 */
-.btn-submit:active:not(:disabled) {
-  transform: translateY(2px);
-}
-
-/* 发送中：沉入液体，文字随之微微下沉 */
-.btn-submit:disabled .btn-body {
-  animation: btn-sink 0.6s ease forwards;
-}
-
-@keyframes btn-sink {
-  to { transform: translateY(3px); opacity: 0.85; }
-}
-
-.btn-submit:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-shine {
-  position: absolute;
-  top: 0;
-  left: -100%;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
-  animation: shine 3s ease-in-out infinite;
-}
-
-@keyframes shine {
-  0% { left: -100%; }
-  100% { left: 100%; }
+  font-family: inherit;
+  letter-spacing: 0.06em;
 }
 
 /* ============ 竖排大标题 ~~CONTACT~~（整串一起旋转） ============ */
@@ -942,17 +1316,26 @@ const handleSubmit = async () => {
   .morph-label,
   .field-row,
   .morph-input,
-  .btn-submit,
-  .btn-body,
   .shape,
-  .petal,
-  .btn-shine,
-  .liquid-slosh,
-  .liquid-stir,
-  .pool-slosh,
-  .pool-stir {
+  .petal {
     animation: none !important;
     transition: none !important;
   }
+}
+</style>
+
+<!-- 空间扭曲的滤镜引用不能放进 scoped 样式（scoped 会把 url(#id) 改写坏），单独放一个全局块 -->
+<style>
+.warp-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* 震荡进行时：整张卡（边框、液体、字段、按钮）一起被位移贴图折射 —— 空间真的被扭了一下。
+   实测祖先链上挂 SVG 滤镜不会让玻璃按钮放弃「液滴分离」（只有 backdrop-filter / isolation 会）。 */
+.contact-card.warping {
+  filter: url(#blast-warp);
 }
 </style>

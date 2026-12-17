@@ -121,11 +121,16 @@ html {
   user-select: none;
 }
 
-/* 基础重置 */
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+/* 基础重置
+   放进 @layer reset（最低层，顺序见 styles/layers.css）：
+   未分层规则会压过任何 @layer，会把液态玻璃组件库按钮内部的
+   .pl-6 / .p-4 / .-m-4 等留白清零，导致标签贴边、液滴分不开 */
+@layer reset {
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
 }
 
 html {

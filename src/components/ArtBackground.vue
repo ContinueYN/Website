@@ -20,14 +20,16 @@ import type { CSSProperties } from 'vue'
  *     移动的凹痕，按住拖动会留下渐渐愈合的划痕；浮光尘埃被指尖轻轻推开
  *
  * 深色「星月夜」Starry Night
- *   · 圆润的旋涡星涡（螺旋星臂 + 明亮核心，整图烘焙、缓缓旋转）
- *   · 斜贯夜空的银河星尘带 + 满月 + 画出来般的大星星
- *   · 油画尾迹的流星雨（带碎屑星尘），鼠标扫过溅起星屑
+ *   · 斜贯夜空的写实银河：低分辨率噪声场烘焙的蓝紫星云 + 暖金核球；半分辨率云粒纹理以星云亮度为遮罩叠回，
+ *     再用独立暗尘层（主裂谷 / 丝状暗纹 / 暗云团）剪出发光云与暗尘交织的层次，最后补一层彩色星云薄纱
+ *   · 动效：整片夜空缓慢平移微旋摇移、银河各处星云光团呼吸明灭并轻微游移、密集近星闪烁（含光晕与十字星芒）
+ *   · 沿银河聚集的密集微星与带光晕亮星；满月悬于右上；油画尾迹的流星雨（带碎屑星尘），鼠标扫过溅起星屑
  *
  * 性能设计
  *   · 渐变 / 光晕 / 波环 / 月亮 / 流星尾迹 / 星晕 → 全部预烘焙为离屏贴图
  *   · 天空、山峦、村落、星野等静态层一次性绘制，每帧整层贴回
- *   · DPR 上限 1.75；数量上限 + 距离节流；prefers-reduced-motion 自动降级
+ *   · 银河噪声场按 performance 时间片分帧烘焙并按尺寸缓存；浅色模式下空闲预热，切主题不再同步卡主线程
+ *   · DPR 上限 1.75；数量上限 + 距离节流；prefers-reduced-motion 自动降级（摇移/游移停止）
  */
 
 interface Props {
@@ -520,17 +522,18 @@ function getMoonSprite(): HTMLCanvasElement {
   return moonSprite
 }
 
-/** 「画出来」的大星星：只留一层柔和的辉光（同心晕环已去掉——太机械） */
-function paintedStarSprite(color: string, size = 256): HTMLCanvasElement {
-  const key = `pstar:${color}:${size}`
+/** 亮星的大气光晕（比 glowSprite 收得更紧，适合自然星空里的星晕） */
+function starHaloSprite(color: string, size = 96): HTMLCanvasElement {
+  const key = `halo:${color}:${size}`
   let s = spriteCache.get(key)
   if (s) return s
   s = makeSprite(size, (x, n) => {
     const c = n / 2
-    const g = x.createRadialGradient(c, c, 0, c, c, n * 0.48)
-    g.addColorStop(0, rgba(color, 0.95))
-    g.addColorStop(0.1, rgba(color, 0.52))
-    g.addColorStop(0.34, rgba(color, 0.13))
+    const g = x.createRadialGradient(c, c, 0, c, c, c)
+    g.addColorStop(0, rgba(color, 1))
+    g.addColorStop(0.12, rgba(color, 0.62))
+    g.addColorStop(0.32, rgba(color, 0.18))
+    g.addColorStop(0.62, rgba(color, 0.04))
     g.addColorStop(1, rgba(color, 0))
     x.fillStyle = g
     x.fillRect(0, 0, n, n)
@@ -538,8 +541,6 @@ function paintedStarSprite(color: string, size = 256): HTMLCanvasElement {
   spriteCache.set(key, s)
   return s
 }
-
-
 
 /** 离屏全幅画布 */
 function makeFullLayer(): HTMLCanvasElement | null {
@@ -831,6 +832,7 @@ function buildLight() {
       alpha: rand(0.05, 0.09)
     })
   }
+  scheduleDarkPrewarm()
 }
 
 function spawnRipple(x: number, y: number, strength = 1) {
@@ -1165,7 +1167,7 @@ function drawLight() {
 }
 
 // ============================================================
-//  深色「星月夜」—— 厚涂星涡 + 星野 + 新月 + 村落 + 流星
+//  深色「星月夜」—— 写实银河（星云 + 暗尘 + 密集星野）+ 满月 + 流星
 // ============================================================
 interface Star {
   x: number
@@ -1176,19 +1178,6 @@ interface Star {
   color: string
   flare: boolean
   baseAlpha: number
-}
-interface PaintedStar {
-  x: number
-  y: number
-  r: number
-  phase: number
-  color: string
-}
-interface FlowStar {
-  t: number
-  arm: number
-  speed: number
-  size: number
 }
 interface Meteor {
   x: number
@@ -1212,232 +1201,887 @@ interface Spark {
   color: string
 }
 
-const STAR_COLORS = ['#ffffff', '#e8ecff', '#c4b5fd', '#fde68a', '#93c5fd']
-const GALAXY_STAR_COLORS = ['#ffffff', '#e8ecff', '#c7d2fe', '#a5b4fc', '#fde68a']
-const GALAXY_TURNS = 1.9
+const STAR_COLORS = ['#ffffff', '#e8ecff', '#c7d4ff', '#fde8c4', '#b9c8ff']
+const BAND_STAR_COLORS = ['#ffffff', '#eef3ff', '#dbe6ff', '#fff0d6', '#c3d4ff', '#e6dcff']
+const BRIGHT_STAR_COLORS = ['#ffffff', '#e6eeff', '#cfe0ff', '#fff1d8', '#dccdff']
 
 const moon = { x: 0, y: 0, r: 40 }
 
 let darkSky: HTMLCanvasElement | null = null
 let farStars: HTMLCanvasElement | null = null
 let stars: Star[] = []
-let paintedStars: PaintedStar[] = []
-let galaxySprite: HTMLCanvasElement | null = null
-let flowStars: FlowStar[] = []
+let nebulaGlows: NebulaGlow[] = []
+let bandMotes: BandMote[] = []
 let meteors: Meteor[] = []
 let sparkles: Spark[] = []
 let meteorTimer = 0
 let sparkTimer = 0
-let galaxyCx = 0
-let galaxyCy = 0
-let galaxyR = 200
 
-/** 夜空：底色渐变 + 斜贯银河（星尘带）+ 天穹深处的星云色晕 */
-function buildDarkSky() {
-  const c = makeFullLayer()
-  if (!c) return
-  const x = c.getContext('2d')!
+/** 流动星云团：沿星带坐标来回漂移 + 明灭 + 胀缩，按星带切线方向拉长 */
+interface NebulaGlow {
+  t: number
+  dn: number
+  tSwing: number
+  dnSwing: number
+  r: number
+  color: string
+  base: number
+  speed: number
+  phase: number
+  stretch: number
+}
+
+/** 顺银河漂流的亮星：沿带坐标匀速流动，首尾循环 */
+interface BandMote {
+  t: number
+  dn: number
+  speed: number
+  size: number
+  color: string
+  phase: number
+  period: number
+}
+
+// ---------- 银河几何：自左下向右上斜贯夜空、略带上拱的星带 ----------
+const CORE_T = 0.34 // 银心在带上的位置
+let bandSpan = 11 // 沿带方向的噪声跨度（单位为星带宽度，按视口比例自适应，保证云团各向同性）
+const BAND_T_LO = 0.16 // 星带在屏幕内的可见 t 区间（两端控制点已伸到屏幕外）
+const BAND_T_HI = 0.9
+let bandW0 = 120 // 星带基准半宽（CSS px）
+const BAND_SAMPLES = 64
+let bandSampleX = new Float32Array(BAND_SAMPLES)
+let bandSampleY = new Float32Array(BAND_SAMPLES)
+let bandPts = { x0: 0, y0: 0, x1: 0, y1: 0, x2: 0, y2: 0 }
+
+function bandX(t: number): number {
+  const mt = 1 - t
+  return mt * mt * bandPts.x0 + 2 * mt * t * bandPts.x1 + t * t * bandPts.x2
+}
+
+function bandY(t: number): number {
+  const mt = 1 - t
+  return mt * mt * bandPts.y0 + 2 * mt * t * bandPts.y1 + t * t * bandPts.y2
+}
+
+/** 星带宽度随位置变化：银心附近鼓起，两端收窄 */
+function bandHalfWidth(t: number): number {
+  const dt = t - CORE_T
+  return bandW0 * (0.82 + 0.38 * Math.exp(-(dt * dt) / (2 * 0.16 * 0.16)))
+}
+
+let bandCssW = 0
+let bandCssH = 0
+
+function setupBand() {
   const w = cssW
   const h = cssH
+  // 窄星带：约占视口短边的 1/8 半宽，留出大片深空让银河像一条斜贯天际的光带
+  bandW0 = Math.max(44, Math.min(h * 0.125, w * 0.105))
+  // 两端都伸到屏幕外，避免星带在视野边缘被「截断」出直边
+  bandPts = { x0: w * 0.03, y0: h * 1.28, x1: w * 0.37, y1: h * 0.63, x2: w * 0.8, y2: -h * 0.26 }
+  for (let i = 0; i < BAND_SAMPLES; i++) {
+    const t = i / (BAND_SAMPLES - 1)
+    bandSampleX[i] = bandX(t)
+    bandSampleY[i] = bandY(t)
+  }
+  // 可见段弧长 / 基准半宽 → 噪声跨度：竖屏窄画面上星带更细长，跨度随之增大
+  let visibleLen = 0
+  for (let i = 1; i < BAND_SAMPLES; i++) {
+    const t1 = i / (BAND_SAMPLES - 1)
+    if (t1 < BAND_T_LO || t1 - 1 / (BAND_SAMPLES - 1) > BAND_T_HI) continue
+    visibleLen += Math.hypot(bandSampleX[i]! - bandSampleX[i - 1]!, bandSampleY[i]! - bandSampleY[i - 1]!)
+  }
+  bandSpan = clamp((visibleLen / bandW0) * 1.35, 6, 48)
+  bandCssW = w
+  bandCssH = h
+}
+
+/** 星带几何按当前视口惰性重建（尺寸不变时复用） */
+function ensureBand() {
+  if (bandCssW !== cssW || bandCssH !== cssH) setupBand()
+}
+
+/** 全屏范围内连续地求曲线上离 (x, y) 最近的点：粗采样选最近邻，再在邻域内三分细化 */
+function nearestBandT(x: number, y: number): number {
+  let best = 0
+  let bd = Infinity
+  for (let i = 0; i < BAND_SAMPLES; i++) {
+    const dx = x - bandSampleX[i]!
+    const dy = y - bandSampleY[i]!
+    const d2 = dx * dx + dy * dy
+    if (d2 < bd) {
+      bd = d2
+      best = i
+    }
+  }
+  const step = 1 / (BAND_SAMPLES - 1)
+  let lo = Math.max(0, (best - 1) * step)
+  let hi = Math.min(1, (best + 1) * step)
+  for (let i = 0; i < 7; i++) {
+    const third = (hi - lo) / 3
+    const m1 = lo + third
+    const m2 = hi - third
+    const d1x = x - bandX(m1)
+    const d1y = y - bandY(m1)
+    const d2x = x - bandX(m2)
+    const d2y = y - bandY(m2)
+    if (d1x * d1x + d1y * d1y < d2x * d2x + d2y * d2y) hi = m2
+    else lo = m1
+  }
+  return (lo + hi) / 2
+}
+
+/** 世界坐标 → 星带坐标（t 沿带位置、d 带符号垂直距离、w 该处半宽） */
+function bandCoords(x: number, y: number, out: { t: number; d: number; w: number }) {
+  const p = bandPts
+  const t = nearestBandT(x, y)
+  const mt = 1 - t
+  const cx = mt * mt * p.x0 + 2 * mt * t * p.x1 + t * t * p.x2
+  const cy = mt * mt * p.y0 + 2 * mt * t * p.y1 + t * t * p.y2
+  const tx = 2 * (mt * (p.x1 - p.x0) + t * (p.x2 - p.x1))
+  const ty = 2 * (mt * (p.y1 - p.y0) + t * (p.y2 - p.y1))
+  const tl = Math.hypot(tx, ty) || 1
+  const vx = x - cx
+  const vy = y - cy
+  // 左法向：沿带前进方向逆时针转 90°
+  const side = vx * -ty + vy * tx
+  out.t = t
+  out.d = side >= 0 ? Math.hypot(vx, vy) : -Math.hypot(vx, vy)
+  out.w = bandHalfWidth(t)
+}
+
+/** 星带坐标 → 屏幕坐标（dn 为以该处半宽为单位的横向偏移） */
+function bandPointAt(t: number, dn: number, out: { x: number; y: number; ang: number; w: number }) {
+  const p = bandPts
+  const mt = 1 - t
+  const cx = mt * mt * p.x0 + 2 * mt * t * p.x1 + t * t * p.x2
+  const cy = mt * mt * p.y0 + 2 * mt * t * p.y1 + t * t * p.y2
+  const tx = 2 * (mt * (p.x1 - p.x0) + t * (p.x2 - p.x1))
+  const ty = 2 * (mt * (p.y1 - p.y0) + t * (p.y2 - p.y1))
+  const tl = Math.hypot(tx, ty) || 1
+  const w = bandHalfWidth(t)
+  out.x = cx + (-ty / tl) * dn * w
+  out.y = cy + (tx / tl) * dn * w
+  out.ang = Math.atan2(ty, tx)
+  out.w = w
+}
+
+// ---------- 噪声（银河烘焙专用：整数哈希值噪声 + fBm） ----------
+function noiseHash(ix: number, iy: number, seed: number): number {
+  let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(seed, 1442695041)
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  h ^= h >>> 16
+  return (h >>> 0) * 2.3283064365386963e-10
+}
+
+function valueNoise(x: number, y: number, seed: number): number {
+  const ix = Math.floor(x)
+  const iy = Math.floor(y)
+  const fx = x - ix
+  const fy = y - iy
+  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
+  const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
+  const a = noiseHash(ix, iy, seed)
+  const b = noiseHash(ix + 1, iy, seed)
+  const c = noiseHash(ix, iy + 1, seed)
+  const d = noiseHash(ix + 1, iy + 1, seed)
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+}
+
+function fbm(x: number, y: number, seed: number, octaves = 3): number {
+  let amp = 0.5
+  let sum = 0
+  let norm = 0
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * valueNoise(x, y, seed + i * 131)
+    norm += amp
+    x = x * 2.03 + 17.13
+    y = y * 1.97 + 9.71
+    amp *= 0.5
+  }
+  return sum / norm
+}
+
+function smoothstep(e0: number, e1: number, v: number): number {
+  const t = clamp((v - e0) / (e1 - e0), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+/** 可复现的伪随机序列（银河的丝状暗尘 / 彩纱 / 星点布局每次重建保持一致） */
+function seededRng(seed: number): () => number {
+  let s = seed >>> 0
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    return s / 4294967296
+  }
+}
+
+/** 高斯随机（Box-Muller）：星点横向分布用 */
+function gauss(rnd: () => number): number {
+  const u = Math.max(1e-6, rnd())
+  const v = rnd()
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(Math.PI * 2 * v)
+}
+
+interface MilkyWayLayers {
+  glow: HTMLCanvasElement
+  dust: HTMLCanvasElement
+}
+
+interface MilkyBake {
+  bw: number
+  bh: number
+  k: number
+  py: number
+  glow: HTMLCanvasElement
+  dust: HTMLCanvasElement
+  gx: CanvasRenderingContext2D
+  dx: CanvasRenderingContext2D
+  gImg: ImageData
+  dImg: ImageData
+  gd: Uint8ClampedArray
+  dd: Uint8ClampedArray
+  bc: { t: number; d: number; w: number }
+}
+
+/**
+ * 烘焙银河的两个低分辨率像素场（逐行分片处理，切主题时不卡主线程）：
+ *   glow：蓝紫外晕 → 淡蓝白亮云带 → 暖金核球，再叠玫红 / 青蓝的发射星云斑
+ *   dust：穿过银心的主裂谷 + 脊状噪声等值线剪出的丝状暗纹 + 团块暗云
+ */
+function createMilkyBake(w: number, h: number): MilkyBake | null {
+  const bw = Math.round(clamp(w * 0.42, 280, 680))
+  const bh = Math.max(1, Math.round((bw * h) / w))
+  const glow = document.createElement('canvas')
+  glow.width = bw
+  glow.height = bh
+  const dust = document.createElement('canvas')
+  dust.width = bw
+  dust.height = bh
+  const gx = glow.getContext('2d')
+  const dx = dust.getContext('2d')
+  if (!gx || !dx) return null
+  const gImg = gx.createImageData(bw, bh)
+  const dImg = dx.createImageData(bw, bh)
+  return {
+    bw, bh, k: w / bw, py: 0, glow, dust, gx, dx, gImg, dImg,
+    gd: gImg.data, dd: dImg.data, bc: { t: 0, d: 0, w: bandW0 }
+  }
+}
+
+function bakeMilkyRow(m: MilkyBake, py: number) {
+  const { bw, k, gd, dd, bc } = m
+  const wy = (py + 0.5) * k
+  for (let px = 0; px < bw; px++) {
+    const wx = (px + 0.5) * k
+    bandCoords(wx, wy, bc)
+    const dn = bc.d / bc.w
+    if (dn > 3.4 || dn < -3.4) continue
+    // 带外边缘渐隐，避免像素场在截止处留下硬边
+    const edge = smoothstep(3.4, 2.0, Math.abs(dn))
+
+    const t = bc.t
+    const dt = t - CORE_T
+    // (U, V) 近似等比例：U 沿带、V 横带，两者同尺度才能长出团块状星云而不是平行条纹
+    const U = t * bandSpan
+    const V = dn
+
+    // 1) 二维域扭曲：让星带轮廓鼓起、凹进、边缘成絮状
+    const warpA = fbm(U * 0.55 + 1.7, V * 0.55 + 3.1, 11, 2) - 0.5
+    const warpB = valueNoise(U * 1.35 + 5.2, V * 1.35 + 7.4, 29) - 0.5
+    const dW = dn + warpA * 1.15 + warpB * 0.45
+
+    const coreAlong = Math.exp(-(dt * dt) / (2 * 0.11 * 0.11))
+    const tight = Math.exp(-0.5 * dW * dW)
+    const mid = Math.exp(-0.5 * (dW / 1.05) * (dW / 1.05))
+    const halo = Math.exp(-0.5 * (dW / 1.55) * (dW / 1.55))
+
+    // 2) 星云团块（二维噪声）：大星云bank → 团块明暗 → 中尺度斑驳 → 细粒颗粒
+    const bank = fbm(U * 0.72 + 13.1 + warpA, V * 0.72 + 2.4 + warpB, 47, 2)
+    const bankS = smoothstep(0.32, 0.72, bank)
+    const billow = fbm(U * 1.65 + warpA * 2.2 + 4.1, V * 1.65 + warpB * 2.2 + 1.3, 67, 3)
+    const billowS = smoothstep(0.3, 0.7, billow)
+    const mottle = fbm(U * 4.2 + warpA * 2.6 + 7.7, V * 4.2 + warpB * 2.6 + 3.9, 83, 2)
+    const mottleS = smoothstep(0.28, 0.72, mottle)
+    const grit = valueNoise(U * 10.5 + 2.9, V * 10.5 + 6.4, 97)
+    const gritS = smoothstep(0.22, 0.78, grit)
+
+    // 3) 银心核球：偏左下的一团暖光，中心更亮更白
+    const ct = dt / 0.105
+    const cv = (dW - 0.04) / 0.72
+    const coreBulge = Math.exp(-0.5 * (ct * ct * 0.8 + cv * cv))
+    const coreHot = Math.exp(-0.5 * ((dt / 0.058) * (dt / 0.058) + ((dW - 0.04) / 0.4) * ((dW - 0.04) / 0.4)))
+    const coreBroken = 0.58 + 0.42 * smoothstep(0.34, 0.68, billow * 0.6 + mottle * 0.4)
+
+    // 4) 三种底色：靛蓝外晕 / 淡蓝白亮云 / 杏橙到暖白的银心
+    const violetMix = smoothstep(0.32, 0.74, bank * 0.55 + billow * 0.45)
+    const outerR = lerp(42, 100, violetMix)
+    const outerG = lerp(74, 102, violetMix)
+    const outerB = lerp(198, 240, violetMix)
+    const innerR = lerp(196, 232, mottleS)
+    const innerG = lerp(212, 232, mottleS)
+    const innerB = 255
+    const warmHot = smoothstep(0.08, 0.9, coreHot * 0.72 + coreBulge * 0.34)
+    const warmR = 255
+    const warmG = lerp(150, 226, warmHot)
+    const warmB = lerp(74, 164, warmHot)
+
+    // 权重：亮云带只在带内成团；核心区大幅压掉冷云，避免暖光被蓝紫掺成粉色
+    const coreBulgeC = clamp(coreBulge, 0, 1)
+    const coreSuppress = 1 - 0.74 * coreBulgeC
+    const wo = (mid * 0.56 + halo * 0.26) * (0.38 + 0.62 * bankS) * (0.3 + 0.16 * coreAlong) * (0.2 + 0.8 * coreSuppress)
+    const cloudEnv = tight * 0.72 + mid * 0.3
+    const wi = cloudEnv * (0.42 + 0.58 * billowS) * (0.55 + 0.45 * bankS) * (0.58 + 0.42 * mottleS) * (0.76 + 0.24 * gritS) * 1.5 * coreSuppress
+    const ww = (coreBulge * 1.35 + coreHot * 1.05) * coreBroken
+
+    // 5) 彩色星云斑：核心翼侧一点暗玫红发射星云、中上段一点冷青反射星云
+    const hiiN = fbm(U * 1.9 + 13.7 + warpA * 1.5, V * 1.9 + 8.1 + warpB * 1.5, 113, 2)
+    const hiiM = Math.exp(-0.5 * ((dt - 0.07) / 0.1) * ((dt - 0.07) / 0.1)) * Math.exp(-0.5 * ((dW - 0.3) / 0.65) * ((dW - 0.3) / 0.65))
+    const wHii = smoothstep(0.5, 0.72, hiiN) * hiiM * 0.3
+    const cyN = fbm(U * 1.8 + 21.3 + warpB * 1.5, V * 1.8 + 2.9 + warpA * 1.5, 131, 2)
+    const cyM = Math.exp(-0.5 * ((dt - 0.15) / 0.115) * ((dt - 0.15) / 0.115)) * Math.exp(-0.5 * ((dW + 0.3) / 0.8) * ((dW + 0.3) / 0.8))
+    const wCy = smoothstep(0.5, 0.72, cyN) * cyM * 0.34
+
+    const total = wo + wi + ww + wHii + wCy
+    const idx = (py * bw + px) * 4
+    if (total > 0.004) {
+      gd[idx] = (outerR * wo + innerR * wi + warmR * ww + 255 * wHii + 92 * wCy) / total
+      gd[idx + 1] = (outerG * wo + innerG * wi + warmG * ww + 124 * wHii + 198 * wCy) / total
+      gd[idx + 2] = (outerB * wo + innerB * wi + warmB * ww + 150 * wHii + 255 * wCy) / total
+      gd[idx + 3] = (1 - Math.exp(-total * 1.14)) * 255 * edge
+    }
+
+    // —— 暗尘层：把发光的星云剪出裂缝与剪影 ——
+    // a) 暗云团：二维噪声阈值化后再用中尺度噪声打散，避免出现一整块死黑
+    const dMass = fbm(U * 0.9 + 21.3 + warpA * 1.6, V * 0.9 + 4.6 + warpB * 1.6, 151, 3)
+    const dMassS = smoothstep(0.54, 0.71, dMass) * (0.35 + 0.65 * smoothstep(0.3, 0.72, valueNoise(U * 2.2 + 1.1, V * 2.2 + 6.3, 157)))
+    // b) 暗尘细纹：各向同性的脊状等值线 → 蜿蜒成虫网般的暗纹（不再是顺带平行线）
+    const vN = fbm(U * 1.55 + 4.2 + warpA, V * 1.55 + 8.7 + warpB, 163, 3)
+    const vein1 = Math.pow(clamp(1 - Math.abs(vN * 2 - 1), 0, 1), 7)
+    const vN2 = fbm(U * 3.3 + 9.4 + warpB, V * 3.3 + 2.2 + warpA, 173, 2)
+    const vein2 = Math.pow(clamp(1 - Math.abs(vN2 * 2 - 1), 0, 1), 8)
+    const veinGate = smoothstep(0.44, 0.66, fbm(U * 0.8 + 6.1, V * 0.8 + 1.4, 179, 2))
+    // c) 主裂谷：蜿蜒穿过银心的宽暗带（被噪声打断，不是一条干净的直线）
+    const rOff = 0.2 * Math.sin(t * 9.5 + 0.8) + (valueNoise(t * 3.6 + 3.3, 0.5, 181) - 0.5) * 1.6
+    const rWid = 0.16 + 0.2 * valueNoise(t * 5.2 + 1.7, 2.2, 191)
+    const rq = (dn - rOff) / rWid
+    const rift = Math.exp(-0.5 * rq * rq) * (0.45 + 0.55 * smoothstep(0.3, 0.72, valueNoise(U * 1.4 + 7.7, V * 1.4 + 3.3, 193)))
+    // 暗尘集中在带内，银心附近更重
+    const dustEnv = (tight * 0.72 + mid * 0.46) * (0.4 + 0.6 * Math.exp(-0.5 * (dt / 0.32) * (dt / 0.32)))
+    const dustA = clamp((dMassS * 0.46 + vein1 * 0.28 * veinGate + vein2 * 0.12 * veinGate + rift * 0.5) * dustEnv * 0.92 * edge, 0, 0.8)
+    if (dustA > 0.01) {
+      const warmDust = smoothstep(0.3, 0.85, coreBulge)
+      dd[idx] = lerp(5, 24, warmDust)
+      dd[idx + 1] = lerp(8, 13, warmDust)
+      dd[idx + 2] = lerp(20, 22, warmDust)
+      dd[idx + 3] = dustA * 255
+    }
+  }
+}
+
+/** 彩色星云薄纱：玫红 / 青蓝 / 紫 / 琥珀几团低透明度色晕，给银河添照片里的色彩层次 */
+function paintBandVeil(x: CanvasRenderingContext2D, w: number, h: number) {
+  const rnd = seededRng(778899)
+  const bs = { x: 0, y: 0, ang: 0, w: 0 }
+  const scale = clamp(Math.min(w, h) / 900, 0.65, 1.4)
+  x.save()
+  x.globalCompositeOperation = 'lighter'
+  const blobs: Array<[number, number, string, number]> = [
+    [0.3, -0.35, '#ff7fa8', 0.06],
+    [0.37, 0.45, '#ff9b6e', 0.1],
+    [0.34, -0.08, '#ffd08a', 0.13],
+    [0.5, 0.28, '#c06bff', 0.07],
+    [0.6, -0.42, '#5fc4ff', 0.09],
+    [0.7, 0.22, '#7b8dff', 0.09],
+    [0.8, -0.25, '#6aa8ff', 0.08]
+  ]
+  for (const [t, dn, color, alpha] of blobs) {
+    bandPointAt(t, dn, bs)
+    const r = bs.w * lerp(0.55, 1.05, rnd()) * scale
+    const g = x.createRadialGradient(bs.x, bs.y, 0, bs.x, bs.y, r)
+    g.addColorStop(0, rgba(color, alpha))
+    g.addColorStop(0.55, rgba(color, alpha * 0.4))
+    g.addColorStop(1, rgba(color, 0))
+    x.fillStyle = g
+    x.fillRect(bs.x - r, bs.y - r, r * 2, r * 2)
+  }
+  x.restore()
+}
+
+interface GrainBake {
+  gw: number
+  gh: number
+  py: number
+  canvas: HTMLCanvasElement
+  gx: CanvasRenderingContext2D
+  img: ImageData
+  d: Uint8ClampedArray
+  sx: number
+  sy: number
+}
+
+/** 半分辨率云粒：逐像素算一层细碎絮状噪声，最后以星云亮度为遮罩，overlay 叠回天幕 */
+function createGrainBake(w: number, h: number): GrainBake | null {
+  const gw = Math.max(1, Math.round(w * 0.46))
+  const gh = Math.max(1, Math.round(h * 0.46))
+  const canvas = document.createElement('canvas')
+  canvas.width = gw
+  canvas.height = gh
+  const gx = canvas.getContext('2d')
+  if (!gx) return null
+  const img = gx.createImageData(gw, gh)
+  return { gw, gh, py: 0, canvas, gx, img, d: img.data, sx: gw / w, sy: gh / h }
+}
+
+function bakeGrainRow(g: GrainBake, py: number) {
+  const { gw, d, sx, sy } = g
+  const yy = py / sy
+  for (let px = 0; px < gw; px++) {
+    const xx = px / sx
+    // 两层噪声：横向稍拉长的絮团 + 更细的碎粒
+    const big = fbm(xx * 0.034 + 3.7, yy * 0.05 + 1.9, 211, 2)
+    const fine = valueNoise(xx * 0.11 + 7.3, yy * 0.15 + 4.1, 223)
+    const v = clamp(128 + (big - 0.5) * 200 + (fine - 0.5) * 150, 0, 255)
+    const i = (py * gw + px) * 4
+    d[i] = v
+    d[i + 1] = v
+    d[i + 2] = v
+    d[i + 3] = 255
+  }
+}
+
+function finishGrainBake(g: GrainBake, glow: HTMLCanvasElement) {
+  g.gx.putImageData(g.img, 0, 0)
+  g.gx.globalCompositeOperation = 'destination-in'
+  g.gx.imageSmoothingEnabled = true
+  g.gx.imageSmoothingQuality = 'high'
+  g.gx.drawImage(glow, 0, 0, g.gw, g.gh)
+}
+
+/** 夜空合成：深蓝渐变 + 大色晕 + 银河（星云 / 云粒 / 暗尘 / 彩纱）+ 暗角 */
+function composeDarkSky(
+  w: number,
+  h: number,
+  band: MilkyWayLayers,
+  grain: HTMLCanvasElement | null
+): HTMLCanvasElement | null {
+  const c = makeFullLayer()
+  if (!c) return null
+  const x = c.getContext('2d')!
 
   const sky = x.createLinearGradient(0, 0, 0, h)
-  sky.addColorStop(0, '#060a1c')
-  sky.addColorStop(0.45, '#10162f')
-  sky.addColorStop(0.8, '#1c1a44')
-  sky.addColorStop(1, '#241f52')
+  sky.addColorStop(0, '#030614')
+  sky.addColorStop(0.4, '#060c22')
+  sky.addColorStop(0.76, '#0a1230')
+  sky.addColorStop(1, '#0f163c')
   x.fillStyle = sky
   x.fillRect(0, 0, w, h)
 
-  // —— 银河：斜贯夜空的星尘带 ——
-  const ax = w * 0.5
-  const ay = h * 0.5
-  const ang = -0.42
-  const bandLen = Math.hypot(w, h) * 0.95
-  x.save()
-  x.translate(ax, ay)
-  x.rotate(ang)
-  x.globalCompositeOperation = 'lighter'
-
-  // 朦胧星尘：一串大小不一的柔光团
-  const dustColors = ['rgba(178, 170, 255,', 'rgba(140, 210, 235,', 'rgba(255, 220, 170,']
-  const clumpCount = Math.round(clamp(bandLen / 240, 6, 12))
-  for (let i = 0; i < clumpCount; i++) {
-    const cx = -bandLen / 2 + (i / (clumpCount - 1)) * bandLen + rand(-bandLen * 0.06, bandLen * 0.06)
-    const cy = rand(-1, 1) * bandLen * 0.05
-    const cr = rand(bandLen * 0.06, bandLen * 0.14)
-    const col = pick(dustColors)
-    const g = x.createRadialGradient(cx, cy, 0, cx, cy, cr)
-    g.addColorStop(0, `${col} ${rand(0.05, 0.1)})`)
-    g.addColorStop(1, `${col} 0)`)
+  // 天穹大色晕：靛蓝 / 紫 / 青，让远离银河的暗处也有层次
+  const minSide = Math.min(w, h)
+  const wash = (cx: number, cy: number, r: number, color: string, a: number) => {
+    const g = x.createRadialGradient(cx, cy, 0, cx, cy, r)
+    g.addColorStop(0, rgba(color, a))
+    g.addColorStop(0.55, rgba(color, a * 0.4))
+    g.addColorStop(1, rgba(color, 0))
     x.fillStyle = g
-    x.fillRect(cx - cr, cy - cr, cr * 2, cr * 2)
+    x.fillRect(cx - r, cy - r, r * 2, r * 2)
   }
+  wash(w * 0.12, h * 0.1, minSide * 0.62, '#1b2f80', 0.3)
+  wash(w * 0.9, h * 0.86, minSide * 0.66, '#3b2374', 0.24)
+  wash(w * 0.56, h * 0.42, minSide * 0.72, '#17225f', 0.2)
 
-  // 银河中的星尘小星
-  const speckle = Math.round(clamp(bandLen / 4, 120, 260))
-  for (let i = 0; i < speckle; i++) {
-    const sx = rand(-bandLen / 2, bandLen / 2)
-    const sy = rand(-1, 1) * bandLen * 0.055
-    const a = rand(0.2, 0.7)
-    x.fillStyle = `rgba(255, 255, 255, ${a})`
-    x.fillRect(sx, sy, rand(0.5, 1.4), rand(0.5, 1.4))
-  }
-  x.restore()
-  x.globalCompositeOperation = 'source-over'
-
-  // 天穹深处的星云色晕（低饱和，与夜色融为一体）
+  // 银河：低分辨率像素场烘焙 → 放大叠加；中途叠一层云粒纹理，最后压上暗尘
+  x.imageSmoothingEnabled = true
+  x.imageSmoothingQuality = 'high'
   x.globalCompositeOperation = 'lighter'
-  const nbg: Array<[number, number, number, string, number]> = [
-    [w * 0.18, h * 0.22, Math.min(w, h) * 0.3, '#5b21b6', 0.05],
-    [w * 0.82, h * 0.42, Math.min(w, h) * 0.34, '#155e75', 0.045],
-    [w * 0.55, h * 0.78, Math.min(w, h) * 0.3, '#4c1d95', 0.05]
-  ]
-  for (const [nx, ny, nr, ncol, na] of nbg) {
-    const g = x.createRadialGradient(nx, ny, 0, nx, ny, nr)
-    g.addColorStop(0, rgba(ncol, na))
-    g.addColorStop(1, rgba(ncol, 0))
-    x.fillStyle = g
-    x.fillRect(nx - nr, ny - nr, nr * 2, nr * 2)
+  x.drawImage(band.glow, 0, 0, w, h)
+  if (grain) {
+    x.globalCompositeOperation = 'overlay'
+    x.globalAlpha = 0.55
+    x.drawImage(grain, 0, 0, w, h)
+    x.globalAlpha = 1
   }
   x.globalCompositeOperation = 'source-over'
+  x.drawImage(band.dust, 0, 0, w, h)
+  paintBandVeil(x, w, h)
 
-  darkSky = c
+  // 暗角：四周稍稍压暗，把视线收向画面中央
+  const vg = x.createRadialGradient(w * 0.5, h * 0.46, minSide * 0.32, w * 0.5, h * 0.5, Math.hypot(w, h) * 0.62)
+  vg.addColorStop(0, 'rgba(2, 4, 12, 0)')
+  vg.addColorStop(1, 'rgba(2, 4, 12, 0.4)')
+  x.fillStyle = vg
+  x.fillRect(0, 0, w, h)
+  return c
 }
 
-/** 远星层（静态） */
+// —— 深色层异步烘焙：按时间片推进，切主题 / 首屏加载都不再一口气阻塞主线程 ——
+interface DarkBuildJob {
+  w: number
+  h: number
+  milky: MilkyBake | null
+  grain: GrainBake | null
+  layers: MilkyWayLayers | null
+  grainCanvas: HTMLCanvasElement | null
+  sky: HTMLCanvasElement | null
+  skyDone: boolean
+  cancelled: boolean
+  timer: number
+}
+
+let darkJob: DarkBuildJob | null = null
+let darkLayersW = 0
+let darkLayersH = 0
+let darkReady = false
+let pendingRevealToken = -1
+let prewarmTimer = 0
+
+function darkLayersCached(w: number, h: number) {
+  return darkReady && darkLayersW === w && darkLayersH === h
+}
+
+function cancelDarkJob() {
+  if (darkJob) {
+    darkJob.cancelled = true
+    window.clearTimeout(darkJob.timer)
+    darkJob = null
+  }
+}
+
+function abortDarkJob(job: DarkBuildJob) {
+  job.cancelled = true
+  window.clearTimeout(job.timer)
+  if (darkJob === job) darkJob = null
+}
+
+function pumpDarkJob(job: DarkBuildJob, budgetMs: number) {
+  if (job.cancelled) return
+  const start = performance.now()
+  const outOfDate = () => job.w !== cssW || job.h !== cssH
+
+  // 阶段 1：银河像素场逐行
+  const milky = job.milky
+  if (milky) {
+    while (milky.py < milky.bh) {
+      bakeMilkyRow(milky, milky.py)
+      milky.py++
+      if (performance.now() - start >= budgetMs) break
+    }
+    if (milky.py < milky.bh) {
+      job.timer = window.setTimeout(() => pumpDarkJob(job, budgetMs), 0)
+      return
+    }
+    if (outOfDate()) {
+      abortDarkJob(job)
+      return
+    }
+    milky.gx.putImageData(milky.gImg, 0, 0)
+    milky.dx.putImageData(milky.dImg, 0, 0)
+    job.layers = { glow: milky.glow, dust: milky.dust }
+    job.milky = null
+    if (performance.now() - start >= budgetMs) {
+      job.timer = window.setTimeout(() => pumpDarkJob(job, budgetMs), 0)
+      return
+    }
+  }
+
+  // 阶段 2：云粒纹理逐行 → 以星云亮度为遮罩
+  if (!job.grain) job.grain = createGrainBake(job.w, job.h)
+  const grain = job.grain
+  if (grain) {
+    while (grain.py < grain.gh) {
+      bakeGrainRow(grain, grain.py)
+      grain.py++
+      if (performance.now() - start >= budgetMs) break
+    }
+    if (grain.py < grain.gh) {
+      job.timer = window.setTimeout(() => pumpDarkJob(job, budgetMs), 0)
+      return
+    }
+    if (outOfDate()) {
+      abortDarkJob(job)
+      return
+    }
+    if (job.layers) finishGrainBake(grain, job.layers.glow)
+    job.grainCanvas = grain.canvas
+    job.grain = null
+    if (performance.now() - start >= budgetMs) {
+      job.timer = window.setTimeout(() => pumpDarkJob(job, budgetMs), 0)
+      return
+    }
+  }
+
+  // 阶段 3a：合成整层（单独一片，避免与远星层叠加超时）
+  if (!job.skyDone) {
+    job.sky = job.layers ? composeDarkSky(job.w, job.h, job.layers, job.grainCanvas) : null
+    if (job.cancelled) return
+    if (outOfDate()) {
+      abortDarkJob(job)
+      return
+    }
+    job.skyDone = true
+    job.timer = window.setTimeout(() => pumpDarkJob(job, budgetMs), 0)
+    return
+  }
+
+  // 阶段 3b：远星层 → 写入缓存 → 若正等待切主题则显露画布
+  if (outOfDate()) {
+    abortDarkJob(job)
+    return
+  }
+  buildFarStars()
+  darkJob = null
+  if (job.sky) {
+    darkSky = job.sky
+    darkLayersW = job.w
+    darkLayersH = job.h
+    darkReady = true
+  }
+  if (pendingRevealToken >= 0) {
+    const tk = pendingRevealToken
+    pendingRevealToken = -1
+    if (props.isDark) revealCanvasAfterSwitch(tk)
+  }
+}
+
+function ensureDarkLayers(budgetMs = 7) {
+  if (darkLayersCached(cssW, cssH)) return
+  if (darkJob && !darkJob.cancelled && darkJob.w === cssW && darkJob.h === cssH) return
+  cancelDarkJob()
+  ensureBand()
+  const milky = createMilkyBake(cssW, cssH)
+  if (!milky) return
+  const job: DarkBuildJob = {
+    w: cssW,
+    h: cssH,
+    milky,
+    grain: null,
+    layers: null,
+    grainCanvas: null,
+    sky: null,
+    skyDone: false,
+    cancelled: false,
+    timer: 0
+  }
+  darkJob = job
+  pumpDarkJob(job, budgetMs)
+}
+
+/** 浅色模式下空闲预热深色层：之后首次切到深色主题直接命中缓存，无等待无卡顿 */
+function scheduleDarkPrewarm() {
+  window.clearTimeout(prewarmTimer)
+  if (darkLayersCached(cssW, cssH)) return
+  prewarmTimer = window.setTimeout(() => {
+    if (props.isDark || document.hidden) return
+    if (darkLayersCached(cssW, cssH)) return
+    ensureDarkLayers(4)
+  }, 1600)
+}
+
+/** 远星层（静态）：全天稀疏微星 + 沿银河聚集的密集微星 + 带大气光晕的亮星 */
 function buildFarStars() {
   const c = makeFullLayer()
   if (!c) return
   const x = c.getContext('2d')!
-  const count = Math.round(clamp((cssW * cssH) / 3600, 150, 480) * (REDUCED ? 0.7 : 1))
-  const palette = ['#ffffff', '#dfe6ff', '#cbd5e1', '#f5f3ff', '#fde68a']
-  for (let i = 0; i < count; i++) {
-    x.fillStyle = rgba(pick(palette), rand(0.1, 0.5))
-    x.beginPath()
-    x.arc(rand(0, cssW), rand(0, cssH), rand(0.4, 1.5), 0, Math.PI * 2)
-    x.fill()
+  x.globalCompositeOperation = 'lighter'
+  const density = REDUCED ? 0.72 : 1
+  const area = cssW * cssH
+  const rnd = seededRng(424242)
+
+  // 1) 全天稀疏微星
+  const skyCount = Math.round(clamp(area / 1500, 260, 950) * density)
+  const skyPalette = ['#ffffff', '#dfe8ff', '#c9d8ff', '#f6f1ff', '#ffeccb']
+  for (let i = 0; i < skyCount; i++) {
+    const sx = rnd() * cssW
+    const sy = rnd() * cssH
+    const a = 0.1 + Math.pow(rnd(), 2) * 0.5
+    const r = 0.35 + Math.pow(rnd(), 3) * 1.15
+    x.fillStyle = rgba(skyPalette[Math.floor(rnd() * skyPalette.length)]!, a)
+    if (r < 0.85) {
+      const sz = 0.7 + r * 0.85
+      x.fillRect(sx, sy, sz, sz)
+    } else {
+      x.beginPath()
+      x.arc(sx, sy, r, 0, Math.PI * 2)
+      x.fill()
+    }
   }
+
+  // 2) 银河里的密集微星：横向按星带半宽的高斯分布，越靠带心越亮、越密
+  const bandCount = Math.round(clamp(area / 210, 2200, 8200) * density)
+  const bs = { x: 0, y: 0, ang: 0, w: 0 }
+  for (let i = 0; i < bandCount; i++) {
+    const t = BAND_T_LO - 0.02 + rnd() * (BAND_T_HI - BAND_T_LO + 0.04)
+    const dnRaw = gauss(rnd)
+    const dn = dnRaw * 0.62
+    // 星带隆起段更密
+    const bulge = 0.65 + 0.35 * Math.exp(-((t - CORE_T) ** 2) / (2 * 0.22 * 0.22))
+    if (rnd() > bulge) continue
+    bandPointAt(t, dn, bs)
+    const falloff = Math.exp(-0.32 * dnRaw * dnRaw)
+    const a = (0.2 + Math.pow(rnd(), 2.2) * 0.8) * (0.42 + 0.58 * falloff)
+    const r = 0.3 + Math.pow(rnd(), 3.2) * 1.35
+    const col = BAND_STAR_COLORS[Math.floor(rnd() * BAND_STAR_COLORS.length)]!
+    x.fillStyle = rgba(col, a)
+    if (r < 0.9) {
+      const sz = 0.65 + r * 0.75
+      x.fillRect(bs.x, bs.y, sz, sz)
+    } else {
+      x.beginPath()
+      x.arc(bs.x, bs.y, r, 0, Math.PI * 2)
+      x.fill()
+    }
+    // 稍大的星带一点小光晕
+    if (r > 1.05) {
+      const hs = r * 9
+      x.globalAlpha = a * 0.34
+      x.drawImage(starHaloSprite(col), bs.x - hs / 2, bs.y - hs / 2, hs, hs)
+      x.globalAlpha = 1
+    }
+  }
+
+  // 3) 带大气光晕的亮星（多数在银河两侧，少数散落全天）
+  const brightCount = Math.round((REDUCED ? 52 : 86) * clamp(cssW / 1440, 0.7, 1.2))
+  for (let i = 0; i < brightCount; i++) {
+    let bx: number
+    let by: number
+    let bw = bandW0
+    if (i < brightCount * 0.68) {
+      bandPointAt(BAND_T_LO + rnd() * (BAND_T_HI - BAND_T_LO), gauss(rnd) * 0.72, bs)
+      bx = bs.x
+      by = bs.y
+      bw = bs.w
+    } else {
+      bx = rnd() * cssW
+      by = rnd() * cssH * 0.95
+    }
+    const col = BRIGHT_STAR_COLORS[Math.floor(rnd() * BRIGHT_STAR_COLORS.length)]!
+    const hero = rnd() < 0.055
+    const r = hero ? lerp(2.2, 3, rnd()) : lerp(0.95, 2.1, Math.pow(rnd(), 1.5))
+    const peak = lerp(0.5, 0.88, rnd())
+    const hs = r * (hero ? 24 : 14) * clamp(bw / 120, 0.85, 1.25)
+    x.globalAlpha = peak * 0.5
+    x.drawImage(starHaloSprite(col), bx - hs / 2, by - hs / 2, hs, hs)
+    x.globalAlpha = peak * 0.5
+    const hs2 = hs * 0.45
+    x.drawImage(starHaloSprite('#ffffff'), bx - hs2 / 2, by - hs2 / 2, hs2, hs2)
+    x.globalAlpha = 1
+    // 星芯
+    x.fillStyle = `rgba(255, 255, 255, ${Math.min(1, peak + 0.12)})`
+    x.beginPath()
+    x.arc(bx, by, r * 0.62, 0, Math.PI * 2)
+    x.fill()
+    x.fillStyle = rgba(col, peak * 0.85)
+    x.beginPath()
+    x.arc(bx, by, r, 0, Math.PI * 2)
+    x.fill()
+    // 最亮的几颗带一点很淡的十字星芒
+    if (hero) {
+      const fl = r * 5.5
+      x.strokeStyle = rgba(col, 0.2)
+      x.lineWidth = 0.8
+      x.beginPath()
+      x.moveTo(bx - fl, by)
+      x.lineTo(bx + fl, by)
+      x.moveTo(bx, by - fl)
+      x.lineTo(bx, by + fl)
+      x.stroke()
+    }
+  }
+  x.globalAlpha = 1
+  x.globalCompositeOperation = 'source-over'
   farStars = c
 }
 
-/** 圆星涡（旋涡星系）：螺旋星臂 + 明亮核心 —— 整张贴图一次烘焙，每帧只旋转贴图 */
-function buildGalaxy() {
-  galaxyCx = cssW * 0.45
-  galaxyCy = cssH * 0.26
-  galaxyR = Math.min(cssW, cssH) * 0.34 * clamp(props.connectDistance / 100, 0.85, 1.1)
+/** 深色动效参数：闪烁近星、流动星云团、顺银河漂流的亮星、流星、星屑与满月位置 */
+function initDarkDynamics() {
+  const bs = { x: 0, y: 0, ang: 0, w: 0 }
 
-  // —— 烘焙星涡贴图（一次绘制，每帧零逐星计算）——
-  const S = Math.ceil(galaxyR * 2.2)
-  const c = document.createElement('canvas')
-  c.width = S
-  c.height = S
-  const x = c.getContext('2d')
-  if (!x) return
-  const cx = S / 2
-  const cy = S / 2
-  const maxR = S * 0.46
-  const turns = GALAXY_TURNS
-  const armCount = 2
-
-  // 明亮核心
-  const coreR = maxR * 0.16
-  const core = x.createRadialGradient(cx, cy, 0, cx, cy, coreR * 3)
-  core.addColorStop(0, 'rgba(205, 212, 255, 0.55)')
-  core.addColorStop(0.35, 'rgba(150, 160, 245, 0.18)')
-  core.addColorStop(1, 'rgba(150, 160, 245, 0)')
-  x.fillStyle = core
-  x.fillRect(0, 0, S, S)
-
-  // 螺旋星臂：由一颗颗小星点组成（圆润、干净）
-  const starsPerArm = Math.round(64 * (REDUCED ? 0.7 : 1))
-  const dustPerArm = Math.round(110 * (REDUCED ? 0.6 : 1))
-  for (let a = 0; a < armCount; a++) {
-    // 较亮的星点
-    for (let i = 0; i < starsPerArm; i++) {
-      const t = Math.pow(Math.random(), 0.85)
-      const ang = a * Math.PI + 0.4 + t * turns * Math.PI * 2
-      const rr = maxR * Math.pow(t, 1.3)
-      const jit = maxR * (0.012 + t * 0.03) * (Math.random() * 2 - 1)
-      const px = cx + Math.cos(ang) * (rr + jit)
-      const py = cy + Math.sin(ang) * (rr + jit)
-      const r0 = lerp(0.5, 1.6, t) * (0.6 + Math.random() * 0.8)
-      const alpha = lerp(0.85, 0.35, t) * (0.6 + Math.random() * 0.4)
-      x.fillStyle = rgba(pick(GALAXY_STAR_COLORS), alpha)
-      x.beginPath()
-      x.arc(px, py, r0, 0, Math.PI * 2)
-      x.fill()
-    }
-    // 稀疏的星尘
-    for (let i = 0; i < dustPerArm; i++) {
-      const t = Math.pow(Math.random(), 0.8)
-      const ang = a * Math.PI + 0.4 + t * turns * Math.PI * 2
-      const rr = maxR * Math.pow(t, 1.3)
-      const jit = maxR * (0.02 + t * 0.045) * (Math.random() * 2 - 1)
-      const px = cx + Math.cos(ang) * (rr + jit)
-      const py = cy + Math.sin(ang) * (rr + jit)
-      x.fillStyle = `rgba(255, 255, 255, ${rand(0.12, 0.38)})`
-      x.fillRect(px, py, rand(0.4, 0.9), rand(0.4, 0.9))
-    }
-  }
-
-  galaxySprite = c
-
-  // 沿臂流动的星光（少量动态点缀）
-  flowStars = []
-  const flowCount = Math.round(10 * (REDUCED ? 0.5 : 1))
-  for (let i = 0; i < flowCount; i++) {
-    flowStars.push({
-      t: rand(0.05, 0.95),
-      arm: Math.random() < 0.5 ? 0 : 1,
-      speed: rand(0.05, 0.11),
-      size: rand(1.2, 2.4)
-    })
-  }
-}
-
-function buildDark() {
-  buildDarkSky()
-  buildFarStars()
-
-  const starCount = Math.round(clamp(props.particleCount * 0.42 * (REDUCED ? 0.6 : 1), 26, 58))
+  // 近星闪烁：过半落在银河附近，其余散在全天
+  const starCount = Math.round(clamp((cssW * cssH) / 7500, 40, 190) * (REDUCED ? 0.55 : 1))
   stars = []
   for (let i = 0; i < starCount; i++) {
+    let sx: number
+    let sy: number
+    if (i < starCount * 0.62) {
+      bandPointAt(BAND_T_LO + Math.random() * (BAND_T_HI - BAND_T_LO), rand(-1.8, 1.8), bs)
+      sx = bs.x
+      sy = bs.y
+    } else {
+      sx = rand(0, cssW)
+      sy = rand(0, cssH * 0.9)
+    }
     stars.push({
-      x: rand(0, cssW),
-      y: rand(0, cssH * 0.86),
-      r: rand(0.5, 1.9) + (Math.random() < 0.06 ? 0.9 : 0),
+      x: sx,
+      y: sy,
+      r: rand(0.5, 1.65) + (Math.random() < 0.12 ? 0.9 : 0),
       phase: rand(0, Math.PI * 2),
-      period: rand(1.2, 4.2),
+      period: rand(0.9, 3.6),
       color: pick(STAR_COLORS),
-      flare: Math.random() < 0.07,
-      baseAlpha: rand(0.3, 0.85)
+      flare: Math.random() < 0.09,
+      baseAlpha: rand(0.45, 1)
     })
   }
 
-  // 画出来般的大星星
-  paintedStars = []
-  const pCols = ['#fde68a', '#ffffff', '#e9d5ff']
-  const psCount = Math.round(clamp(props.particleCount / 24, 4, 7))
-  for (let i = 0; i < psCount; i++) {
-    paintedStars.push({
-      x: rand(0.08, 0.92) * cssW,
-      y: rand(0.05, 0.5) * cssH,
-      r: rand(16, 30),
+  // 流动星云团：核球暖光 + 玫红 / 蓝 / 紫 / 金几团色晕，沿星带漂移、明灭、胀缩
+  const glowDefs: Array<[number, number, string, number, number, number, number, number]> = [
+    [CORE_T, 0.02, '#ffb469', 2.3, 0.11, 0, 0.032, 0.1],
+    [CORE_T - 0.06, 0.3, '#ff8f6a', 1.6, 0.075, 1.7, 0.045, 0.16],
+    [0.52, -0.2, '#7d9cff', 1.6, 0.07, 3.1, 0.05, 0.18],
+    [0.42, 0.35, '#6f9bff', 1.5, 0.06, 2.4, 0.045, 0.16],
+    [0.62, 0.24, '#b07cff', 1.55, 0.07, 4.4, 0.05, 0.18],
+    [0.28, -0.3, '#ff7fa8', 1.35, 0.06, 5.2, 0.04, 0.15],
+    [0.75, -0.14, '#9fc4ff', 1.55, 0.075, 5.6, 0.05, 0.18],
+    [0.24, 0.16, '#ffc27a', 1.45, 0.065, 0.9, 0.04, 0.14],
+    [0.85, 0.2, '#8f96ff', 1.3, 0.055, 2.9, 0.045, 0.15],
+    [0.47, 0.08, '#7fb8ff', 1.3, 0.05, 4.0, 0.045, 0.16]
+  ]
+  nebulaGlows = glowDefs.map(([t, dn, color, rm, base, phase, tSwing, dnSwing]) => {
+    bandPointAt(t, dn, bs)
+    return {
+      t,
+      dn,
+      tSwing,
+      dnSwing,
+      r: bs.w * rm,
+      color,
+      base,
+      speed: rand(0.6, 1),
+      phase,
+      stretch: rand(1.35, 1.85)
+    }
+  })
+
+  // 顺银河漂流的亮星：多数从带尾流向带头，少数逆向慢漂
+  const moteCount = Math.round(clamp((cssW * cssH) / 34000, 10, 44) * (REDUCED ? 0.6 : 1))
+  bandMotes = []
+  for (let i = 0; i < moteCount; i++) {
+    bandMotes.push({
+      t: BAND_T_LO - 0.08 + Math.random() * (BAND_T_HI - BAND_T_LO + 0.16),
+      dn: rand(-0.9, 0.9) * (Math.random() < 0.2 ? 1.8 : 1),
+      speed: rand(0.004, 0.01) * (Math.random() < 0.25 ? -0.55 : 1),
+      size: rand(1.1, 2.3) + (Math.random() < 0.15 ? 1.1 : 0),
+      color: pick(BAND_STAR_COLORS),
       phase: rand(0, Math.PI * 2),
-      color: pick(pCols)
+      period: rand(1.6, 4.2)
     })
   }
-
-  buildGalaxy()
 
   meteors = []
-  meteorTimer = rand(1.2, 3.2)
+  meteorTimer = rand(1.6, 3.6)
   sparkles = []
   sparkTimer = 0
 
   moon.x = cssW * 0.78
   moon.y = cssH * 0.16
   moon.r = Math.max(32, Math.min(cssW, cssH) * 0.055)
+}
+
+function buildDark() {
+  ensureBand()
+  initDarkDynamics()
+  // 静态层（夜空 + 银河 + 远星）按尺寸缓存、时间片烘焙；命中缓存时这一句直接返回
+  ensureDarkLayers()
 }
 
 function spawnMeteor(delayOffset = 0) {
@@ -1483,14 +2127,14 @@ function updateDark(dt: number) {
   for (const s of stars) {
     s.phase += (dt * Math.PI * 2) / s.period
   }
-  for (const p of paintedStars) {
-    p.phase += dt * 1.4
-  }
-
-  // 星涡中的流动星光
-  for (const f of flowStars) {
-    f.t += f.speed * dt
-    if (f.t > 1) f.t = 0.03
+  // 顺银河漂流的亮星：沿带流动并首尾循环
+  for (const m of bandMotes) {
+    if (!REDUCED) {
+      m.t += m.speed * dt
+      if (m.t > BAND_T_HI + 0.08) m.t = BAND_T_LO - 0.08
+      else if (m.t < BAND_T_LO - 0.08) m.t = BAND_T_HI + 0.08
+    }
+    m.phase += (dt * Math.PI * 2) / m.period
   }
 
   // 流星
@@ -1546,89 +2190,108 @@ function updateDark(dt: number) {
   }
 }
 
-function drawGalaxy(x: CanvasRenderingContext2D) {
-  const rot = time * (REDUCED ? 0.004 : 0.045)
-  x.globalCompositeOperation = 'lighter'
-
-  // 整张星涡贴图：一次旋转绘制
-  if (galaxySprite) {
-    const s = galaxySprite.width
-    x.save()
-    x.translate(galaxyCx, galaxyCy)
-    x.rotate(rot)
-    x.drawImage(galaxySprite, -s / 2, -s / 2)
-    x.restore()
-  }
-
-  // 沿臂流动的星光
-  const maxR = galaxyR * 1.05
-  for (const f of flowStars) {
-    const ang = f.arm * Math.PI + 0.4 + f.t * GALAXY_TURNS * Math.PI * 2 + rot
-    const rr = maxR * Math.pow(f.t, 1.3)
-    const fx = galaxyCx + Math.cos(ang) * rr
-    const fy = galaxyCy + Math.sin(ang) * rr
-    const fade = Math.sin(f.t * Math.PI) * 0.9
-    const s = f.size * 6
-    x.globalAlpha = fade * 0.5
-    x.drawImage(glowSprite('#dfe6ff'), fx - s / 2, fy - s / 2, s, s)
-    x.globalAlpha = fade * 0.9
-    x.fillStyle = '#ffffff'
-    x.beginPath()
-    x.arc(fx, fy, f.size * 0.45, 0, Math.PI * 2)
-    x.fill()
-  }
-  x.globalAlpha = 1
-}
-
 function drawDark() {
   const x = ctx
   if (!x) return
   const w = cssW
   const h = cssH
   x.clearRect(0, 0, w, h)
+  x.globalCompositeOperation = 'source-over'
+  x.globalAlpha = 1
 
-  // 1. 夜空
-  if (darkSky) x.drawImage(darkSky, 0, 0, w, h)
+  // 0. 整片夜空缓慢浮游：平移 + 小幅旋转 + 呼吸缩放；过扫量按视口算，旋转/平移后不露边
+  const S0 = 1.17
+  const Samp = 0.015
+  const Sfloor = S0 - Samp
+  const panAx = Math.min(34, w * 0.03)
+  const panAy = Math.min(18, h * 0.02)
+  const thetaMax = Math.max(
+    0,
+    Math.min(
+      0.055,
+      (Sfloor * w * 0.5 - w * 0.5 - panAx - 4) / (Sfloor * h * 0.5),
+      (Sfloor * h * 0.5 - h * 0.5 - panAy - 4) / (Sfloor * w * 0.5)
+    )
+  )
+  const s1 = REDUCED ? 0 : Math.sin(time * 0.24)
+  const s2 = REDUCED ? 0 : Math.sin(time * 0.117 + 1.3)
+  const s3 = REDUCED ? 0 : Math.sin(time * 0.073 + 0.6)
+  const ang = thetaMax * (0.74 * s1 + 0.26 * s2)
+  const panX = REDUCED ? 0 : panAx * (0.72 * Math.sin(time * 0.21 + 0.4) + 0.28 * s3)
+  const panY = REDUCED ? 0 : panAy * (0.7 * s2 + 0.3 * Math.sin(time * 0.061 + 2.2))
+  const zoom = REDUCED ? 1 : S0 + Samp * Math.sin(time * 0.12 + 0.9)
+  x.save()
+  x.translate(w / 2 + panX, h / 2 + panY)
+  x.rotate(ang)
+  x.scale(zoom, zoom)
+  x.translate(-w / 2, -h / 2)
 
-  // 2. 远星
+  // 1. 夜空 + 银河 + 暗角（整层烘焙）
+  if (darkSky) {
+    x.drawImage(darkSky, 0, 0, w, h)
+  } else {
+    // 像素场还在分片烘焙时的兜底底色
+    const fb = x.createLinearGradient(0, 0, 0, h)
+    fb.addColorStop(0, '#030614')
+    fb.addColorStop(0.5, '#070d25')
+    fb.addColorStop(1, '#0f163c')
+    x.fillStyle = fb
+    x.fillRect(0, 0, w, h)
+  }
+
+  // 2. 远星（全天微星 + 银河密集星 + 亮星光晕）
   if (farStars) x.drawImage(farStars, 0, 0, w, h)
 
-  // 3. 厚涂星涡
-  drawGalaxy(x)
-
-  // 4. 画出来的大星星
+  // 3. 流动星云团 + 沿银河漂流的亮星 + 近星闪烁
   x.globalCompositeOperation = 'lighter'
-  for (const p of paintedStars) {
-    const tw = Math.sin(p.phase) * 0.5 + 0.5
-    const s = p.r * 5
-    x.globalAlpha = 0.6 + 0.4 * tw
-    x.drawImage(paintedStarSprite(p.color), p.x - s / 2, p.y - s / 2, s, s)
-    x.globalAlpha = 0.95
-    x.fillStyle = '#ffffff'
+  const bs = { x: 0, y: 0, ang: 0, w: 0 }
+  for (const g of nebulaGlows) {
+    const w1 = time * g.speed * 0.32 + g.phase
+    const w2 = time * g.speed * 0.9 + g.phase * 1.7
+    const tt = g.t + (REDUCED ? 0 : Math.sin(w1) * g.tSwing)
+    const dd = g.dn + (REDUCED ? 0 : Math.cos(w1 * 0.83 + 1.1) * g.dnSwing)
+    bandPointAt(tt, dd, bs)
+    const pulse = REDUCED ? 0.62 : 0.5 + 0.5 * Math.sin(w2)
+    const a = g.base * (0.22 + 0.78 * pulse)
+    const r = g.r * (REDUCED ? 1 : 0.86 + 0.2 * Math.sin(time * g.speed * 0.55 + g.phase + 1.1))
+    x.globalAlpha = a
+    x.save()
+    x.translate(bs.x, bs.y)
+    x.rotate(bs.ang)
+    x.drawImage(glowSprite(g.color), -r * g.stretch, -r, r * 2 * g.stretch, r * 2)
+    x.restore()
+  }
+  x.globalAlpha = 1
+  for (const m of bandMotes) {
+    bandPointAt(m.t, m.dn, bs)
+    const tw = Math.sin(m.phase) * 0.5 + 0.5
+    const a = 0.35 + 0.65 * tw
+    const gr = m.size * 7
+    x.globalAlpha = a * 0.5
+    x.drawImage(glowSprite(m.color), bs.x - gr / 2, bs.y - gr / 2, gr, gr)
+    x.globalAlpha = a
+    x.fillStyle = rgba(m.color, 1)
     x.beginPath()
-    x.arc(p.x, p.y, p.r * 0.16, 0, Math.PI * 2)
+    x.arc(bs.x, bs.y, m.size * 0.52, 0, Math.PI * 2)
     x.fill()
   }
   x.globalAlpha = 1
-
-  // 5. 近星闪烁
-  x.globalCompositeOperation = 'lighter'
   for (const s of stars) {
     const tw = Math.sin(s.phase) * 0.5 + 0.5
-    const a = s.baseAlpha * (0.35 + 0.65 * tw)
-    if (s.r > 1.5) {
-      const gs = s.r * 8
-      x.globalAlpha = a * 0.5
-      x.drawImage(glowSprite(s.color), s.x - gs / 2, s.y - gs / 2, gs, gs)
+    const a = s.baseAlpha * (0.18 + 0.82 * Math.pow(tw, 1.25))
+    if (s.r > 1.15) {
+      const gs = s.r * 12
+      x.globalAlpha = a * 0.45
+      x.drawImage(starHaloSprite(s.color), s.x - gs / 2, s.y - gs / 2, gs, gs)
       x.globalAlpha = 1
     }
     x.fillStyle = rgba(s.color, a)
     x.beginPath()
     x.arc(s.x, s.y, s.r, 0, Math.PI * 2)
     x.fill()
-    if (s.flare && a > 0.3) {
-      const fl = s.r * 5
-      x.strokeStyle = rgba(s.color, a * 0.45)
+    if (s.flare && a > 0.25) {
+      const fl = s.r * 6
+      x.strokeStyle = rgba(s.color, a * 0.5)
       x.lineWidth = 0.8
       x.beginPath()
       x.moveTo(s.x - fl, s.y)
@@ -1638,14 +2301,17 @@ function drawDark() {
       x.stroke()
     }
   }
-
-  // 6. 满月
-  const breathing = 1 + 0.015 * Math.sin(time * 0.5)
-  const ms = moon.r * 4.8 * breathing
+  x.restore()
   x.globalAlpha = 1
+
+  // 4. 满月（source-over：月盘挡住身后的星点）
+  x.globalCompositeOperation = 'source-over'
+  const breathing = REDUCED ? 1 : 1 + 0.022 * Math.sin(time * 0.5)
+  const ms = moon.r * 4.8 * breathing
   x.drawImage(getMoonSprite(), moon.x - ms / 2, moon.y - ms / 2, ms, ms)
 
-  // 7. 流星（油画尾迹 + 碎屑）
+  // 5. 流星（油画尾迹 + 碎屑）
+  x.globalCompositeOperation = 'lighter'
   x.lineCap = 'round'
   for (const m of meteors) {
     const fade = clamp(m.life / m.maxLife, 0, 1)
@@ -1695,7 +2361,7 @@ function drawDark() {
   }
   x.globalAlpha = 1
 
-  // 9. 星屑 + 光标辉光
+  // 6. 星屑 + 光标辉光
   for (const sp of sparkles) {
     const f = clamp(sp.life / sp.maxLife, 0, 1)
     const s = sp.r * 7
@@ -1830,9 +2496,15 @@ function rebuildScene() {
   else buildLight()
 }
 
+// 银河像素场烘焙较重：窗口缩放做防抖，拖拽过程中不反复重建；旧层在新层烤好前先拉伸顶上
+let resizeTimer = 0
 function handleResize() {
-  initCanvas()
-  rebuildScene()
+  window.clearTimeout(resizeTimer)
+  resizeTimer = window.setTimeout(() => {
+    initCanvas()
+    cancelDarkJob()
+    rebuildScene()
+  }, 140)
 }
 
 function animate(ts: number) {
@@ -1874,16 +2546,35 @@ function animate(ts: number) {
   }
 }
 
-// 主题切换：淡出 → 重建 → 淡入
+let switchToken = 0
+function revealCanvasAfterSwitch(token: number) {
+  if (token !== switchToken) return
+  const c = canvasRef.value
+  if (c) c.style.opacity = '1'
+  isSwitching.value = false
+}
+
+// 主题切换：淡出 → 重建 → 淡入；切到深色时若静态层还没Ready，就等分片烘焙完成再淡入
 watch(() => props.isDark, (val, oldVal) => {
   if (val === oldVal) return
   isSwitching.value = true
+  pendingRevealToken = -1
+  const token = ++switchToken
   const c = canvasRef.value
   if (c) c.style.opacity = '0'
   window.setTimeout(() => {
+    if (token !== switchToken) return
     rebuildScene()
-    if (c) c.style.opacity = '1'
-    isSwitching.value = false
+    if (!val) {
+      revealCanvasAfterSwitch(token)
+    } else if (darkLayersCached(cssW, cssH)) {
+      revealCanvasAfterSwitch(token)
+    } else if (darkJob && !darkJob.cancelled) {
+      pendingRevealToken = token
+    } else {
+      // 烘焙失败（拿不到 2D 上下文等）：直接亮出兜底夜空，别把画布卡在黑屏
+      revealCanvasAfterSwitch(token)
+    }
   }, 260)
 })
 
@@ -1905,6 +2596,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   cancelAnimationFrame(rafId)
+  window.clearTimeout(resizeTimer)
+  window.clearTimeout(prewarmTimer)
+  cancelDarkJob()
+  pendingRevealToken = -1
   window.removeEventListener('resize', handleResize)
   window.removeEventListener('mousemove', handleMouseMove)
   window.removeEventListener('mousedown', handleMouseDown)

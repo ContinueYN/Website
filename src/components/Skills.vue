@@ -70,8 +70,9 @@
               <span class="term-header-tag tag-right">UTF-8 · ZSH</span>
             </header>
 
-            <!-- 屏幕：扫描线 + 巡逻光束 + 居中内容 -->
+            <!-- 屏幕：扫描线 + 字符雨 + 居中内容 -->
             <div class="term-screen">
+              <canvas ref="rainRef" class="term-rain" aria-hidden="true"></canvas>
               <div class="term-body" ref="bodyRef" @wheel.passive="scrollStick" @touchmove.passive="scrollStick">
                 <div
                   v-for="(line, i) in lines"
@@ -127,7 +128,7 @@
 </template>
 
 <script setup>
-import { ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useScrollLock } from '../composables/useScrollLock'
 
 const { lock: lockScroll, unlock: unlockScroll } = useScrollLock()
@@ -143,6 +144,7 @@ const lines = ref([])
 const inputText = ref('')
 const bodyRef = ref(null)
 const inputRef = ref(null)
+const rainRef = ref(null)
 const history = ref([])
 const historyIndex = ref(0)
 
@@ -200,31 +202,32 @@ const skillCategories = [
 const COMMAND_ALIASES = {
   help: 'help', '?': 'help', 帮助: 'help',
   ls: 'ls', list: 'ls', 能力: 'ls', modules: 'ls',
-  dev: 'dev', 开发技术: 'dev',
-  ai: 'ai', aiapp: 'ai', 'ai应用': 'ai', 'ai应用开发': 'ai',
+  cat: 'cat',
   clear: 'clear', cls: 'clear', 清空: 'clear',
   exit: 'exit', quit: 'exit', q: 'exit', 退出: 'exit'
 }
-const COMPLETIONS = ['help', 'ls', 'dev', 'ai', 'clear', 'exit']
+const COMPLETIONS = ['help', 'ls', 'cat', 'clear', 'exit']
+const catFile = (cat) => `${cat.id}.md`
+const CAT_TARGETS = skillCategories.map(catFile)
 
 const helpLines = () => [
   { t: 'title', text: '可用命令' },
   { t: 'kv', key: 'help', val: '查看所有命令' },
-  { t: 'kv', key: 'ls', val: '列出能力模块（开发技术 / AI 应用开发）' },
-  { t: 'kv', key: 'dev', val: '显示完整「开发技术」能力清单' },
-  { t: 'kv', key: 'ai', val: '显示完整「AI 应用开发」能力清单' },
+  { t: 'kv', key: 'ls', val: '列出能力文档（dev.md / ai.md）' },
+  { t: 'kv', key: 'cat dev.md', val: '查看「开发技术」完整能力清单' },
+  { t: 'kv', key: 'cat ai.md', val: '查看「AI 应用开发」完整能力清单' },
   { t: 'kv', key: 'clear', val: '清空终端屏幕' },
   { t: 'kv', key: 'exit', val: '退出终端' }
 ]
 
 const lsLines = () => [
-  { t: 'title', text: '能力模块' },
+  { t: 'title', text: '能力文档' },
   ...skillCategories.map((cat) => ({
     t: 'kv',
-    key: `[${cat.id}]`,
+    key: catFile(cat),
     val: `${cat.name} — ${cat.skills.length} 项能力`
   })),
-  { t: 'dim', text: '输入 dev / ai 查看完整清单' }
+  { t: 'dim', text: '输入 cat dev.md / cat ai.md 查看完整内容' }
 ]
 
 const moduleLines = (cat) => [
@@ -331,13 +334,16 @@ const onWindowClick = () => {
 
 const submit = () => {
   const raw = inputText.value
-  const cmd = raw.trim().toLowerCase()
+  const trimmed = raw.trim()
+  const [rawCmd = '', rawArg = ''] = trimmed.split(/\s+/)
+  const cmd = rawCmd.toLowerCase()
+  const arg = rawArg.toLowerCase()
   lines.value.push({ t: 'in', text: raw })
   scrollBottom()
   inputText.value = ''
 
   if (!cmd) return
-  history.value.push(raw.trim())
+  history.value.push(trimmed)
   historyIndex.value = history.value.length
 
   const action = COMMAND_ALIASES[cmd]
@@ -351,9 +357,18 @@ const submit = () => {
 
   if (action === 'help') respond(helpLines())
   else if (action === 'ls') respond(lsLines())
-  else if (action === 'dev') respond(moduleLines(skillCategories[0]))
-  else if (action === 'ai') respond(moduleLines(skillCategories[1]))
-  else if (action === 'clear') {
+  else if (action === 'cat') {
+    if (!arg) {
+      respond([
+        { t: 'err', text: 'cat: missing operand' },
+        { t: 'dim', text: '用法：cat dev.md | cat ai.md' }
+      ])
+      return
+    }
+    const cat = skillCategories.find((c) => catFile(c) === arg)
+    if (cat) respond(moduleLines(cat))
+    else respond([{ t: 'err', text: `cat: ${arg}: No such file or directory` }])
+  } else if (action === 'clear') {
     lines.value = []
     userScrolling.value = false
   } else if (action === 'exit') {
@@ -380,16 +395,221 @@ const onInputKeydown = (e) => {
     }
   } else if (e.key === 'Tab') {
     e.preventDefault()
-    const v = inputText.value.trim().toLowerCase()
-    if (!v) return
-    const hit = COMPLETIONS.find((c) => c.startsWith(v))
-    if (hit) inputText.value = hit
+    const v = inputText.value.trimStart()
+    const lower = v.toLowerCase()
+    if (!lower) return
+    if (lower.startsWith('cat ')) {
+      const file = lower.slice(4)
+      if (!file || file.includes(' ')) return
+      const hit = CAT_TARGETS.find((c) => c.startsWith(file))
+      if (hit) inputText.value = `cat ${hit}`
+      return
+    }
+    const hit = COMPLETIONS.find((c) => c.startsWith(lower))
+    if (hit) inputText.value = hit === 'cat' ? 'cat ' : hit
   }
 }
 
 const onKeydown = (e) => {
   if (e.key === 'Escape' && terminalVisible.value) closeTerminal()
 }
+
+// ============ 终端字符雨 ============
+const RAIN_CHARS = '0101010101abcdefghijklmnopqrstuvwxyz0123456789'
+
+function createTermRain(canvas) {
+  const screen = canvas.parentElement
+  const ctx = canvas.getContext('2d')
+  if (!screen || !ctx) return { stop() {} }
+
+  const channel = (() => {
+    const m = getComputedStyle(canvas).color.match(/\d+(\.\d+)?/g)
+    return m ? m.slice(0, 3).join(', ') : '120, 200, 255'
+  })()
+  const HEAD = '230, 246, 255'
+  const FONT_STACK =
+    "'Cascadia Code', 'JetBrains Mono', 'Fira Code', Consolas, monospace"
+  const TRAIL_DECAY = 2
+  const MAX_TRAIL = 18
+
+  const randChar = () => RAIN_CHARS[(Math.random() * RAIN_CHARS.length) | 0]
+  // 字号越大越靠前：更亮、辉光更强
+  const randSize = () => {
+    const r = Math.random()
+    return r < 0.35 ? 10 : r < 0.78 ? 13 : 17
+  }
+  const randAlpha = (size) =>
+    Math.min(0.9, 0.3 + Math.random() * 0.35 + (size - 10) * 0.03)
+
+  // 字形贴图缓存：把字形（含辉光）预渲染成小位图，逐帧只做 drawImage
+  const headSprites = new Map()
+  const trailSprites = new Map()
+  const spriteScale = Math.min(window.devicePixelRatio || 1, 2)
+
+  const getSprite = (cache, glyph, size, isHead) => {
+    const key = `${size}:${glyph}`
+    let sp = cache.get(key)
+    if (sp) return sp
+    const pad = Math.ceil(size * 0.55)
+    const cw = Math.ceil(size * 0.8) + pad * 2
+    const ch = Math.ceil(size * 1.1) + pad * 2
+    const oc = document.createElement('canvas')
+    oc.width = Math.ceil(cw * spriteScale)
+    oc.height = Math.ceil(ch * spriteScale)
+    const octx = oc.getContext('2d')
+    octx.scale(spriteScale, spriteScale)
+    octx.font = `600 ${size}px ${FONT_STACK}`
+    octx.textAlign = 'center'
+    octx.textBaseline = 'middle'
+    if (isHead) {
+      octx.shadowBlur = size * 0.5
+      octx.shadowColor = `rgba(${channel}, 0.9)`
+      octx.fillStyle = `rgb(${HEAD})`
+    } else {
+      octx.fillStyle = `rgb(${channel})`
+    }
+    octx.fillText(glyph, cw / 2, ch / 2)
+    sp = { canvas: oc, w: cw, h: ch }
+    cache.set(key, sp)
+    return sp
+  }
+
+  let cols = []
+  let W = 0
+  let H = 0
+  let raf = 0
+  let last = 0
+  let running = true
+
+  const setup = () => {
+    const w = screen.clientWidth
+    const h = screen.clientHeight
+    if (!w || !h || (w === W && h === H)) return
+    W = w
+    H = h
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    canvas.width = Math.round(W * dpr)
+    canvas.height = Math.round(H * dpr)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+
+    cols = []
+    let x = 0
+    while (x < W) {
+      const size = randSize()
+      const cellW = size * 0.95
+      cols.push({
+        x: x + cellW / 2,
+        size,
+        lineH: size * 1.16,
+        y: -Math.random() * H,
+        step: 0,
+        speed: 10 + Math.random() * 12,
+        glyph: randChar(),
+        alpha: randAlpha(size),
+        trail: []
+      })
+      x += cellW
+    }
+    ctx.clearRect(0, 0, W, H)
+  }
+
+  const frame = (now) => {
+    if (!running) return
+    const dt = Math.min((now - last) / 1000 || 0, 0.05)
+    last = now
+
+    // 每帧整屏清空后重绘，避免低透明度擦除留下的残影
+    ctx.clearRect(0, 0, W, H)
+
+    for (const c of cols) {
+      c.step += c.speed * dt
+      while (c.step >= 1) {
+        c.step -= 1
+
+        // 旧头字符沉入尾迹
+        c.trail.push({ y: c.y, glyph: c.glyph, age: 0 })
+        if (c.trail.length > MAX_TRAIL) c.trail.shift()
+
+        c.y += c.lineH
+        if (c.y > H + c.lineH * (4 + Math.random() * 16)) {
+          c.y = -c.lineH * (2 + Math.random() * 10)
+          c.speed = 10 + Math.random() * 12
+          c.alpha = randAlpha(c.size)
+          c.trail.length = 0
+        }
+        c.glyph = randChar()
+      }
+
+      // 尾迹：按年龄衰减，完全淡出后移除
+      let alive = 0
+      for (const t of c.trail) {
+        t.age += dt
+        const a = c.alpha * Math.exp(-TRAIL_DECAY * t.age)
+        if (a < 0.012) continue
+        c.trail[alive++] = t
+        const sp = getSprite(trailSprites, t.glyph, c.size, false)
+        ctx.globalAlpha = a
+        ctx.drawImage(sp.canvas, c.x - sp.w / 2, t.y - sp.h / 2, sp.w, sp.h)
+      }
+      c.trail.length = alive
+
+      // 头字符高亮 + 辉光
+      if (c.y > -c.lineH) {
+        const sp = getSprite(headSprites, c.glyph, c.size, true)
+        ctx.globalAlpha = Math.min(1, c.alpha + 0.35)
+        ctx.drawImage(sp.canvas, c.x - sp.w / 2, c.y - sp.h / 2, sp.w, sp.h)
+      }
+    }
+    ctx.globalAlpha = 1
+
+    raf = requestAnimationFrame(frame)
+  }
+
+  const onResize = () => setup()
+  let observer = null
+  if (typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(onResize)
+    observer.observe(screen)
+  } else {
+    window.addEventListener('resize', onResize)
+  }
+
+  setup()
+  last = performance.now()
+  raf = requestAnimationFrame(frame)
+
+  return {
+    stop() {
+      running = false
+      cancelAnimationFrame(raf)
+      if (observer) observer.disconnect()
+      else window.removeEventListener('resize', onResize)
+      ctx.clearRect(0, 0, W, H)
+    }
+  }
+}
+
+let rain = null
+const stopRain = () => {
+  if (rain) {
+    rain.stop()
+    rain = null
+  }
+}
+const startRain = () => {
+  stopRain()
+  nextTick(() => {
+    if (!terminalVisible.value || !rainRef.value || prefersReducedMotion()) return
+    rain = createTermRain(rainRef.value)
+  })
+}
+
+watch(terminalVisible, (visible) => {
+  if (visible) startRain()
+  else stopRain()
+})
 
 // ============ 帷幕舞台 ============
 const toggleCurtain = () => {
@@ -417,6 +637,7 @@ onBeforeUnmount(() => {
   if (observer && typeof observer.disconnect === 'function') observer.disconnect()
   observer = null
   window.removeEventListener('keydown', onKeydown)
+  stopRain()
   clearTimers()
 })
 </script>
@@ -725,32 +946,22 @@ onBeforeUnmount(() => {
   );
 }
 
-/* 缓慢巡检的竖向光束 */
-.term-screen::after {
-  content: '';
+/* 字符雨背景层 */
+.term-rain {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: -120px;
-  height: 110px;
-  z-index: 2;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    transparent,
-    color-mix(in srgb, var(--ta) 5%, transparent),
-    transparent
-  );
-  animation: term-beam 7s linear infinite;
-}
-
-@keyframes term-beam {
-  0% { transform: translateY(0); }
-  100% { transform: translateY(calc(100vh)); }
+  color: var(--ta);
+  opacity: 0.5;
 }
 
 /* ============ 输出区：一反常规，全部居中 ============ */
 .term-body {
+  position: relative;
+  z-index: 2;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -916,6 +1127,8 @@ onBeforeUnmount(() => {
 
 /* ============ 输入行（居中） ============ */
 .term-input-row {
+  position: relative;
+  z-index: 2;
   flex: none;
   display: flex;
   align-items: center;
@@ -1083,7 +1296,6 @@ onBeforeUnmount(() => {
   .curtain-panel,
   .curtain-title,
   .term-window,
-  .term-screen::after,
   .term-line,
   .term-close {
     animation: none !important;

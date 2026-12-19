@@ -10,6 +10,11 @@
   --primary-dark: #0f766e;
   --primary-light: #5eead4;
 
+  /* 联系页液体：浅色模式浅蓝 */
+  --liquid-light: #d2ecff;
+  --liquid-main: #8dcbff;
+  --liquid-dark: #4d93df;
+
   /* 博客左右颜色 */
   --blog-left: #faf8e9;
   --blog-right: #bde9e8;
@@ -73,6 +78,11 @@
   --primary-color: #a78bfa;
   --primary-dark: #8b5cf6;
   --primary-light: #c4b5fd;
+
+  /* 联系页液体：深色模式深粉 */
+  --liquid-light: #ff9ec9;
+  --liquid-main: #e0458a;
+  --liquid-dark: #8f1d55;
 
   --blog-left: #2f2e79;
   --blog-right: #161719;

@@ -112,9 +112,9 @@ export class Liquid {
   private time = 0
   private isStatic = false
   private themeAlpha = 1
-  private light: RGB = [94, 234, 212]
-  private main: RGB = [20, 184, 166]
-  private dark: RGB = [15, 118, 110]
+  private light: RGB = [210, 236, 255]
+  private main: RGB = [141, 203, 255]
+  private dark: RGB = [77, 147, 223]
 
   constructor(canvas: HTMLCanvasElement, opts: LiquidOptions = {}) {
     this.canvas = canvas
@@ -150,15 +150,19 @@ export class Liquid {
     this.refreshTheme()
   }
 
-  /** 读取主题色（--primary-light / --primary-color / --primary-dark） */
+  /** 读取主题色（优先 --liquid-*，缺失时退回全局 --primary-*） */
   refreshTheme() {
     if (typeof window === 'undefined') return
     const cs = getComputedStyle(document.documentElement)
-    this.light = hexToRgb(cs.getPropertyValue('--primary-light'), this.light)
-    this.main = hexToRgb(cs.getPropertyValue('--primary-color'), this.main)
-    this.dark = hexToRgb(cs.getPropertyValue('--primary-dark'), this.dark)
+    const read = (name: string, fallback: RGB): RGB => {
+      const v = cs.getPropertyValue(name).trim()
+      return v ? hexToRgb(v, fallback) : fallback
+    }
+    this.light = read('--liquid-light', hexToRgb(cs.getPropertyValue('--primary-light'), this.light))
+    this.main = read('--liquid-main', hexToRgb(cs.getPropertyValue('--primary-color'), this.main))
+    this.dark = read('--liquid-dark', hexToRgb(cs.getPropertyValue('--primary-dark'), this.dark))
     // 深色底上液体太浓会糊成一片，整体调淡一档
-    this.themeAlpha = document.documentElement.classList.contains('dark') ? 0.76 : 1
+    this.themeAlpha = document.documentElement.classList.contains('dark') ? 0.82 : 1
   }
 
   /** 容器尺寸变化（CSS 像素） */

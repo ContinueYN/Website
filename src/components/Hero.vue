@@ -40,34 +40,81 @@
         <div class="hero-visual">
           <div class="avatar-wrapper" @dragstart.prevent>
             <canvas ref="waveCanvas" class="wave-canvas"></canvas>
-            <div class="avatar" ref="avatarElement">
+            <div class="avatar" ref="avatarElement" :class="{ 'is-glass-clear': glassCleared }">
               <img src="@/assets/images/user.webp" alt="个人头像" fetchpriority="high" draggable="false" />
+              <!-- 头像玻璃遮罩：仅由「吸附入座」状态转换驱动——左缘吸附覆上，右缘吸附溶解 -->
+              <span class="avatar-glass" aria-hidden="true"></span>
             </div>
             <!-- 音量摆锤：珠串式胶囊嵌在头像圆内，两条线固定锚在圆框上下，左右拖动调音量，拖入两端磁吸底座关闭 -->
             <div ref="swingHost" class="swing-volume" :class="{ 'is-dragging': swingDragging, 'is-off': !isPlaying }">
               <svg class="swing-lines" viewBox="-320 -320 640 640" aria-hidden="true">
                 <defs>
-                  <!-- 凹槽内壁渐变（y 范围与 SWING.dockY 对应）：上壁暗、下壁亮 = 内凹质感 -->
-                  <linearGradient id="dockWallLight" x1="0" y1="-33" x2="0" y2="33" gradientUnits="userSpaceOnUse">
-                    <stop offset="0" stop-color="rgba(0, 105, 140, 0.6)" />
-                    <stop offset="1" stop-color="rgba(190, 240, 255, 0.9)" />
+                  <radialGradient id="dockAuraLight" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="rgba(0, 180, 216, 0.55)" />
+                    <stop offset="55%" stop-color="rgba(120, 235, 255, 0.22)" />
+                    <stop offset="100%" stop-color="rgba(190, 245, 255, 0)" />
+                  </radialGradient>
+                  <radialGradient id="dockAuraDark" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="rgba(170, 126, 247, 0.55)" />
+                    <stop offset="55%" stop-color="rgba(138, 43, 226, 0.24)" />
+                    <stop offset="100%" stop-color="rgba(216, 180, 254, 0)" />
+                  </radialGradient>
+                  <linearGradient id="dockClawLight" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#ffffff" />
+                    <stop offset="0.45" stop-color="rgba(0, 180, 216, 0.95)" />
+                    <stop offset="1" stop-color="rgba(140, 240, 255, 0.95)" />
                   </linearGradient>
-                  <linearGradient id="dockWallDark" x1="0" y1="-33" x2="0" y2="33" gradientUnits="userSpaceOnUse">
-                    <stop offset="0" stop-color="rgba(40, 15, 70, 0.7)" />
-                    <stop offset="1" stop-color="rgba(216, 180, 254, 0.85)" />
+                  <linearGradient id="dockClawDark" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#ffffff" />
+                    <stop offset="0.45" stop-color="rgba(170, 126, 247, 0.95)" />
+                    <stop offset="1" stop-color="rgba(216, 180, 254, 0.95)" />
                   </linearGradient>
                 </defs>
-                <!-- 胶囊仓：圆框左右缘的蚌壳式上下两半壳体（铰链在外缘）+ 虚线空腔内衬；
-                     空仓时半透明展开，胶囊拖到尽头滑入后两半合拢包住胶囊并点亮 -->
+                <!-- 磁吸星环底座：软光环 + 双层引力轨道 + 上下抱合磁爪 + 环绕粒子 + 入座脉冲。
+                     未入座时磁爪张开呼吸，胶囊靠近时整体点亮，入座瞬间磁爪合拢并释放一圈脉冲 -->
                 <g ref="dockLRef" class="swing-dock" data-side="l">
-                  <path class="swing-dock-bed" d=""></path>
-                  <path class="swing-dock-half swing-dock-half--top" d=""></path>
-                  <path class="swing-dock-half swing-dock-half--bottom" d=""></path>
+                  <g class="swing-dock-inner">
+                    <ellipse class="swing-dock-aura" cx="0" cy="0" rx="23" ry="44" />
+                    <path class="swing-dock-field" d="M -17 -20 A 17 17 0 0 1 17 -20 L 17 20 A 17 17 0 0 1 -17 20 Z" />
+                    <path class="swing-dock-bed" d="M -14 -20 A 14 14 0 0 1 14 -20 L 14 20 A 14 14 0 0 1 -14 20 Z" />
+                    <g class="swing-dock-claw swing-dock-claw--top">
+                      <path d="M -14 -20 A 14.6 14.6 0 0 1 14 -20" />
+                      <circle cx="-14" cy="-20" r="1.7" />
+                      <circle cx="14" cy="-20" r="1.7" />
+                    </g>
+                    <g class="swing-dock-claw swing-dock-claw--bottom">
+                      <path d="M -14 20 A 14.6 14.6 0 0 0 14 20" />
+                      <circle cx="-14" cy="20" r="1.7" />
+                      <circle cx="14" cy="20" r="1.7" />
+                    </g>
+                    <g class="swing-dock-orbit">
+                      <circle cx="0" cy="-35" r="1.4" />
+                      <circle cx="0" cy="35" r="1.4" />
+                    </g>
+                    <path class="swing-dock-burst" d="M -15 -20 A 15 15 0 0 1 15 -20 L 15 20 A 15 15 0 0 1 -15 20 Z" />
+                  </g>
                 </g>
                 <g ref="dockRRef" class="swing-dock" data-side="r">
-                  <path class="swing-dock-bed" d=""></path>
-                  <path class="swing-dock-half swing-dock-half--top" d=""></path>
-                  <path class="swing-dock-half swing-dock-half--bottom" d=""></path>
+                  <g class="swing-dock-inner">
+                    <ellipse class="swing-dock-aura" cx="0" cy="0" rx="23" ry="44" />
+                    <path class="swing-dock-field" d="M -17 -20 A 17 17 0 0 1 17 -20 L 17 20 A 17 17 0 0 1 -17 20 Z" />
+                    <path class="swing-dock-bed" d="M -14 -20 A 14 14 0 0 1 14 -20 L 14 20 A 14 14 0 0 1 -14 20 Z" />
+                    <g class="swing-dock-claw swing-dock-claw--top">
+                      <path d="M -14 -20 A 14.6 14.6 0 0 1 14 -20" />
+                      <circle cx="-14" cy="-20" r="1.7" />
+                      <circle cx="14" cy="-20" r="1.7" />
+                    </g>
+                    <g class="swing-dock-claw swing-dock-claw--bottom">
+                      <path d="M -14 20 A 14.6 14.6 0 0 0 14 20" />
+                      <circle cx="-14" cy="20" r="1.7" />
+                      <circle cx="14" cy="20" r="1.7" />
+                    </g>
+                    <g class="swing-dock-orbit">
+                      <circle cx="0" cy="-35" r="1.4" />
+                      <circle cx="0" cy="35" r="1.4" />
+                    </g>
+                    <path class="swing-dock-burst" d="M -15 -20 A 15 15 0 0 1 15 -20 L 15 20 A 15 15 0 0 1 -15 20 Z" />
+                  </g>
                 </g>
                 <line ref="lineLRef" class="swing-line" x1="0" y1="0" x2="0" y2="0"></line>
                 <line ref="lineRRef" class="swing-line" x1="0" y1="0" x2="0" y2="0"></line>
@@ -292,6 +339,7 @@ function buildShatter() {
       cap: clone.querySelector('.swing-capsule'),
       lines: clone.querySelectorAll('.swing-line'),
       docks: clone.querySelectorAll('.swing-dock'),
+      avatar: clone.querySelector('.avatar'),
       paths: clone.querySelectorAll('.animated-svg path'),
       drawn: false,
     }
@@ -320,6 +368,7 @@ function syncShardContent() {
   const srcCanvas = waveCanvas.value
   const srcHost = swingHost.value
   const srcCap = capsuleRef.value
+  const srcAvatar = avatarElement.value
   const srcLines = [lineLRef.value, lineRRef.value]
   const srcDocks = [dockLRef.value, dockRRef.value]
   const playing = animationId !== null
@@ -330,6 +379,7 @@ function syncShardContent() {
       s.drawn = playing
     }
     if (srcHost && s.host) s.host.className = srcHost.className
+    if (srcAvatar && s.avatar) s.avatar.className = srcAvatar.className
     if (srcCap && s.cap) {
       s.cap.className = srcCap.className
       s.cap.style.transform = srcCap.style.transform
@@ -347,6 +397,9 @@ function syncShardContent() {
         // 胶囊仓是 SVG <g>，className 只读，必须走 setAttribute
         db.setAttribute('class', da.getAttribute('class') || '')
         db.style.opacity = da.style.opacity
+        const ia = da.querySelector('.swing-dock-inner')
+        const ib = db.querySelector('.swing-dock-inner')
+        if (ia && ib) ib.setAttribute('transform', ia.getAttribute('transform') || '')
         const pa = da.querySelectorAll('path')
         const pb = db.querySelectorAll('path')
         for (let k = 0; k < pa.length; k++) pb[k]?.setAttribute('d', pa[k].getAttribute('d'))
@@ -499,11 +552,12 @@ const toggleAudio = async () => {
 // ---------- 音量摆锤：玻璃药丸胶囊在头像圆内水平滑动 ----------
 // 模型：阻尼水平弹簧振子（x 为偏离圆心的水平位移）。胶囊沿水平直径滑动，
 // 两条弹弓线固定锚在圆框正上/正下，拖离中心时绷紧拉长；
-// 圆框左右缘各有蚌壳式胶囊仓（上下两半壳体，铰链在外缘），拖到尽头滑入后合拢锁定。
+// 圆框左右缘各有磁吸星环底座：胶囊被吸到左缘入座时覆上头像玻璃遮罩，吸到右缘入座时溶解移除。
+// 遮罩只随「吸附入座」的左右状态转换切换——中途抬起、松手摆动、未入座都不改变它。
 // 拖拽时 x 跟随指针并即时映射音量 vol = 1 - |x|/xMax（居中最响，向两缘递减）；
 // 松手超过阈值锁定到边缘并暂停，松手中途则带惯性来回摆动；
 // 从边缘拖回中间自动恢复播放。播放/暂停全部由拖拽物理承担，无轻点开关。
-// 初始为暂停：胶囊加载后由弹簧从圆心滑入左槽落座。
+// 初始为暂停：胶囊加载后由弹簧从圆心滑入左槽落座（此时遮罩在）。
 const swingHost = ref(null)
 const capsuleRef = ref(null)
 const lineLRef = ref(null)
@@ -512,14 +566,18 @@ const dockLRef = ref(null)
 const dockRRef = ref(null)
 const swingDragging = ref(false)
 const swingLatched = ref(-1) // -1=锁在左缘 0=未锁 1=锁在右缘；初始暂停 → 落座左缘
+const glassCleared = ref(false) // 头像玻璃遮罩是否已溶解；仅左右吸附入座时翻转
 const volumePct = ref(100)
+
+watch(swingLatched, (v) => {
+  if (v === 1) glassCleared.value = true
+  else if (v === -1) glassCleared.value = false
+})
 
 const SWING = {
   xOff: 0.85, // 松手超过 85% 行程判定为「拖入底座」→ 关闭
   halfLen: 27, // 胶囊半长（与 CSS 尺寸 54px 对应）
   tiltMax: 10, // 拉离中心时的最大倾角（度，被线拽向中心的姿态）
-  dockW: 15, // 凹槽半宽（胶囊含描边半宽约 12.5 + 余隙）
-  dockY: 33, // 凹槽半高（胶囊含描边半长约 28.5 + 余隙；渐变 y 范围与此对应）
   w0: 5.2, // 固有角频率 → 摆动周期约 1.2s
   damp: 1.1, // 阻尼：摆两三个来回后稳住
 }
@@ -573,56 +631,33 @@ function renderSwing() {
   if (lineLRef.value) setLine(lineLRef.value, 0, -swingR, tx, ty)
   if (lineRRef.value) setLine(lineRRef.value, 0, swingR, bx, by)
 
-  // 胶囊仓：越接近对应端越亮（吸引感）；锁定且真正抵达圆缘（97% 行程）才判定入座，
-  // 两半壳体合拢——初始弹簧滑入与松手锁定都在「到达瞬间」合上
+  // 磁吸星环底座：越接近对应端越亮（吸引感）；锁定且真正抵达圆缘（97% 行程）才判定入座，
+  // 磁爪合拢包住胶囊并释放一圈脉冲——初始弹簧滑入与松手锁定都在「到达瞬间」触发
   const seated = Math.abs(posX) >= swingXMax * 0.97
-  if (dockLRef.value) {
-    dockLRef.value.style.opacity = (0.35 + 0.65 * (posX <= 0 ? near : 0)).toFixed(3)
-    dockLRef.value.classList.toggle('is-seated', swingLatched.value === -1 && seated)
+  const setDockState = (el, sign) => {
+    if (!el) return
+    const pull = sign < 0 ? (posX <= 0 ? near : 0) : (posX >= 0 ? near : 0)
+    el.style.opacity = (0.35 + 0.65 * pull).toFixed(3)
+    el.classList.toggle('is-seated', swingLatched.value === sign && seated)
   }
-  if (dockRRef.value) {
-    dockRRef.value.style.opacity = (0.35 + 0.65 * (posX >= 0 ? near : 0)).toFixed(3)
-    dockRRef.value.classList.toggle('is-seated', swingLatched.value === 1 && seated)
-  }
+  setDockState(dockLRef.value, -1)
+  setDockState(dockRRef.value, 1)
 }
 
 function updateSwingGeometry() {
   const wrapper = swingHost.value?.parentElement
   if (!wrapper) return
   swingR = wrapper.clientWidth / 2
-  // 滑轨终点 = 圆缘：胶囊停靠时中心恰在圆缘，被圆外的胶囊仓两半合拢包住
+  // 滑轨终点 = 圆缘：胶囊停靠时中心恰在圆缘，被圆外的磁吸星环底座抱合
   swingXMax = swingR
   setDock(dockLRef.value, -swingR)
   setDock(dockRRef.value, swingR)
   renderSwing()
 }
 
-// 胶囊仓轮廓：空腔为整颗虚线内衬胶囊，外壳拆成上下两半（直边在 y=0 相接），
-// 未入座时两半绕外缘铰链向外翻开，入座时合拢成完整外壳
 function setDock(el, cx) {
   if (!el) return
-  const w = SWING.dockW
-  const h = SWING.dockY
-  const l = (cx - w).toFixed(1)
-  const r = (cx + w).toFixed(1)
-  const t = h - w
-  el.querySelector('.swing-dock-bed')?.setAttribute('d', pillPath(cx, w - 3, h - 3))
-  el.querySelector('.swing-dock-half--top')?.setAttribute(
-    'd',
-    `M ${l} 0 L ${l} ${-t} A ${w} ${w} 0 0 1 ${r} ${-t} L ${r} 0 Z`,
-  )
-  el.querySelector('.swing-dock-half--bottom')?.setAttribute(
-    'd',
-    `M ${l} 0 L ${l} ${t} A ${w} ${w} 0 0 0 ${r} ${t} L ${r} 0 Z`,
-  )
-}
-
-// 竖向胶囊形路径：以 (cx, 0) 为中心，半宽 w、半高 h，端头半径 = 半宽
-function pillPath(cx, w, h) {
-  const t = h - w
-  const l = (cx - w).toFixed(1)
-  const r = (cx + w).toFixed(1)
-  return `M ${l} ${-t} A ${w} ${w} 0 0 1 ${r} ${-t} L ${r} ${t} A ${w} ${w} 0 0 1 ${l} ${t} Z`
+  el.querySelector('.swing-dock-inner')?.setAttribute('transform', `translate(${cx.toFixed(1)} 0)`)
 }
 
 function swingLoop() {
@@ -1316,6 +1351,82 @@ const scrollToSection = (sectionId) => {
   user-select: none;
 }
 
+/* 头像玻璃遮罩：初始（胶囊停靠左缘）覆盖一层透明磨砂玻璃，右缘吸附时溶解移除 */
+.avatar-glass {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    linear-gradient(125deg,
+      rgba(255, 255, 255, 0.44) 0%,
+      rgba(255, 255, 255, 0.12) 26%,
+      rgba(255, 255, 255, 0) 48%,
+      rgba(255, 255, 255, 0.14) 78%,
+      rgba(255, 255, 255, 0.32) 100%),
+    radial-gradient(90% 70% at 28% 16%, rgba(255, 255, 255, 0.5), transparent 62%),
+    linear-gradient(180deg, rgba(220, 245, 255, 0.16), rgba(200, 230, 255, 0.06));
+  backdrop-filter: blur(5px) saturate(1.12);
+  -webkit-backdrop-filter: blur(5px) saturate(1.12);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.42),
+    inset 0 12px 28px rgba(255, 255, 255, 0.2),
+    inset 0 -18px 34px rgba(105, 200, 235, 0.12);
+  opacity: 1;
+  transition:
+    opacity 0.55s ease,
+    backdrop-filter 0.55s ease,
+    -webkit-backdrop-filter 0.55s ease;
+}
+
+.avatar-glass::after {
+  content: '';
+  position: absolute;
+  inset: -25%;
+  background: linear-gradient(
+    115deg,
+    transparent 38%,
+    rgba(255, 255, 255, 0.36) 48%,
+    rgba(255, 255, 255, 0.08) 54%,
+    transparent 64%
+  );
+  animation: avatar-glass-sheen 8s ease-in-out infinite;
+}
+
+@keyframes avatar-glass-sheen {
+  0%, 100% { transform: translateX(-16%); }
+  50% { transform: translateX(16%); }
+}
+
+/* 胶囊吸附到右缘：玻璃遮罩溶解，头像恢复通透；回到左缘重新覆上 */
+.avatar.is-glass-clear .avatar-glass {
+  opacity: 0;
+  backdrop-filter: blur(0px) saturate(1);
+  -webkit-backdrop-filter: blur(0px) saturate(1);
+}
+
+.avatar.is-glass-clear .avatar-glass::after {
+  animation-play-state: paused;
+}
+
+.dark .avatar-glass {
+  background:
+    linear-gradient(125deg,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.06) 26%,
+      rgba(255, 255, 255, 0) 48%,
+      rgba(255, 255, 255, 0.08) 78%,
+      rgba(255, 255, 255, 0.18) 100%),
+    radial-gradient(90% 70% at 28% 16%, rgba(216, 180, 254, 0.28), transparent 62%),
+    linear-gradient(180deg, rgba(170, 126, 247, 0.14), rgba(60, 30, 100, 0.12));
+  box-shadow:
+    inset 0 0 0 1.5px rgba(255, 255, 255, 0.2),
+    inset 0 12px 28px rgba(216, 180, 254, 0.12),
+    inset 0 -18px 34px rgba(138, 43, 226, 0.16);
+}
+
 
 
 /* ---------- 音量摆锤 ---------- */
@@ -1347,47 +1458,151 @@ const scrollToSection = (sectionId) => {
   transition: stroke 0.25s ease;
 }
 
-/* 胶囊仓：蚌壳式上下两半壳体（铰链在外缘）+ 虚线空腔内衬。
-   未入座：半透明、两半绕外缘铰链向外翻开露出空腔；入座：两半合拢成完整外壳包住胶囊并点亮 */
+/* 磁吸星环底座：软光环 + 双层引力轨道 + 上下抱合磁爪 + 环绕粒子 + 入座脉冲。
+   未入座：磁爪张开呼吸；靠近时整体点亮；入座：磁爪合拢抱紧胶囊并释放一次扩散脉冲 */
 .swing-dock {
   transition: opacity 0.25s ease;
 }
 
-.swing-dock-half {
-  fill: rgba(0, 180, 216, 0.08);
-  stroke: url(#dockWallLight);
-  stroke-width: 2.5;
-  stroke-linejoin: round;
+.swing-dock-aura {
+  fill: url(#dockAuraLight);
   transform-box: fill-box;
-  transition: transform 0.35s cubic-bezier(0.34, 1.25, 0.64, 1), fill 0.3s ease;
+  transform-origin: center;
+  animation: dock-aura-breathe 2.8s ease-in-out infinite;
 }
 
-/* 空腔内衬：比壳体内缩 3px 的虚线胶囊，标记空仓位 */
-.swing-dock-bed {
+.swing-dock-field {
   fill: none;
+  stroke: rgba(0, 180, 216, 0.42);
+  stroke-width: 1.3;
+  stroke-dasharray: 2 5;
+  stroke-linecap: round;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: dock-field-breathe 3.4s ease-in-out infinite;
+}
+
+/* 内托：胶囊入座后盛住它的半透明发光仓底 */
+.swing-dock-bed {
+  fill: rgba(255, 255, 255, 0.1);
   stroke: rgba(0, 180, 216, 0.4);
-  stroke-width: 1.5;
-  stroke-dasharray: 4 6;
+  stroke-width: 1.2;
+  stroke-dasharray: 3 4;
+  transition: fill 0.3s ease, stroke 0.3s ease;
+}
+
+.swing-dock-claw {
+  transform-box: fill-box;
+  transform-origin: center;
+  filter: drop-shadow(0 0 3px rgba(0, 180, 216, 0.55));
+  transition:
+    transform 0.42s cubic-bezier(0.34, 1.4, 0.64, 1),
+    filter 0.3s ease;
+}
+
+.swing-dock-claw path {
+  fill: none;
+  stroke: url(#dockClawLight);
+  stroke-width: 3;
   stroke-linecap: round;
 }
 
-/* 展开态（默认）：上半上移、下半下移，纯垂直分离（不外扩、不越界），露出中间空腔 */
-.swing-dock .swing-dock-half--top {
-  transform: translateY(-8px);
+.swing-dock-claw circle {
+  fill: rgba(255, 255, 255, 0.95);
+  stroke: rgba(0, 180, 216, 0.75);
+  stroke-width: 0.8;
 }
 
-.swing-dock .swing-dock-half--bottom {
-  transform: translateY(8px);
+/* 未入座：上下磁爪向外张开，像张开的磁力夹 */
+.swing-dock .swing-dock-claw--top {
+  transform: translateY(-7px) rotate(-6deg);
 }
 
-/* 入座：两半合拢，壳体点亮泛光 */
-.swing-dock.is-seated .swing-dock-half {
+.swing-dock .swing-dock-claw--bottom {
+  transform: translateY(7px) rotate(6deg);
+}
+
+.swing-dock-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0.55;
+  animation: dock-orbit 5.6s linear infinite;
+  transition: opacity 0.3s ease;
+}
+
+.swing-dock-orbit circle {
+  fill: rgba(255, 255, 255, 0.96);
+  stroke: rgba(0, 180, 216, 0.85);
+  stroke-width: 0.9;
+}
+
+/* 入座脉冲：类名加上瞬间扩散一圈后淡出 */
+.swing-dock-burst {
+  fill: none;
+  stroke: rgba(0, 180, 216, 0.85);
+  stroke-width: 2.2;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  pointer-events: none;
+}
+
+/* 入座：磁爪合拢抱紧胶囊、内托与光环点亮、脉冲扩散 */
+.swing-dock.is-seated .swing-dock-claw {
   transform: none;
+  filter: drop-shadow(0 0 7px rgba(0, 180, 216, 0.85));
+}
+
+.swing-dock.is-seated .swing-dock-claw path {
+  stroke-width: 3.4;
+}
+
+.swing-dock.is-seated .swing-dock-aura {
+  animation: none;
+  opacity: 0.95;
+}
+
+.swing-dock.is-seated .swing-dock-field {
+  animation: none;
+  stroke: rgba(0, 180, 216, 0.8);
+  stroke-dasharray: 3 4;
+  transform: scale(1.02);
+}
+
+.swing-dock.is-seated .swing-dock-bed {
   fill: rgba(0, 180, 216, 0.2);
+  stroke: rgba(0, 180, 216, 0.78);
+}
+
+.swing-dock.is-seated .swing-dock-orbit {
+  opacity: 1;
+}
+
+.swing-dock.is-seated .swing-dock-burst {
+  animation: dock-burst 0.62s cubic-bezier(0.16, 0.84, 0.44, 1);
 }
 
 .swing-dock.is-seated {
   filter: drop-shadow(0 0 7px rgba(0, 180, 216, 0.7));
+}
+
+@keyframes dock-aura-breathe {
+  0%, 100% { opacity: 0.45; transform: scale(0.95); }
+  50% { opacity: 0.78; transform: scale(1.05); }
+}
+
+@keyframes dock-field-breathe {
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 0.72; transform: scale(1.05); }
+}
+
+@keyframes dock-orbit {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes dock-burst {
+  0% { opacity: 0.85; transform: scale(0.88); stroke-width: 2.6; }
+  100% { opacity: 0; transform: scale(1.55); stroke-width: 0.6; }
 }
 
 .swing-volume.is-dragging .swing-line {
@@ -1505,13 +1720,21 @@ const scrollToSection = (sectionId) => {
   filter: none;
 }
 
-.swing-volume.is-off .swing-dock-half {
-  fill: rgba(0, 180, 216, 0.05);
-  stroke: rgba(0, 180, 216, 0.32);
+.swing-volume.is-off .swing-dock-field {
+  stroke: rgba(0, 180, 216, 0.3);
 }
 
 .swing-volume.is-off .swing-dock-bed {
-  stroke: rgba(0, 180, 216, 0.22);
+  fill: rgba(0, 180, 216, 0.08);
+  stroke: rgba(0, 180, 216, 0.3);
+}
+
+.swing-volume.is-off .swing-dock-claw path {
+  opacity: 0.72;
+}
+
+.swing-volume.is-off .swing-dock-orbit {
+  opacity: 0.35;
 }
 
 .swing-volume.is-off .swing-dock.is-seated {
@@ -1524,17 +1747,56 @@ const scrollToSection = (sectionId) => {
   filter: drop-shadow(0 0 4px rgba(170, 126, 247, 0.45));
 }
 
-.dark .swing-dock-half {
-  fill: rgba(170, 126, 247, 0.1);
-  stroke: url(#dockWallDark);
+.dark .swing-dock-aura {
+  fill: url(#dockAuraDark);
 }
 
-.dark .swing-dock-bed {
+.dark .swing-dock-field {
   stroke: rgba(170, 126, 247, 0.45);
 }
 
-.dark .swing-dock.is-seated .swing-dock-half {
-  fill: rgba(170, 126, 247, 0.22);
+.dark .swing-dock-bed {
+  fill: rgba(170, 126, 247, 0.1);
+  stroke: rgba(170, 126, 247, 0.38);
+}
+
+.dark .swing-dock-claw {
+  filter: drop-shadow(0 0 3px rgba(170, 126, 247, 0.55));
+}
+
+.dark .swing-dock-claw path {
+  stroke: url(#dockClawDark);
+}
+
+.dark .swing-dock-claw circle {
+  fill: #f5edff;
+  stroke: rgba(170, 126, 247, 0.8);
+}
+
+.dark .swing-dock-orbit circle {
+  fill: #f5edff;
+  stroke: rgba(170, 126, 247, 0.9);
+}
+
+.dark .swing-dock-burst {
+  stroke: rgba(170, 126, 247, 0.85);
+}
+
+.dark .swing-dock.is-seated .swing-dock-claw {
+  filter: drop-shadow(0 0 7px rgba(170, 126, 247, 0.85));
+}
+
+.dark .swing-dock.is-seated .swing-dock-aura {
+  opacity: 0.95;
+}
+
+.dark .swing-dock.is-seated .swing-dock-field {
+  stroke: rgba(170, 126, 247, 0.8);
+}
+
+.dark .swing-dock.is-seated .swing-dock-bed {
+  fill: rgba(170, 126, 247, 0.2);
+  stroke: rgba(170, 126, 247, 0.78);
 }
 
 .dark .swing-dock.is-seated {
@@ -1552,13 +1814,17 @@ const scrollToSection = (sectionId) => {
   stroke: rgba(170, 126, 247, 0.32);
 }
 
-.dark .swing-volume.is-off .swing-dock-half {
-  fill: rgba(170, 126, 247, 0.06);
+.dark .swing-volume.is-off .swing-dock-field {
   stroke: rgba(170, 126, 247, 0.32);
 }
 
 .dark .swing-volume.is-off .swing-dock-bed {
-  stroke: rgba(170, 126, 247, 0.25);
+  fill: rgba(170, 126, 247, 0.07);
+  stroke: rgba(170, 126, 247, 0.32);
+}
+
+.dark .swing-volume.is-off .swing-dock-claw path {
+  opacity: 0.72;
 }
 
 .dark .swing-volume.is-off .swing-dock.is-seated {

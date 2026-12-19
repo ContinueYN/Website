@@ -197,10 +197,12 @@ onMounted(() => {
       return
     }
     if (shouldSkipCluster()) {
-      // 不支持 WebGPU / 移动端：跳过 3D 转场，直接显示内容（保持原行为）
+      // 不支持 WebGPU / 移动端：跳过 3D 转场，直接显示内容（保持原行为）。
+      // 内容先在遮罩后挂载好，让加载结束时的欢迎语录停留片刻再淡出遮罩，
+      // 与桌面端 intro 首帧就绪前的停留观感对齐
       revealContent()
       initAOS()
-      notifyIntroReady()
+      window.setTimeout(notifyIntroReady, 650)
     } else {
       showIntro.value = true
       // 预热 three/webgpu 大 chunk，让转场尽快就绪

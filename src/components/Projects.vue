@@ -78,31 +78,31 @@ const projects = ref([
   },
   {
     id: 2,
+    title: 'SynapseMind',
+    description: 'AI 学习诊断系统。基于神经可塑性与 CHC 七维认知框架，用显式状态机约束大模型在 2–6 轮单问对话中定位问题解决链上最早失效的认知动作，输出带证据与后验置信度的卡点卡；Next.js + FastAPI 全栈，支持四档验证与可选 RAG 检索。',
+    githubUrl: 'https://github.com/ContinueYN/SynapseMind',
+    technologies: ['Next.js', 'FastAPI', 'Python', 'LLM', 'RAG', 'SSE']
+  },
+  {
+    id: 3,
     title: 'ChatRegistry AI',
     description: '全栈 AI 聊天与用户管理系统。前端 Vue3 + TypeScript，后端 FastAPI + Express 双服务架构，集成智谱 AI GLM-4 大模型，支持流式对话、多轮会话管理、思维链推理及 Markdown 渲染。',
     githubUrl: 'https://github.com/ContinueYN/ChatRegistry-AI',
     technologies: ['Vue3', 'TypeScript', 'FastAPI', 'Express', 'GLM-4', 'SSE']
   },
   {
-    id: 3,
+    id: 4,
     title: 'Portfolio 3.0',
     description: '个人作品集网站第三代。Vue3 + TypeScript + Vite 构建，GSAP 滚动驱动动画、Three.js 粒子背景、VRM 3D 角色交互、SVG 笔画绘制动画，GitHub Actions 自动部署。',
     githubUrl: 'https://github.com/ContinueYN/Website',
     technologies: ['Vue3', 'TypeScript', 'GSAP', 'Three.js', 'VRM', 'CI/CD']
   },
   {
-    id: 4,
+    id: 5,
     title: '诗之古河',
     description: '传统文化与 3D 前端技术融合。基于 Three.js 实现古诗书法作品的立体展示，支持唐风卷轴、绢本册页、竹简等多种装帧形式切换，配合粒子特效营造古风意境。',
     githubUrl: 'https://github.com/ContinueYN/Poem',
     technologies: ['Three.js', 'Tween.js', 'Canvas', 'CSS3', 'WebGL']
-  },
-  {
-    id: 5,
-    title: 'Literature',
-    description: '纯前端现代文学内容平台，TypeScript 构建。跨平台适配（含 Swift、Java、Ruby 多语言工具链），支持文学作品的结构化浏览、搜索与阅读体验优化。',
-    githubUrl: 'https://github.com/ContinueYN/Literature',
-    technologies: ['TypeScript', 'Swift', 'Python', 'CSS3', 'Java']
   },
   {
     id: 6,
@@ -120,13 +120,6 @@ const projects = ref([
   },
   {
     id: 8,
-    title: '食堂网站',
-    description: '校园食堂信息网站。首页图片轮播与弹幕交流侧栏、菜品菜单与人气排行、随机诗句彩蛋，Flask 后端 + 多页签前端设计，支持 Docker 一键部署。',
-    githubUrl: 'https://github.com/ContinueYN/Canteen',
-    technologies: ['HTML/CSS', 'JavaScript', 'Python', 'Flask', 'Docker']
-  },
-  {
-    id: 9,
     title: 'DSH for VS Code',
     description: 'DeepSeek Harness 的 VS Code 插件，已上架 Marketplace 与 Open VSX。侧边栏内嵌 DSH 面板，通过本地 MCP 桥赋予模型编辑器级工具：读写文件、全库搜索、执行命令与 diff 预览。',
     githubUrl: 'https://github.com/ContinueYN/dsh-vscode',

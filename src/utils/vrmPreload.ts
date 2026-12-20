@@ -6,9 +6,9 @@
  * - priority: 'low' 让浏览器优先调度关键资源（CSS/JS/首屏图），模型用空闲带宽
  * - Viewer 挂载时直接消费缓存，滚到页脚时通常无需再等待下载
  *
- * 角色为自建 GLB（loli_web.glb）：Blender 雕塑网格拆分 + 23 根骨骼蒙皮 + blink/smile
- * 形态键 + 顶点色材质，由 Viewer 内的程序化动作系统驱动（点击角色弹出动作转盘）。
- * loi.vrm / character.glb 仅保留作历史版本，不会在这里加载。
+ * 角色为自建 GLB（loli_web.glb）：高模减面 + 27 根骨骼蒙皮 + blink/smile 形态键 +
+ * 烘焙贴图材质（2048 基础色 + 1024 法线），由 Viewer 内的程序化动作系统驱动（点击角色弹出动作转盘）。
+ * 早期版本模型（loi.vrm / character.glb）已不再随仓库分发，不会在这里加载。
  */
 
 // Vite 会将此 URL 重写为带 hash 的构建产物路径

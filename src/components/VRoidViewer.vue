@@ -80,7 +80,7 @@
 import { ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { Hand, Smile, RotateCw, ArrowUpFromLine, Heart, PawPrint } from 'lucide-vue-next'
+import { ArrowDown, Smile, RotateCw, Footprints, Heart, PawPrint } from 'lucide-vue-next'
 import { preloadVrmModel } from '../utils/vrmPreload'
 
 const container = ref(null)
@@ -99,14 +99,15 @@ const CAMERA_FOV = 28
 const MOTION = (typeof window !== 'undefined' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 0.3 : 1
 const D = Math.PI / 180
-// 眨眼 morph 的常驻值：让眼睛平时略呈杏仁形，避免瞪圆感
-const LID_REST = 0.30
+// 眨眼 morph 的常驻值：当前模型 0=睁眼 / 1=闭眼，无额外眼睑偏移
+const LID_REST = 0
 
 const BONE_NAMES = [
   'root', 'hips', 'skirt', 'spine', 'chest', 'neck', 'head',
   'earL', 'earR', 'hairL', 'hairR', 'ribbon',
   'upperArmL', 'lowerArmL', 'handL', 'upperArmR', 'lowerArmR', 'handR',
   'tail1', 'tail2', 'tail3', 'tail4', 'tail5',
+  'upperLegL', 'lowerLegL', 'upperLegR', 'lowerLegR',
 ]
 const NB = BONE_NAMES.length
 const BONE_INDEX = Object.fromEntries(BONE_NAMES.map((n, i) => [n, i]))
@@ -127,10 +128,10 @@ const WHEEL_R0 = 46
 const WHEEL_GAP = 5.2
 
 const ACTIONS = [
-  { id: 'wave', label: '招手', caption: '挥挥手，你好呀～', icon: Hand },
+  { id: 'bow', label: '点头', caption: '点点头，你好呀～', icon: ArrowDown },
   { id: 'smile', label: '微笑', caption: '嘿嘿，心情不错～', icon: Smile },
   { id: 'spin', label: '转圈', caption: '转个圈圈～', icon: RotateCw },
-  { id: 'jump', label: '蹦跳', caption: '蹦蹦跳跳！', icon: ArrowUpFromLine },
+  { id: 'kick', label: '踢腿', caption: '踢踢腿，活动一下～', icon: Footprints },
   { id: 'tilt', label: '卖萌', caption: '歪头看着你～', icon: Heart },
 ]
 
@@ -359,7 +360,7 @@ function sampleIdle(t, dt, layer) {
   const excite = wheelEnv
 
   const br = breath * m
-  // 腿脚与髋部刚性相连，重心起伏全部交给脊柱以上，脚掌保持贴地
+  // 空闲时腿部骨保持静止让双脚贴地，重心起伏由脊柱以上承担
   o.add('spine', br * 0.010, 0, weight * 0.020 * m + lookX * 0.03)
   o.add('chest', -br * 0.020, weight * 0.008 * m, weight * 0.010 * m)
   o.add('neck', br * 0.006, 0, -weight * 0.008 * m)
@@ -411,51 +412,31 @@ function sampleIdle(t, dt, layer) {
 // =====================================================================
 // 五个动作（姿态角均经 Blender 姿态预览校准）
 // =====================================================================
-// 招手手型：静止时手指方向 (-0.81,0.02,0.58)、手背法线 (0.48,0.60,0.65)，
-// 抬臂（Rx-10° Ry-0.22 Rz60°）+ 屈肘（Rz132°）后要让手指竖直向上、掌心朝向镜头，
-// 手骨需补的局部旋转 R_h = P⁻¹ · Rz(θ) · W0（θ 为模型空间里的手腕左右摆动角）
-const WAVE_HAND_W0 = new THREE.Quaternion(0.649479, -0.616621, -0.016137, -0.44463).normalize()
-const WAVE_HAND_PINV = new THREE.Quaternion(0.099706, -0.097586, -0.983749, -0.113017).normalize()
-const _waveQ = new THREE.Quaternion()
-const _waveQz = new THREE.Quaternion()
-const _waveQid = new THREE.Quaternion()
-const _waveEuler = new THREE.Euler()
-function waveHandEuler(E, theta) {
-  _waveQz.setFromAxisAngle(AZ, theta)
-  _waveQ.copy(_waveQz).multiply(WAVE_HAND_W0).premultiply(WAVE_HAND_PINV)
-  if (_waveQ.w < 0) _waveQ.set(-_waveQ.x, -_waveQ.y, -_waveQ.z, -_waveQ.w)
-  if (E < 0.999) _waveQ.slerpQuaternions(_waveQid, _waveQ, E)
-  _waveEuler.setFromQuaternion(_waveQ, 'XYZ')
-  return [_waveEuler.x, _waveEuler.y, _waveEuler.z]
-}
-
-// 招手：左臂（画面右侧）抬起、前臂与手腕滞后摆动，头轻歪、尾巴加速摇摆
-function sampleWave(t, dt, layer) {
+// 点头：身体前倾、低头致意两次（先深后浅），头发/丝带/裙摆垂落，尾巴轻摇
+function sampleBow(t, dt, layer) {
   const o = layer.out
   o.reset()
-  const E = envInOut(t, 0.45, 3.5, 0.7)
+  const E = envInOut(t, 0.45, 2.6, 0.75)
   if (E <= 0) { o.ex.suppress = 0.5; return }
-  const ph = Math.max(0, t - 0.42) * 6.6
-  const sw = Math.sin(ph) * E
+  const bow = (pulse(t, 0.55, 1.15) + 0.65 * pulse(t, 1.85, 0.95)) * E
+  const sway = Math.sin(t * 2.2) * E
 
-  o.add('upperArmL', -10 * D * E, -0.22 * E, 60 * D * E)
-  o.add('lowerArmL', 0, 0, 132 * D * E + 0.10 * sw)
-  const [hrx, hry, hrz] = waveHandEuler(E, 0.30 * sw)
-  o.add('handL', hrx, hry, hrz)
-  o.add('upperArmR', 0, 0.05 * E, -6 * D * E)
-  o.add('lowerArmR', -0.10 * E, 0, -0.06 * E)
-  o.add('spine', 0, -5 * D * E, 0.03 * sw)
-  o.add('chest', -0.02 * E, 0, 0)
-  o.add('neck', 0, 0, 0.04 * E)
-  o.add('head', -0.04 * E, 0.03 * E, 7 * D * E + 0.02 * sw)
-  o.add('earL', 0, 0.05 * sw, -8 * D * E + 0.05 * sw)
-  o.add('earR', 0, 0.05 * sw, 8 * D * E + 0.05 * sw)
+  o.add('spine', 0.16 * bow, 0, 0.02 * sway)
+  o.add('chest', 0.14 * bow, 0, 0)
+  o.add('neck', 0.14 * bow, 0, -0.03 * bow)
+  o.add('head', 0.30 * bow, 0, 0.05 * bow + 0.03 * sway)
+  o.add('earL', 0.10 * bow, 0.04 * sway, -6 * D * bow)
+  o.add('earR', 0.10 * bow, -0.04 * sway, 6 * D * bow)
+  o.add('hairL', 0.10 * bow, 0, 0.05 * bow + 0.03 * sway)
+  o.add('hairR', 0.10 * bow, 0, -0.05 * bow - 0.03 * sway)
+  o.add('ribbon', 0.16 * bow, 0, 0.03 * sway)
+  o.add('skirt', 0, 0.04 * sway, 0.02 * bow)
   for (let k = 1; k <= 5; k++) {
-    o.add('tail' + k, 0, 0.15 * E * Math.sin(t * 5.6 - k * 0.5), 0)
+    o.add('tail' + k, 0, (0.05 + k * 0.025) * E * Math.sin(t * 3.2 - k * 0.55), 0)
   }
-  o.ex.smile = 0.6 * E
-  o.ex.suppress = 0.7 * E
-  o.ex.rootY = 0.007 * E * (0.5 - 0.5 * Math.cos(ph))
+  o.ex.smile = 0.55 * E
+  o.ex.suppress = 0.8 * E
+  o.ex.rootY = 0.004 * E * Math.sin(t * 2.2)
 }
 
 // 微笑：头轻歪、双手在身前轻拢、身体小幅左右晃、嘴角上扬
@@ -531,55 +512,49 @@ function sampleSpin(t, dt, layer) {
   o.ex.suppress = 0.8 * air
 }
 
-// 蹦跳：两次连跳（蓄力下蹲 → 腾空展臂 → 落地挤压），落地时头发/尾巴/丝带甩动
-function sampleJump(t, dt, layer) {
+// 踢腿：低头看脚，左右腿交替屈膝轻踢（先屈膝蓄力再弹出），尾巴跟着甩来甩去
+function kickCurve(t, t0, dur) {
+  const p = (t - t0) / dur
+  if (p <= 0 || p >= 1) return [0, 0]
+  return [Math.sin(Math.PI * p), smooth01(p / 0.25) * (1 - smooth01((p - 0.30) / 0.22))]
+}
+function sampleKick(t, dt, layer) {
   const o = layer.out
   o.reset()
-  const a1 = hopArc(t, 0.34, 0.62)
-  const a2 = hopArc(t, 1.22, 0.50)
-  const air = Math.max(a1, a2)
-  const airH = 0.15 * a1 + 0.095 * a2
-  const c1 = smooth01((t - 0.05) / 0.16) * (1 - smooth01((t - 0.28) / 0.10))
-  const c2 = smooth01((t - 0.93) / 0.08) * (1 - smooth01((t - 1.01) / 0.14))
-  const c3 = smooth01((t - 1.02) / 0.11) * (1 - smooth01((t - 1.17) / 0.09))
-  const c4 = smooth01((t - 1.69) / 0.08) * (1 - smooth01((t - 1.77) / 0.14))
-  const crouch = c1 + c3
-  const land = c2 + c4
-  const up1 = smooth01((t - 0.28) / 0.26) * (1 - smooth01((t - 0.84) / 0.22))
-  const up2 = smooth01((t - 1.16) / 0.18) * (1 - smooth01((t - 1.60) / 0.22))
-  const armUp = Math.max(up1, up2 * 0.86)
-  const wob = Math.sin(t * 13) * air
+  const E = envInOut(t, 0.4, 2.55, 0.65)
+  if (E <= 0) { o.ex.suppress = 0.5; return }
+  const [liftL, windL] = kickCurve(t, 0.42, 0.72)
+  const [liftR, windR] = kickCurve(t, 1.48, 0.72)
+  const kL = liftL * E
+  const kR = liftR * E
+  const kick = Math.max(kL, kR)
+  const side = kL - kR
+  const wag = Math.sin(t * 6.4) * E
 
-  o.add('upperArmL', -0.14 * armUp, -0.30 * armUp, 125 * D * armUp + 0.10 * wob)
-  o.add('upperArmR', -0.14 * armUp, 0.30 * armUp, -125 * D * armUp - 0.10 * wob)
-  o.add('lowerArmL', 0, 0, 20 * D * armUp - 0.25 * crouch)
-  o.add('lowerArmR', 0, 0, -20 * D * armUp + 0.25 * crouch)
-  o.add('handL', 0, 0, 60 * D * armUp + 0.12 * wob)
-  o.add('handR', 0, 0, -60 * D * armUp - 0.12 * wob)
+  o.add('upperLegL', -0.58 * kL, 0, 0.22 * kL)
+  o.add('lowerLegL', (windL - 0.08 * liftL) * E, 0, 0)
+  o.add('upperLegR', -0.58 * kR, 0, -0.22 * kR)
+  o.add('lowerLegR', (windR - 0.08 * liftR) * E, 0, 0)
 
-  o.add('spine', 0.06 * crouch - 0.05 * air, 0, 0.03 * Math.sin(t * 3.1) * air)
-  o.add('chest', 0.04 * crouch - 0.06 * air, 0, 0)
-  o.add('head', -10 * D * armUp + 0.07 * land + 0.04 * crouch, 0, 0.03 * Math.sin(t * 3.1) * air)
-  o.add('earL', -15 * D * air + 0.26 * land, 0, -0.10 * air - 0.14 * land)
-  o.add('earR', -15 * D * air + 0.26 * land, 0, 0.10 * air + 0.14 * land)
+  o.add('spine', 0.07 * E + 0.06 * kick, 0, 0.05 * side)
+  o.add('chest', 0.05 * E + 0.05 * kick, 0, 0.04 * side)
+  o.add('neck', 0.08 * kick, 0, -0.04 * side)
+  o.add('head', 0.10 * E + 0.16 * kick, 0.05 * side, 0.06 * side)
+  o.add('earL', -8 * D * kick, 0.05 * wag, -0.06 * kick)
+  o.add('earR', -8 * D * kick, 0.05 * wag, 0.06 * kick)
 
-  o.add('tail1', -18 * D * air + 0.22 * land, 0, 0)
-  o.add('tail2', -18 * D * air + 0.16 * land, 0, 0)
-  o.add('tail3', -12 * D * air + 0.10 * land, 0, 0)
-  o.add('tail4', -0.10 * air, 0, 0)
+  o.add('skirt', -0.10 * kick, 0.05 * side, 0)
+  o.add('hairL', 0.06 * kick, 0.05 * wag, -0.05 * kick + 0.04 * side)
+  o.add('hairR', 0.06 * kick, 0.05 * wag, 0.05 * kick + 0.04 * side)
+  o.add('ribbon', -0.10 * kick, 0, 0.06 * wag)
   for (let k = 1; k <= 5; k++) {
-    o.add('tail' + k, 0, 0.10 * air * Math.sin(t * 9 - k * 0.6), 0)
+    o.add('tail' + k, -0.04 * kick, (0.10 + k * 0.045) * E * Math.sin(t * 6.4 - k * 0.6), 0)
   }
-  o.add('ribbon', -0.25 * air + 0.14 * land, 0, 0.05 * wob)
-  o.add('hairL', 0.10 * air - 0.06 * land, 0, -0.10 * air + 0.06 * land)
-  o.add('hairR', 0.10 * air - 0.06 * land, 0, 0.10 * air - 0.06 * land)
-  o.add('skirt', 0, 0, 0)
 
-  o.ex.rootY = airH - 0.042 * crouch - 0.030 * land
-  o.ex.stretch = 0.055 * air - 0.055 * (crouch + land)
-  o.ex.smile = 0.75 * Math.max(armUp, 0.25 * air)
-  o.ex.blink = 0.35 * air
-  o.ex.suppress = 0.85 * air
+  o.ex.smile = 0.7 * E
+  o.ex.suppress = 0.85 * E
+  o.ex.rootY = 0.008 * kick - 0.002 * E
+  o.ex.stretch = 0.02 * kick
 }
 
 // 卖萌：大幅歪头 + 双手在身前交握 + 耳朵一高一低 + 连眨两次眼
@@ -621,10 +596,10 @@ function sampleTilt(t, dt, layer) {
 }
 
 const ACTION_DEFS = {
-  wave: { duration: 4.2, fadeIn: 0.25, fadeOut: 0.35, sample: sampleWave, spin: false, caption: '挥挥手，你好呀～' },
+  bow: { duration: 3.5, fadeIn: 0.30, fadeOut: 0.35, sample: sampleBow, spin: false, caption: '点点头，你好呀～' },
   smile: { duration: 3.4, fadeIn: 0.30, fadeOut: 0.40, sample: sampleSmile, spin: false, caption: '嘿嘿，心情不错～' },
   spin: { duration: 2.75, fadeIn: 0.12, fadeOut: 0.20, sample: sampleSpin, spin: true, caption: '转个圈圈～' },
-  jump: { duration: 2.9, fadeIn: 0.18, fadeOut: 0.30, sample: sampleJump, spin: false, caption: '蹦蹦跳跳！' },
+  kick: { duration: 3.3, fadeIn: 0.18, fadeOut: 0.30, sample: sampleKick, spin: false, caption: '踢踢腿，活动一下～' },
   tilt: { duration: 3.4, fadeIn: 0.28, fadeOut: 0.40, sample: sampleTilt, spin: false, caption: '歪头看着你～' },
 }
 

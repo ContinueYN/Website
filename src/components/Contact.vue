@@ -1,23 +1,5 @@
 <template>
   <section id="contact" class="contact">
-    <!-- 背景装饰 -->
-    <div class="contact-bg-decoration">
-      <div class="floating-shapes">
-        <div class="shape shape-1"></div>
-        <div class="shape shape-2"></div>
-        <div class="shape shape-3"></div>
-        <div class="shape shape-4"></div>
-        <div class="shape shape-5"></div>
-      </div>
-      <div class="sakura-petals">
-        <div class="petal" v-for="n in 15" :key="n" :style="{
-          left: `${Math.random() * 100}%`,
-          animationDelay: `${Math.random() * 5}s`,
-          animationDuration: `${3 + Math.random() * 2}s`
-        }"></div>
-      </div>
-    </div>
-
     <div class="container">
       <div class="contact-stage">
         <!-- 圆钮表单卡：四个字段默认是圆形按钮，点击后延展成输入框 -->
@@ -863,107 +845,6 @@ const submitAction = async () => {
   overflow: hidden;
 }
 
-/* ============ 背景装饰 ============ */
-.contact-bg-decoration {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  overflow: hidden;
-  z-index: 0;
-}
-
-.floating-shapes .shape {
-  position: absolute;
-  border-radius: 50%;
-  background: linear-gradient(135deg, rgba(255, 183, 197, 0.3), rgba(224, 195, 252, 0.3));
-  filter: blur(20px);
-  animation: float 6s ease-in-out infinite;
-}
-
-.shape-1 {
-  width: 200px;
-  height: 200px;
-  top: -50px;
-  left: -50px;
-  animation-delay: 0s;
-}
-
-.shape-2 {
-  width: 150px;
-  height: 150px;
-  top: 50%;
-  right: -30px;
-  animation-delay: 1s;
-}
-
-.shape-3 {
-  width: 120px;
-  height: 120px;
-  bottom: 10%;
-  left: 10%;
-  animation-delay: 2s;
-}
-
-.shape-4 {
-  width: 180px;
-  height: 180px;
-  top: 30%;
-  left: 50%;
-  animation-delay: 3s;
-}
-
-.shape-5 {
-  width: 100px;
-  height: 100px;
-  bottom: -30px;
-  right: 20%;
-  animation-delay: 4s;
-}
-
-@keyframes float {
-  0%, 100% {
-    transform: translateY(0) rotate(0deg);
-  }
-  50% {
-    transform: translateY(-20px) rotate(10deg);
-  }
-}
-
-.sakura-petals {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  top: 0;
-  left: 0;
-}
-
-.petal {
-  position: absolute;
-  width: 10px;
-  height: 10px;
-  background: linear-gradient(135deg, #ffb7c5, #ff9eb5);
-  border-radius: 50% 0 50% 50%;
-  opacity: 0.6;
-  top: -10px;
-  animation: sakura-fall linear infinite;
-}
-
-@keyframes sakura-fall {
-  0% {
-    top: -10px;
-    transform: translateX(0) rotate(0deg);
-    opacity: 0.6;
-  }
-  100% {
-    top: 100vh;
-    transform: translateX(100px) rotate(720deg);
-    opacity: 0;
-  }
-}
-
 /* ============ 舞台：卡片 + 竖排标题 ============ */
 .container {
   position: relative;
@@ -1305,19 +1186,13 @@ const submitAction = async () => {
     font-size: 1.5rem;
     letter-spacing: 0.12em;
   }
-
-  .shape-1, .shape-2, .shape-4 {
-    display: none;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .morph,
   .morph-label,
   .field-row,
-  .morph-input,
-  .shape,
-  .petal {
+  .morph-input {
     animation: none !important;
     transition: none !important;
   }

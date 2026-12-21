@@ -15,6 +15,16 @@
     -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.jinrishici.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self'; font-src 'self' data:; connect-src 'self' blob: https://api.web3forms.com https://v2.jinrishici.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 
+    <!-- 短路径兼容：直接访问 /blog 或 /blog/1 时转换为 hash 路由 /#/blog -->
+    <script>
+      (function () {
+        var path = window.location.pathname;
+        if (!window.location.hash && path.indexOf('/blog') === 0) {
+          window.history.replaceState(null, '', '/#' + path + window.location.search);
+        }
+      })();
+    </script>
+
     <!-- 基础 SEO -->
     <title>余诺 - 全栈开发者 | 个人作品集</title>
     <meta name="description" content="余诺的个人作品集网站 - 全栈开发者，专注于前端开发、后端开发、编程竞赛。展示我的项目作品、技术博客和技能经验。">
@@ -105,11 +115,11 @@
       }
     </style>
     
-  <script type="module" crossorigin src="/assets/index-D510Rtsm.js"></script>
+  <script type="module" crossorigin src="/assets/index-p2RieCNU.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/vendor-1DyqL0BI.js">
   <link rel="modulepreload" crossorigin href="/assets/lucide-DwW-B9o2.js">
   <link rel="modulepreload" crossorigin href="/assets/aos-B5LL9sPA.js">
-  <link rel="stylesheet" crossorigin href="/assets/index-8GrLI3Zb.css">
+  <link rel="stylesheet" crossorigin href="/assets/index-bJRmTDSn.css">
 </head>
 <body>
     <!-- 加载动画覆盖层（黑底白字） -->
@@ -149,6 +159,9 @@
         var currentHideAt = 0;
         var fadeOutEndAt = 0;
         var finishing = false;
+        var blogRouteActive = function() {
+          return window.location.hash.indexOf('#/blog') === 0 || window.location.pathname.indexOf('/blog') === 0;
+        };
 
         function setT(name, fn, ms) {
           if (timers[name]) clearTimeout(timers[name]);
@@ -267,7 +280,18 @@
           currentKind = 'welcome';
           currentShowTime = Date.now();
           window.dispatchEvent(new Event('loading-complete'));
+          // 博客路径兜底：即使 Vue 侧未发出 intro-ready，也自行淡出遮罩
+          if (blogRouteActive()) {
+            setT('blogReveal', revealSite, 650);
+          }
         }
+
+        // 加载中直接改 hash 跳到博客：结束加载并淡出遮罩，不被 3D 转场卡住
+        window.addEventListener('hashchange', function() {
+          if (!blogRouteActive()) return;
+          if (!window.__loadingComplete) finishLoading();
+          else if (!window.__revealDone) revealSite();
+        });
 
         // 3D 小球首帧就绪 / 失败兜底：标记加载完成，但不硬切——
         // 若诗句正在展示，等它自然显示完再淡出；随后在同一节拍淡入欢迎语，

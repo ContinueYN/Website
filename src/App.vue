@@ -137,17 +137,20 @@ function notifyIntroReady() {
 
 // intro 事件：马赛克盖满屏幕 → 挂载内容；开始淡出 → 播 AOS；结束 → 卸载
 const onIntroReady = () => {
-  notifyIntroReady()
   // 回归流程：马赛克首帧已渲染且 fixed 全屏盖住视口，此刻回顶不可见
   // （小球重进网站时即处于顶部；闪烁期间不回顶，页面停在用户当前浏览位置）
   if (glitchStorm.value) {
+    notifyIntroReady()
     window.scrollTo(0, 0)
     glitchLeaving.value = true
     window.setTimeout(() => {
       glitchStorm.value = false
       glitchLeaving.value = false
     }, 480)
+    return
   }
+  // 开场小球首帧已渲染：通知 index.html 等当前诗句展示完，再自然衔接欢迎语并淡出遮罩
+  window.dispatchEvent(new Event('cluster-ready'))
 }
 const onIntroReveal = () => revealContent()
 const onIntroFading = () => initAOS()
@@ -161,7 +164,12 @@ const onIntroDone = () => {
   // 兜底：intro 中途失败/降级时也保证内容出现并播动画、遮罩淡出
   if (!showContent.value) revealContent()
   initAOS()
-  notifyIntroReady()
+  if (!(window as unknown as { __loadingComplete?: boolean }).__loadingComplete) {
+    // 小球初始化失败/异常，尚未完成加载收尾：让加载脚本走不突兀的优雅收尾
+    window.dispatchEvent(new Event('cluster-failed'))
+  } else {
+    notifyIntroReady()
+  }
 }
 
 // About 标题连点 3 次 → 全站故障闪烁 → 「碎开」成马赛克 → 反向拼回 3D 小球
@@ -187,9 +195,15 @@ function startGlitchStorm() {
 }
 
 onMounted(() => {
-  // 等待加载动画完成后决定走哪条路
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const win: any = window
+  // 桌面端 WebGPU 开场：加载遮罩（z-index 9999）还在时先挂载并渲染 3D 小球
+  //（转场层 z-index 9998 位于遮罩后方），由小球首帧就绪驱动加载收尾
+  if (win.__awaitCluster) {
+    showIntro.value = true
+    void import('./utils/clusterIntro').catch(() => {})
+  }
+  // 等待加载动画完成后决定走哪条路
   const onLoadComplete = () => {
     if (isBlogPath.value) {
       // 博客路径不经 intro：直接让加载遮罩淡出

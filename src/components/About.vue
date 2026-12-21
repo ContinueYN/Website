@@ -134,13 +134,16 @@ const cards = ref([
 ])
 
 // —— 抽牌飞行 ——
-// 点击卡牌：克隆一张固定定位的牌挂到 body（脱离牌堆容器的 transform/层叠上下文），
-// 沿类抛物线飞向屏幕中心并在途中翻面露出背面内容；
-// 点任意处：timeline.reverse() 从当前进度原路倒播放回，半途中断同样连续。
-// 两段式抽牌：A 抽出（拽离牌堆，仍背面朝上）→ B 翻面送达（甩到牌堆上方途中翻开）
-// 逆放回 = B 的倒放（翻回背面）+ A 的倒放（插回牌堆），动作符合现实顺序
-const PULL_D = 0.3
-const TOSS_D = 0.45
+// 点击卡牌：克隆一张固定定位的牌挂到牌堆容器内（与原牌同处一个层叠上下文），
+// 先保持原层级收窄、滑到牌堆顶部上方（此过程被上层牌自然遮挡，不会突然盖住相邻牌），
+// 到顶瞬间再快速切到最上层（此处已脱离所有牌的重叠，层级转换不可见），
+// 随后降下并在途中展开恢复卡片形状、翻面，落到当前视口中心（牌堆容器中心并钳制在视口内）。
+// 点任意处：timeline.reverse() 从当前进度原路倒放，半途中断同样连续。
+const NARROW_D = 0.1
+const RISE_D = 0.16
+const FALL_D = 0.4
+const NARROW_SX = 0.22
+const NARROW_SY = 0.42
 
 const clamp = (v, min, max) => (min > max ? (min + max) / 2 : Math.min(Math.max(v, min), max))
 
@@ -174,8 +177,10 @@ const drawCard = (index) => {
     2
   ))
   // 旋转刚体的包围盒中心恒等于牌面中心：克隆以此定位，起始姿态与原牌视觉完全一致
-  const startX = rect.left + rect.width / 2 - W / 2
-  const startY = rect.top + rect.height / 2 - H / 2
+  const sourceCx = rect.left + rect.width / 2
+  const sourceCy = rect.top + rect.height / 2
+  const startX = sourceCx - W / 2
+  const startY = sourceCy - H / 2
   // 落点：牌堆容器中心（抽出来悬在牌堆上方翻开），并钳制在视口内——
   // 无论页面滚到哪、窗口多小，翻开的牌始终完整可见。
   // 注意 scale 围绕元素中心缩放：x/y 定位的是未缩放的左上角，
@@ -197,17 +202,86 @@ const drawCard = (index) => {
   )
   const endX = landCx - W / 2
   const endY = landCy - H / 2
-  // A 抽出：沿牌面自身朝向把牌拽出牌堆（保持背面朝上、原倾斜、原大小）
+
+  // —— 顶部换层点：收窄后的牌完全越出牌堆顶部，且避开顶部标题/导航 ——
+  let pileTop = Infinity
+  document.querySelectorAll('#about .container .poker, #about .container .poker_top').forEach((el) => {
+    if (el === original) return
+    const r = el.getBoundingClientRect()
+    if (r.width && r.height) pileTop = Math.min(pileTop, r.top)
+  })
+  if (!Number.isFinite(pileTop)) pileTop = window.innerHeight * 0.2
+
   const angleRad = (startAngle * Math.PI) / 180
-  const pullDist = Math.min(H * 0.4, 150)
-  const pullX = startX + Math.sin(angleRad) * pullDist
-  const pullY = startY - Math.cos(angleRad) * pullDist
+  const absCos = Math.abs(Math.cos(angleRad))
+  const absSin = Math.abs(Math.sin(angleRad))
+  const topGap = 10
+  let narrowSx = NARROW_SX
+  let narrowSy = NARROW_SY
+  const narrowBounds = (sx, sy) => ({
+    w: W * sx * absCos + H * sy * absSin,
+    h: W * sx * absSin + H * sy * absCos
+  })
+  let narrowBox = narrowBounds(narrowSx, narrowSy)
+  // 空间不足时再等比收小一圈，保证换层点完全位于牌堆上方
+  const maxApexH = Math.max(48, pileTop - topGap * 2)
+  if (narrowBox.h > maxApexH) {
+    const k = maxApexH / narrowBox.h
+    narrowSx = Math.max(0.06, narrowSx * k)
+    narrowSy = Math.max(0.1, narrowSy * k)
+    narrowBox = narrowBounds(narrowSx, narrowSy)
+  }
+  const apexCy = Math.max(topGap + narrowBox.h / 2, pileTop - topGap - narrowBox.h / 2)
+  const apexTop = apexCy - narrowBox.h / 2
+  const apexBottom = apexCy + narrowBox.h / 2
+
+  // 顶部标题与导航所在横向区间：换层点若与之重叠，平移到它左右两侧的空位
+  let blockLeft = Infinity
+  let blockRight = -Infinity
+  const obstacleEls = [
+    ...document.querySelectorAll('#about .header-container .header'),
+    document.querySelector('.home-content header .nav-dock') || document.querySelector('.nav-dock')
+  ]
+  obstacleEls.forEach((el) => {
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height) return
+    if (r.bottom <= apexTop || r.top >= apexBottom) return
+    blockLeft = Math.min(blockLeft, r.left)
+    blockRight = Math.max(blockRight, r.right)
+  })
+  const safeMinCx = margin + narrowBox.w / 2
+  const safeMaxCx = window.innerWidth - margin - narrowBox.w / 2
+  let apexCx = clamp(sourceCx, safeMinCx, safeMaxCx)
+  if (blockLeft < blockRight) {
+    const pad = 14
+    const half = narrowBox.w / 2
+    if (apexCx + half > blockLeft - pad && apexCx - half < blockRight + pad) {
+      const leftCx = blockLeft - pad - half
+      const rightCx = blockRight + pad + half
+      const canLeft = leftCx >= safeMinCx
+      const canRight = rightCx <= safeMaxCx
+      if (canLeft && canRight) {
+        apexCx = Math.abs(leftCx - sourceCx) <= Math.abs(rightCx - sourceCx) ? leftCx : rightCx
+      } else if (canLeft) {
+        apexCx = leftCx
+      } else if (canRight) {
+        apexCx = rightCx
+      }
+    }
+  }
+  const apexX = apexCx - W / 2
+  const apexY = apexCy - H / 2
+
+  const sourceZ = original.style.zIndex || String(original.nums ?? index ?? 0)
 
   flightClone = original.cloneNode(true)
   flightClone.classList.add('about-flight-card')
   flightClone.style.cssText = ''
+  flightClone.style.zIndex = sourceZ
   flightClone.addEventListener('click', returnCard)
-  document.body.appendChild(flightClone)
+  // 挂在原牌同一父容器内：升空阶段沿用原 z-index，与其他牌的遮挡关系与原牌一致
+  ;(original.parentElement || document.body).appendChild(flightClone)
 
   original.style.visibility = 'hidden'
   flightSource = original
@@ -221,53 +295,93 @@ const drawCard = (index) => {
     y: startY,
     rotation: startAngle,
     rotationY: 0,
-    scale: 1,
+    scaleX: 1,
+    scaleY: 1,
     transformPerspective: 1200,
     transformOrigin: '50% 50%'
   })
 
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const apexTime = NARROW_D + RISE_D
+  let apexSwitched = false
+  const updateLayer = () => {
+    if (!flightClone || !flightTl) return
+    const onTop = flightTl.time() >= apexTime - 0.001
+    if (onTop !== apexSwitched) {
+      apexSwitched = onTop
+      flightClone.style.zIndex = onTop ? '3600' : sourceZ
+    }
+  }
+
   flightTl = gsap.timeline({
     defaults: { ease: 'power1.inOut' },
+    onUpdate: updateLayer,
     onReverseComplete: restoreCard
   })
 
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    // 弱动效：去掉弧线甩动，只保留抽出与直线送达翻面
+  if (reducedMotion) {
+    // 弱动效：不做过顶弹跳，直接直线送达中心并翻面
+    flightClone.style.zIndex = '3600'
     flightTl
-      .to(flightClone, { x: pullX, y: pullY, duration: PULL_D, ease: 'power2.out' }, 0)
-      .to(flightClone, { x: endX, y: endY, rotation: 0, scale: targetScale, duration: TOSS_D, ease: 'power1.inOut' }, PULL_D)
-      .to(flightClone, { rotationY: 180, duration: TOSS_D * 0.8, ease: 'power2.inOut' }, PULL_D + 0.05)
-  } else {
-    // B 段弧线：从拽出点甩向落点，弧顶向外上拱
-    const bulgeX = -Math.sign(endX - pullX) * Math.min(Math.abs(endX - pullX) * 0.3, 120)
-    const bulgeY = -Math.min(Math.abs(endY - pullY) * 0.25, 110)
-
-    flightTl
-      // A 抽出：快速拽出牌堆，末端减速停住（像捏着牌抽离那一瞬）
-      .to(flightClone, { x: pullX, y: pullY, duration: PULL_D, ease: 'power2.out' }, 0)
-      // B 翻面送达：小弧线甩到牌堆上方，途中翻面、摆正、放大
       .to(flightClone, {
-        motionPath: {
-          path: [
-            { x: pullX, y: pullY },
-            { x: (pullX + endX) / 2 + bulgeX, y: (pullY + endY) / 2 + bulgeY },
-            { x: endX, y: endY }
-          ],
-          curviness: 1.3
-        },
-        duration: TOSS_D,
+        x: endX,
+        y: endY,
+        rotation: 0,
+        scaleX: targetScale,
+        scaleY: targetScale,
+        duration: 0.45,
         ease: 'power1.inOut'
-      }, PULL_D)
-      .to(flightClone, { rotation: 0, duration: TOSS_D * 0.8, ease: 'power2.out' }, PULL_D)
-      .to(flightClone, { rotationY: 180, duration: TOSS_D * 0.85, ease: 'power2.inOut' }, PULL_D + 0.04)
-      .to(flightClone, { scale: targetScale, duration: TOSS_D, ease: 'power1.inOut' }, PULL_D)
+      }, 0)
+      .to(flightClone, { rotationY: 180, duration: 0.4, ease: 'power2.inOut' }, 0.05)
+  } else {
+    flightTl
+      // ① 收窄：仍在原层级内（被上层牌自然遮挡），不会突然盖住相邻牌
+      .to(flightClone, {
+        scaleX: narrowSx,
+        scaleY: narrowSy,
+        duration: NARROW_D,
+        ease: 'power1.in'
+      }, 0)
+      // ② 滑上去：升到牌堆顶部上方，完全脱离与其他牌的重叠。
+      // 加速冲过换层点、下降段起步即快，中间不留悬停停顿，异形牌只一闪而过
+      .to(flightClone, {
+        x: apexX,
+        y: apexY,
+        duration: RISE_D,
+        ease: 'power1.in'
+      }, NARROW_D)
+      // ③ 到顶瞬间快速切换层级（由 onUpdate 在越过 apexTime 时写入 z-index）
+      // ④ 降下来：展开恢复卡片形状、摆正、翻面，落到当前视口中心
+      .to(flightClone, {
+        x: endX,
+        y: endY,
+        duration: FALL_D,
+        ease: 'power2.out'
+      }, apexTime)
+      .to(flightClone, {
+        scaleX: targetScale,
+        scaleY: targetScale,
+        duration: FALL_D,
+        ease: 'power2.out'
+      }, apexTime)
+      .to(flightClone, {
+        rotation: 0,
+        duration: FALL_D * 0.85,
+        ease: 'power1.out'
+      }, apexTime)
+      .to(flightClone, {
+        rotationY: 180,
+        duration: FALL_D * 0.85,
+        ease: 'power1.inOut'
+      }, apexTime + 0.03)
   }
 
   // 落定后再压暗背景：注意力先跟着牌走
   if (flightOverlayRef.value) {
+    const overlayDelay = reducedMotion ? 0.24 : apexTime + FALL_D * 0.55
     overlayFade = gsap.fromTo(flightOverlayRef.value,
       { opacity: 0 },
-      { opacity: 1, duration: 0.4, delay: PULL_D + TOSS_D * 0.55 }
+      { opacity: 1, duration: 0.4, delay: overlayDelay }
     )
   }
 }
@@ -352,6 +466,7 @@ const init = () => {
   
   pokerEles.value.forEach((obj, index) => {
     obj.nums = index
+    if (!obj.style.zIndex) obj.style.zIndex = index
   })
   
   imgIndex.value = 5
@@ -931,7 +1046,7 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 抽牌飞行的克隆牌挂在 body 下（脱离组件容器），需全局样式。
+/* 抽牌飞行的克隆牌挂在牌堆容器内（与原牌同一父级，便于沿用原层级），需全局样式。
    克隆同时保有 .poker 类，scoped 的 .poker[data-v] 特异度更高，
    position/left 等必须 !important 才能压过 absolute 定位——否则固定定位失效，
    坐标按视口算、渲染按文档流走，页面滚得越多牌偏得越远 */
@@ -954,5 +1069,10 @@ onBeforeUnmount(() => {
 .about-flight-card:hover {
   filter: none !important;
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* 飞行克隆牌不显示牌面两个大字：收窄/升空瞬间保持干净白牌，落地翻面即见背面内容 */
+.about-flight-card .vertical-text {
+  display: none;
 }
 </style>

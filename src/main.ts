@@ -8,9 +8,20 @@ import '@/styles/globals.css'
 import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
+import { shouldSkipCluster } from './utils/clusterGate'
 
 // 导入 AOS 样式
 import 'aos/dist/aos.css'
+
+// 桌面首页（WebGPU 开场）在 window.load 前告知加载脚本：等待 3D 小球首帧就绪再收尾，
+// 而不是按普通 load 直接结束加载动画。
+{
+  const hashPath = window.location.hash.replace(/^#/, '') || '/'
+  const initialPath = router.resolve(hashPath).path
+  if (!initialPath.startsWith('/blog') && !shouldSkipCluster()) {
+    ;(window as unknown as { __awaitCluster?: boolean }).__awaitCluster = true
+  }
+}
 
 // 页脚 3D 模型：页面一打开就并行预取（低优先级 fetch，不影响 load 事件
 // 与首屏加载动画时长），滚到页脚时直接消费缓存

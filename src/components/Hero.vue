@@ -349,13 +349,11 @@ function buildShatter() {
   applyShatter(shatterP)
 }
 
-// 换成碎片的瞬间，把真实卡片上还在跑的伪元素动画（流光 / 虚线光环）定格到碎片上，避免跳变
+// 换成碎片的瞬间，把真实卡片上还在跑的伪元素动画（虚线光环）定格到碎片上，避免跳变
 function freezePseudo() {
   const card = cardRef.value
   const layer = shatterRef.value
   if (!card || !layer) return
-  const sheen = getComputedStyle(card, '::before').backgroundPosition
-  if (sheen) layer.style.setProperty('--sheen', sheen)
   const ring = card.querySelector('.avatar-wrapper')
   if (ring) {
     const t = getComputedStyle(ring, '::before').transform
@@ -1154,37 +1152,13 @@ const scrollToSection = (sectionId) => {
     rgba(255, 255, 255, 0.05) 45%,
     rgba(255, 255, 255, 0.11) 100%
   );
-  backdrop-filter: blur(18px) saturate(1.5);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(8px) saturate(1.5);
+  -webkit-backdrop-filter: blur(8px) saturate(1.5);
   border: 1px solid rgba(255, 255, 255, 0.38);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.5),
     inset 0 -1px 0 rgba(255, 255, 255, 0.12),
     0 24px 70px rgba(31, 45, 61, 0.18);
-}
-
-/* 液态玻璃的流光：一道缓慢游移的对角高光 */
-.hero-content::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(
-    115deg,
-    transparent 32%,
-    rgba(255, 255, 255, 0.22) 46%,
-    rgba(255, 255, 255, 0.06) 54%,
-    transparent 68%
-  );
-  background-size: 250% 100%;
-  animation: glass-sheen 9s ease-in-out infinite;
-  pointer-events: none;
-  z-index: 3;
-}
-
-@keyframes glass-sheen {
-  0%, 100% { background-position: 130% 0; }
-  50% { background-position: -30% 0; }
 }
 
 .dark .hero-content {
@@ -1232,6 +1206,15 @@ const scrollToSection = (sectionId) => {
   gap: 1rem;
   margin-bottom: 2.6rem;
   flex-wrap: wrap;
+}
+
+/* Hero 按钮去阴影（覆盖全局 .btn 的柔光投影） */
+.hero-actions .btn {
+  box-shadow: none;
+}
+
+.hero-actions .btn:hover {
+  box-shadow: none;
 }
 
 .hero-stats {
@@ -1381,34 +1364,11 @@ const scrollToSection = (sectionId) => {
     -webkit-backdrop-filter 0.55s ease;
 }
 
-.avatar-glass::after {
-  content: '';
-  position: absolute;
-  inset: -25%;
-  background: linear-gradient(
-    115deg,
-    transparent 38%,
-    rgba(255, 255, 255, 0.36) 48%,
-    rgba(255, 255, 255, 0.08) 54%,
-    transparent 64%
-  );
-  animation: avatar-glass-sheen 8s ease-in-out infinite;
-}
-
-@keyframes avatar-glass-sheen {
-  0%, 100% { transform: translateX(-16%); }
-  50% { transform: translateX(16%); }
-}
-
 /* 胶囊吸附到右缘：玻璃遮罩溶解，头像恢复通透；回到左缘重新覆上 */
 .avatar.is-glass-clear .avatar-glass {
   opacity: 0;
   backdrop-filter: blur(0px) saturate(1);
   -webkit-backdrop-filter: blur(0px) saturate(1);
-}
-
-.avatar.is-glass-clear .avatar-glass::after {
-  animation-play-state: paused;
 }
 
 .dark .avatar-glass {
@@ -1916,8 +1876,8 @@ const scrollToSection = (sectionId) => {
   z-index: 2;
   border-radius: 36px;
   box-shadow: 0 24px 70px rgba(31, 45, 61, 0.18);
-  backdrop-filter: blur(18px) saturate(1.5);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(8px) saturate(1.5);
+  -webkit-backdrop-filter: blur(8px) saturate(1.5);
   pointer-events: none;
   visibility: hidden;
 }
@@ -1987,16 +1947,11 @@ const scrollToSection = (sectionId) => {
   box-shadow: none;
 }
 
-/* 克隆体不重跑入场与循环动画：入场定格终态，流光 / 光环取真实卡片换片瞬间的值 */
+/* 克隆体不重跑入场与循环动画：入场定格终态，光环取真实卡片换片瞬间的值 */
 .hero-card-slot :deep(.hero-content.is-shard .fade-in-up) {
   animation: none;
   opacity: 1;
   transform: none;
-}
-
-.hero-card-slot :deep(.hero-content.is-shard::before) {
-  animation: none;
-  background-position: var(--sheen, 130% 0);
 }
 
 .hero-card-slot :deep(.hero-content.is-shard .avatar-wrapper::before) {

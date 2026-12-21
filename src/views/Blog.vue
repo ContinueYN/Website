@@ -76,10 +76,6 @@
               <div class="card-body">
                 <div class="card-meta">
                   <span class="card-date">{{ formatDate(post.date) }}</span>
-                  <span class="card-read">
-                    <Clock3 :size="13" stroke-width="2.2" />
-                    {{ post.readingTime }} min
-                  </span>
                 </div>
 
                 <h2 class="card-title">{{ post.title }}</h2>
@@ -115,7 +111,6 @@
 <script setup lang="ts">
 import { ref, computed, inject } from 'vue'
 import { useRouter } from 'vue-router'
-import { Clock3 } from 'lucide-vue-next'
 import Header from '../components/Header.vue'
 import Footer from '../components/Footer.vue'
 import { useBlogPosts } from '../composables/useBlogPosts'
@@ -141,7 +136,8 @@ const CATEGORY_TONES: Record<string, string> = {
   架构: 'tone-violet',
   设计: 'tone-pink',
   性能: 'tone-gold',
-  团队: 'tone-teal'
+  团队: 'tone-teal',
+  工程: 'tone-teal'
 }
 const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
 </script>
@@ -513,12 +509,6 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   margin-bottom: 0.9rem;
   font-size: 0.8rem;
   color: var(--text-muted);
-}
-
-.card-read {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
 }
 
 /* 标题 */

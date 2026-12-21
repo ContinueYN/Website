@@ -174,7 +174,8 @@ const CATEGORY_TONES: Record<string, string> = {
   架构: 'tone-violet',
   设计: 'tone-pink',
   性能: 'tone-gold',
-  团队: 'tone-teal'
+  团队: 'tone-teal',
+  工程: 'tone-teal'
 }
 const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
 
@@ -572,6 +573,52 @@ onUnmounted(() => {
   border: none;
   border-top: 1px dashed var(--border-color);
   margin: 2rem 0;
+}
+
+/* 表格：用于对比方案 / 参数 / 数据 */
+.post-content :deep(table) {
+  width: 100%;
+  margin: 1.6rem 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.92rem;
+  line-height: 1.7;
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+  overflow: hidden;
+  display: block;
+  overflow-x: auto;
+}
+
+.post-content :deep(thead) {
+  background: var(--glass-bg);
+}
+
+.post-content :deep(th),
+.post-content :deep(td) {
+  padding: 0.7rem 0.95rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.post-content :deep(th) {
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.post-content :deep(tbody tr:last-child td) {
+  border-bottom: none;
+}
+
+.post-content :deep(tbody tr:hover) {
+  background: var(--glass-bg);
+}
+
+.post-content :deep(pre code) {
+  white-space: pre;
+  display: block;
 }
 
 /* ---------------- 底部：标签 + 分享 ---------------- */

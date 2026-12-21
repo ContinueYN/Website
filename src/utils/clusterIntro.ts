@@ -692,17 +692,17 @@ export async function createClusterIntro(
   renderer.setAnimationLoop(() => {
     if (disposed.current) return
     if (document.hidden) return
-    if (!readyNotified) {
-      // 首帧已渲染（小球可见），通知宿主淡出加载遮罩，避免黑屏空档
-      readyNotified = true
-      opts.onReady?.()
-    }
     const now = performance.now()
     const dt = Math.min((now - lastT) / 1000, 0.05)
     lastT = now
     if (state === 'spin') innerMesh.rotation.y += dt * SPIN_SPEED
     updateHover(dt)
     renderPipeline.render()
+    if (!readyNotified) {
+      // 首帧真正渲染完成后（小球已可见）再通知宿主，避免提前判为加载完成
+      readyNotified = true
+      opts.onReady?.()
+    }
   })
 
   // ---------- 尺寸响应 ----------

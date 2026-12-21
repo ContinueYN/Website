@@ -56,7 +56,7 @@
 /// <reference types="vite/client" />
 import '@/styles/globals.css'
 import { ref, onMounted, nextTick, computed, provide, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Header from './components/Header.vue'
 import Hero from './components/Hero.vue'
 import About from './components/About.vue'
@@ -75,6 +75,7 @@ import { shouldSkipCluster } from './utils/clusterGate'
 const { isDark, toggleTheme } = useTheme()
 const { lock: lockScroll, unlock: unlockScroll } = useScrollLock()
 const route = useRoute()
+const router = useRouter()
 
 // 控制主页内容是否渲染（等待加载动画完成）
 const showContent = ref(false)
@@ -93,8 +94,12 @@ let stormRunning = false
 let aosInited = false
 
 // 计算是否是博客相关路径
+// 直接访问 /#/blog 时，Blog.vue 是异步路由组件，首次导航完成前 route.path 仍是 '/'
+// （matched 为空），会导致加载收尾误判为首页并进入 3D 转场；此时回退到 location.hash 判断
 const isBlogPath = computed(() => {
-  return route.path.startsWith('/blog')
+  if (route.matched.length > 0) return route.path.startsWith('/blog')
+  const hashPath = window.location.hash.replace(/^#/, '') || '/'
+  return hashPath.startsWith('/blog')
 })
 
 // 提供主题状态和切换函数给所有子组件
@@ -207,7 +212,11 @@ onMounted(() => {
   const onLoadComplete = () => {
     if (isBlogPath.value) {
       // 博客路径不经 intro：直接让加载遮罩淡出
-      notifyIntroReady()
+      // 博客页面同样使用 data-aos 动画，必须初始化 AOS，否则元素停留在 opacity:0（空白）
+      initAOS()
+      // 路由组件尚未加载完成时，等首轮导航就绪再淡出，避免露出空白
+      if (route.matched.length > 0) notifyIntroReady()
+      else router.isReady().finally(notifyIntroReady)
       return
     }
     if (shouldSkipCluster()) {
@@ -236,7 +245,20 @@ onMounted(() => {
 
 // 监听路由变化，刷新 AOS；intro 期间跳到博客则卸载转场
 watch(route, () => {
-  if (isBlogPath.value) showIntro.value = false
+  if (isBlogPath.value) {
+    const introWasRunning = showIntro.value
+    showIntro.value = false
+    initAOS()
+    // 加载/转场进行中直接改 hash 到博客：卸载转场会中断它的 ready 信号，
+    // 主动走加载收尾，避免遮罩一直停在加载界面
+    if (introWasRunning) {
+      if (!(window as unknown as { __loadingComplete?: boolean }).__loadingComplete) {
+        window.dispatchEvent(new Event('cluster-failed'))
+      } else {
+        notifyIntroReady()
+      }
+    }
+  }
   setTimeout(() => {
     AOS.refresh()
   }, 300)

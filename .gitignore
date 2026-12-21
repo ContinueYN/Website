@@ -29,6 +29,15 @@ coverage
 # src/assets/images/
 # src/assets/videos/
 
+# Local 3D modeling intermediates / legacy model (not shipped)
+src/assets/3D/modeling/
+src/assets/3D/new_model/
+src/assets/3D/character.glb
+
+# Local assistant workspace / personal drafts
+.workbuddy/
+github-profile-README.md
+
 # System files
 .DS_Store
 Thumbs.db

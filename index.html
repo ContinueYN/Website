@@ -105,11 +105,11 @@
       }
     </style>
     
-  <script type="module" crossorigin src="/assets/index-BtM3RKMT.js"></script>
+  <script type="module" crossorigin src="/assets/index-D510Rtsm.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/vendor-1DyqL0BI.js">
   <link rel="modulepreload" crossorigin href="/assets/lucide-DwW-B9o2.js">
   <link rel="modulepreload" crossorigin href="/assets/aos-B5LL9sPA.js">
-  <link rel="stylesheet" crossorigin href="/assets/index-WAmVsbLy.css">
+  <link rel="stylesheet" crossorigin href="/assets/index-8GrLI3Zb.css">
 </head>
 <body>
     <!-- 加载动画覆盖层（黑底白字） -->
@@ -133,27 +133,35 @@
         ];
         var POEM_INTERVAL = 4200;
         var POEM_FADE = 800;
+        // 欢迎语完整淡入后再停留的时长，随后才淡出遮罩
+        var WELCOME_HOLD = 900;
 
         var lb = document.getElementById('loadback');
         var lbt = document.getElementById('loadbacktext');
         var lbte = document.getElementById('loadbacktexteng');
-        var fadeTimers = [];
-        var poemTimer = 0;
-        var poemFadeTimer = 0;
-        var poemIdx = 0;
 
-        function later(fn, ms) {
-          var id = setTimeout(function() {
-            fadeTimers = fadeTimers.filter(function(t) { return t !== id; });
+        var timers = {};
+        var poemIdx = 0;
+        // 当前展示的文字：welcome / poem / none（淡出或空档）
+        var currentKind = 'none';
+        var lastHiddenKind = '';
+        var currentShowTime = 0;
+        var currentHideAt = 0;
+        var fadeOutEndAt = 0;
+        var finishing = false;
+
+        function setT(name, fn, ms) {
+          if (timers[name]) clearTimeout(timers[name]);
+          timers[name] = setTimeout(function() {
+            timers[name] = 0;
             fn();
           }, ms);
-          fadeTimers.push(id);
         }
         function clearAll() {
-          fadeTimers.forEach(clearTimeout);
-          fadeTimers = [];
-          if (poemTimer) { clearInterval(poemTimer); poemTimer = 0; }
-          if (poemFadeTimer) { clearTimeout(poemFadeTimer); poemFadeTimer = 0; }
+          Object.keys(timers).forEach(function(k) {
+            if (timers[k]) clearTimeout(timers[k]);
+            timers[k] = 0;
+          });
         }
         function hideText() {
           lbt.style.opacity = 0;
@@ -171,9 +179,8 @@
           lbte.style.opacity = 0;
           lbt.style.opacity = 1;
         }
-        // 加载结束/兜底揭示：强制立即显示双语欢迎语「嗨,别来无恙啊!」
-        // （跳过 0.8s 淡入，确保移动端与桌面端在遮罩停留的短暂窗口内中英文都清晰可读）
-        function showWelcome() {
+        // 兜底/跳过转场路径：强制立即显示双语欢迎语（跳过 0.8s 淡入）
+        function showWelcomeSnap() {
           lbt.style.transition = 'none';
           lbte.style.transition = 'none';
           showBilingual(WELCOME);
@@ -181,37 +188,67 @@
           lbt.style.transition = '';
           lbte.style.transition = '';
         }
-
-        // 开场问候（双语）；若加载尚未完成，退场后进入中文诗句轮播
-        later(function() { showBilingual(WELCOME); }, 100);
-        later(hideText, 2100);
-
-        // 诗句轮播：欢迎语退场后开始，反复轮播（仅中文）
-        later(function() {
+        // 优雅收尾：按正常 0.8s 淡入欢迎语，完整停留后淡出遮罩
+        function showWelcomeSmooth() {
+          lbt.style.transition = '';
+          lbte.style.transition = '';
+          showBilingual(WELCOME);
+          currentKind = 'welcome';
+          lastHiddenKind = '';
+          currentShowTime = Date.now();
+          fadeOutEndAt = 0;
+          setT('finishReveal', revealSite, POEM_FADE + WELCOME_HOLD);
+        }
+        function fadeOutText(kind) {
           hideText();
-          later(function() {
-            showPoem(POEMS[poemIdx]);
-            poemIdx = (poemIdx + 1) % POEMS.length;
-          }, POEM_FADE);
-          poemTimer = setInterval(function() {
-            hideText();
-            poemFadeTimer = setTimeout(function() {
-              showPoem(POEMS[poemIdx]);
-              poemIdx = (poemIdx + 1) % POEMS.length;
-              poemFadeTimer = 0;
-            }, POEM_FADE);
-          }, POEM_INTERVAL);
+          lastHiddenKind = kind;
+          currentKind = 'none';
+          fadeOutEndAt = Date.now() + POEM_FADE;
+        }
+
+        // 开场问候（双语）；若未进入收尾，退场后进入中文诗句轮播
+        setT('welcomeShow', function() {
+          showBilingual(WELCOME);
+          currentKind = 'welcome';
+          currentShowTime = Date.now();
+        }, 100);
+        setT('welcomeHide', function() {
+          fadeOutText('welcome');
+        }, 2100);
+
+        function showNextPoem() {
+          var now = Date.now();
+          showPoem(POEMS[poemIdx]);
+          poemIdx = (poemIdx + 1) % POEMS.length;
+          currentKind = 'poem';
+          lastHiddenKind = '';
+          currentShowTime = now;
+          fadeOutEndAt = 0;
+          currentHideAt = now + (POEM_INTERVAL - POEM_FADE);
+          setT('poemHide', function() {
+            fadeOutText('poem');
+            setT('poemShow', showNextPoem, POEM_FADE);
+          }, POEM_INTERVAL - POEM_FADE);
+        }
+
+        setT('poemsStart', function() {
+          hideText();
+          if (currentKind === 'welcome') {
+            lastHiddenKind = 'welcome';
+            currentKind = 'none';
+            fadeOutEndAt = Date.now() + POEM_FADE;
+          }
+          setT('poemShow', showNextPoem, POEM_FADE);
         }, 3000);
 
-        // 淡出加载遮罩（幂等）。等 Vue 侧发出 'intro-ready' 才执行：
-        // 即 3D 碎片球首帧已渲染（或降级直接显示内容），避免中间出现黑屏空档。
+        // 淡出加载遮罩（幂等）
         function revealSite() {
           if (window.__revealDone) return;
           window.__revealDone = true;
           clearAll();
           if (!window.__loadingComplete) {
-            // 兜底：未经过 finishLoading 时也确保淡出前切回欢迎语
-            showWelcome();
+            // 兜底：未经过正常收尾时也确保淡出前显示欢迎语
+            showWelcomeSnap();
           }
           lb.style.opacity = 0;
           lb.style.pointerEvents = 'none';
@@ -220,40 +257,80 @@
           }, 1000);
         }
 
-        // 结束加载动画：停止轮播、强制显示双语欢迎语「嗨,别来无恙啊!」
-        // （锁定到遮罩淡出），再通知 Vue 开始挂载转场/内容；
-        // Vue 侧 intro 渲染完成后发 intro-ready 淡出遮罩
+        // 非 3D 转场路径：立即结束加载（保持原有行为）
         function finishLoading() {
-          if (window.__loadingComplete) return; // 防止重复调用
+          if (window.__loadingComplete) return;
           window.__loadingComplete = true;
+          finishing = true;
           clearAll();
-          showWelcome();
+          showWelcomeSnap();
+          currentKind = 'welcome';
+          currentShowTime = Date.now();
           window.dispatchEvent(new Event('loading-complete'));
         }
 
-        // 页面加载完成后结束（但保证最短展示时间至少覆盖第一条消息 ~2s）
+        // 3D 小球首帧就绪 / 失败兜底：标记加载完成，但不硬切——
+        // 若诗句正在展示，等它自然显示完再淡出；随后在同一节拍淡入欢迎语，
+        // 停留片刻再淡出遮罩，露出已在其后渲染好的小球。
+        function requestFinish() {
+          if (window.__revealDone || finishing) return;
+          finishing = true;
+          window.__loadingComplete = true;
+          var now = Date.now();
+          var kind = currentKind;
+          clearAll();
+          window.dispatchEvent(new Event('loading-complete'));
+
+          if (kind === 'poem') {
+            // 等当前诗句的展示时间走完 → 正常淡出 → 同一节拍淡入欢迎语
+            setT('finishStep', function() {
+              fadeOutText('poem');
+              setT('finishStep', showWelcomeSmooth, POEM_FADE);
+            }, Math.max(0, currentHideAt - now));
+            return;
+          }
+          if (kind === 'welcome') {
+            // 开场欢迎语正在展示：不打断，保证完整淡入 + 停留后淡出遮罩
+            var elapsed = now - currentShowTime;
+            setT('finishReveal', revealSite, Math.max(0, POEM_FADE + WELCOME_HOLD - elapsed));
+            return;
+          }
+          if (lastHiddenKind === 'poem' && fadeOutEndAt > now) {
+            // 诗句刚结束正在淡出：等淡出完成再接欢迎语，避免文字半途突变
+            setT('finishStep', showWelcomeSmooth, fadeOutEndAt - now);
+            return;
+          }
+          // 开场前或欢迎语淡出中：直接平滑淡入/回升到欢迎语
+          showWelcomeSmooth();
+        }
+
+        // 页面加载完成后的收尾
         var minDisplayTime = 2000;
         var startTime = Date.now();
 
         window.addEventListener('load', function() {
+          if (window.__awaitCluster) {
+            // 桌面 WebGPU 路径：由 3D 小球首帧就绪（cluster-ready / cluster-failed）驱动收尾
+            return;
+          }
           var elapsed = Date.now() - startTime;
           var remaining = Math.max(0, minDisplayTime - elapsed);
-          later(finishLoading, remaining);
+          setT('loadWait', finishLoading, remaining);
         });
 
-        // Vue 侧就绪信号：intro 首帧渲染完成 / 内容已直接显示 → 淡出遮罩
+        // Vue 侧就绪信号
         window.addEventListener('intro-ready', revealSite);
+        window.addEventListener('cluster-ready', requestFinish);
+        window.addEventListener('cluster-failed', requestFinish);
 
-        // 兜底①：最长8秒后只通知 Vue 开始挂载（并强制显示欢迎语录）
+        // 兜底①：非 3D 路径最长 8 秒后收尾
         setTimeout(function() {
-          if (!window.__loadingComplete) {
+          if (!window.__loadingComplete && !window.__awaitCluster) {
             finishLoading();
           }
         }, 8000);
 
-        // 兜底②：最长30秒，仅当 Vue 已挂载（#app 有子节点）但 intro-ready
-        // 迟迟未来（事件链异常）时才强制淡出；Vue 仍未挂载说明资源还在下载，
-        // 遮罩继续轮播诗词比裸黑屏更友好
+        // 兜底②：最长30秒，仅当 Vue 已挂载（#app 有子节点）但仍未淡出时强制揭示
         setTimeout(function() {
           if (window.__revealDone) return;
           var app = document.getElementById('app');

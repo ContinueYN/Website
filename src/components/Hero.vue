@@ -57,7 +57,7 @@
         <div class="hero-visual">
           <div class="avatar-wrapper" @dragstart.prevent>
             <canvas ref="waveCanvas" class="wave-canvas"></canvas>
-            <div class="avatar" ref="avatarElement" :class="{ 'is-glass-clear': glassCleared }">
+            <div class="avatar" ref="avatarElement" :class="{ 'is-glass-blurred': glassBlurred }">
               <img src="@/assets/images/user.webp" alt="个人头像" fetchpriority="high" draggable="false" />
               <!-- 头像玻璃遮罩：仅由「吸附入座」状态转换驱动——左缘吸附覆上，右缘吸附溶解 -->
               <span class="avatar-glass" aria-hidden="true"></span>
@@ -588,7 +588,7 @@ const toggleAudio = async () => {
 // 拖拽时 x 跟随指针并即时映射音量 vol = 1 - |x|/xMax（居中最响，向两缘递减）；
 // 松手超过阈值锁定到边缘并暂停，松手中途则带惯性来回摆动；
 // 从边缘拖回中间自动恢复播放。播放/暂停全部由拖拽物理承担，无轻点开关。
-// 初始为暂停：胶囊加载后由弹簧从圆心滑入左槽落座（此时遮罩在）。
+// 初始为暂停：胶囊加载后由弹簧从圆心滑入左槽落座（此时头像清晰无遮罩）
 const swingHost = ref(null)
 const capsuleRef = ref(null)
 const lineLRef = ref(null)
@@ -597,12 +597,12 @@ const dockLRef = ref(null)
 const dockRRef = ref(null)
 const swingDragging = ref(false)
 const swingLatched = ref(-1) // -1=锁在左缘 0=未锁 1=锁在右缘；初始暂停 → 落座左缘
-const glassCleared = ref(false) // 头像玻璃遮罩是否已溶解；仅左右吸附入座时翻转
+const glassBlurred = ref(false) // 头像玻璃模糊遮罩是否覆上；仅左右吸附入座时翻转
 const volumePct = ref(100)
 
 watch(swingLatched, (v) => {
-  if (v === 1) glassCleared.value = true
-  else if (v === -1) glassCleared.value = false
+  if (v === 1) glassBlurred.value = true
+  else if (v === -1) glassBlurred.value = false
 })
 
 const SWING = {
@@ -1573,7 +1573,7 @@ onBeforeUnmount(() => {
   user-select: none;
 }
 
-/* 头像玻璃遮罩：初始（胶囊停靠左缘）覆盖一层透明磨砂玻璃，右缘吸附时溶解移除 */
+/* 头像玻璃遮罩：初始（胶囊停靠左缘）不显示，头像保持清晰；右缘吸附时覆上磨砂玻璃并模糊 */
 .avatar-glass {
   position: absolute;
   inset: 0;
@@ -1590,24 +1590,24 @@ onBeforeUnmount(() => {
       rgba(255, 255, 255, 0.32) 100%),
     radial-gradient(90% 70% at 28% 16%, rgba(255, 255, 255, 0.5), transparent 62%),
     linear-gradient(180deg, rgba(220, 245, 255, 0.16), rgba(200, 230, 255, 0.06));
-  backdrop-filter: blur(5px) saturate(1.12);
-  -webkit-backdrop-filter: blur(5px) saturate(1.12);
+  backdrop-filter: blur(0px) saturate(1);
+  -webkit-backdrop-filter: blur(0px) saturate(1);
   box-shadow:
     inset 0 0 0 1.5px rgba(255, 255, 255, 0.42),
     inset 0 12px 28px rgba(255, 255, 255, 0.2),
     inset 0 -18px 34px rgba(105, 200, 235, 0.12);
-  opacity: 1;
+  opacity: 0;
   transition:
     opacity 0.55s ease,
     backdrop-filter 0.55s ease,
     -webkit-backdrop-filter 0.55s ease;
 }
 
-/* 胶囊吸附到右缘：玻璃遮罩溶解，头像恢复通透；回到左缘重新覆上 */
-.avatar.is-glass-clear .avatar-glass {
-  opacity: 0;
-  backdrop-filter: blur(0px) saturate(1);
-  -webkit-backdrop-filter: blur(0px) saturate(1);
+/* 胶囊吸附到右缘：玻璃遮罩覆上并模糊头像；回到左缘重新恢复清晰 */
+.avatar.is-glass-blurred .avatar-glass {
+  opacity: 1;
+  backdrop-filter: blur(5px) saturate(1.12);
+  -webkit-backdrop-filter: blur(5px) saturate(1.12);
 }
 
 .dark .avatar-glass {

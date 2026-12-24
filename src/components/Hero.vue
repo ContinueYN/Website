@@ -47,10 +47,10 @@
               </svg>
             </span>
           </h1>
-          <div class="hero-actions fade-in-up" style="animation-delay: 0.4s">
-            <a href="#projects" class="btn" @click.prevent="scrollToSection('#projects')">Show</a>
-            <a href="#contact" class="btn btn-outline" @click.prevent="scrollToSection('#contact')">Contact</a>
-          </div>
+          <p class="hero-welcome fade-in-up" style="animation-delay: 0.4s">
+            <span class="welcome-mark" aria-hidden="true"></span>
+            <span class="welcome-text">Welcome to <span class="welcome-accent">YN’s website</span><span class="welcome-tilde">~</span></span>
+          </p>
           
         </div>
 
@@ -1044,19 +1044,6 @@ onBeforeUnmount(() => {
   }
 })
 
-const scrollToSection = (sectionId) => {
-  if (window.location.pathname !== '/') {
-    window.location.href = `/#${sectionId.substring(1)}`
-  } else {
-    const element = document.querySelector(sectionId)
-    if (element) {
-      element.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start'
-      })
-    }
-  }
-}
 </script>
 
 <style scoped>
@@ -1139,8 +1126,8 @@ const scrollToSection = (sectionId) => {
   animation-delay: 0.1s;
 }
 
-/* 按钮动画 */
-.hero-actions.fade-in-up {
+/* 欢迎语动画 */
+.hero-welcome.fade-in-up {
   animation-delay: 0.5s;
 }
 
@@ -1158,7 +1145,7 @@ const scrollToSection = (sectionId) => {
 
 /* 确保动画只在首次加载时触发 */
 .hero-title,
-.hero-actions,
+.hero-welcome,
 .hero-stats {
   opacity: 0; /* 初始状态隐藏 */
 }
@@ -1361,20 +1348,112 @@ const scrollToSection = (sectionId) => {
   gap: 14px;
 }
 
-.hero-actions {
+/* 欢迎语：衬线编辑排版 + 极细引导线；
+   纸面墨色衬线取 Anthropic 的沉静编辑感，克制字距与缓慢流光取 Apple 的精度 */
+.hero-welcome {
   display: flex;
-  gap: 1rem;
-  margin-bottom: 2.6rem;
-  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+  margin: 0.15rem 0 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.06rem, 1.5vw, 1.32rem);
+  line-height: 1.5;
+  letter-spacing: 0.01em;
 }
 
-/* Hero 按钮去阴影（覆盖全局 .btn 的柔光投影） */
-.hero-actions .btn {
-  box-shadow: none;
+.welcome-mark {
+  flex: none;
+  width: 2.2rem;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(35, 48, 60, 0), rgba(35, 48, 60, 0.4));
 }
 
-.hero-actions .btn:hover {
-  box-shadow: none;
+/* 直接裁剪背景作字色：取湖畔晨曦（粉云 → 天蓝 → 湖水 → 暖光）与银河夜空（暖星核 → 淡紫 → 星蓝）的
+   真实场景色，用 background-clip:text 把这一小片「背景」裁进字形里，再缓慢平移让色彩像水光流动 */
+.welcome-text {
+  background-image: linear-gradient(
+    106deg,
+    #a54479 0%,
+    #3c66b8 26%,
+    #0e7f92 50%,
+    #3372b8 72%,
+    #b86a22 100%
+  );
+  background-size: 200% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: welcome-sheen 11s ease-in-out infinite alternate;
+}
+
+.welcome-accent {
+  font-weight: 600;
+  font-style: italic;
+  letter-spacing: 0.015em;
+}
+
+/* 波浪号独立裁剪同一套背景色：自带 transform 动画不会切断父级字色裁剪 */
+.welcome-tilde {
+  display: inline-block;
+  margin-left: 0.18em;
+  font-style: normal;
+  font-weight: 700;
+  background-image: linear-gradient(120deg, #b86a22 0%, #a54479 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  transform-origin: center bottom;
+  animation: welcome-tilde 5.2s ease-in-out infinite;
+}
+
+.dark .welcome-mark {
+  background: linear-gradient(90deg, rgba(232, 235, 247, 0), rgba(196, 181, 253, 0.5));
+}
+
+.dark .welcome-text {
+  background-image: linear-gradient(
+    106deg,
+    #ffe4b2 0%,
+    #e0d0ff 28%,
+    #b3ccff 52%,
+    #e8dcff 74%,
+    #fff0cf 100%
+  );
+}
+
+.dark .welcome-tilde {
+  background-image: linear-gradient(120deg, #fff0cf 0%, #ffd79c 100%);
+}
+
+@keyframes welcome-sheen {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes welcome-tilde {
+  0%, 100% {
+    transform: translateY(0) rotate(-5deg);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translateY(-2px) rotate(5deg);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-text,
+  .welcome-tilde {
+    animation: none;
+  }
 }
 
 .hero-stats {
@@ -2187,6 +2266,10 @@ const scrollToSection = (sectionId) => {
     font-size: 2.5rem;
     align-items: center;
   }
+
+  .hero-welcome {
+    justify-content: center;
+  }
   
   .avatar {
     width: 250px;
@@ -2217,11 +2300,15 @@ const scrollToSection = (sectionId) => {
     min-height: 100dvh;
   }
 
-  .hero-actions {
-    flex-direction: column;
-    align-items: center;
+  .hero-welcome {
+    gap: 0.6rem;
+    font-size: 1.02rem;
   }
-  
+
+  .welcome-mark {
+    width: 1.4rem;
+  }
+
   .hero-stats {
     justify-content: center;
   }

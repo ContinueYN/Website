@@ -19,14 +19,14 @@ import type { CSSProperties } from 'vue'
  *   · 下方是平静的湖面 —— 指针像指尖按入水面：移动处压出一圈随指针
  *     移动的凹痕，按住拖动会留下渐渐愈合的划痕；浮光尘埃被指尖轻轻推开
  *
- * 深色「星月夜」Starry Night
+ * 深色「银河夜」Milky Way Night
  *   · 斜贯夜空的写实银河：低分辨率噪声场烘焙的蓝紫星云 + 暖金核球；半分辨率云粒纹理以星云亮度为遮罩叠回，
  *     再用独立暗尘层（主裂谷 / 丝状暗纹 / 暗云团）剪出发光云与暗尘交织的层次，最后补一层彩色星云薄纱
  *   · 动效：整片夜空缓慢平移微旋摇移、银河各处星云光团呼吸明灭并轻微游移、密集近星闪烁（含光晕与十字星芒）
- *   · 沿银河聚集的密集微星与带光晕亮星；满月悬于右上；油画尾迹的流星雨（带碎屑星尘），鼠标扫过溅起星屑
+ *   · 沿银河聚集的密集微星与带光晕亮星；油画尾迹的流星雨（带碎屑星尘），鼠标扫过溅起星屑
  *
  * 性能设计
- *   · 渐变 / 光晕 / 波环 / 月亮 / 流星尾迹 / 星晕 → 全部预烘焙为离屏贴图
+ *   · 渐变 / 光晕 / 波环 / 流星尾迹 / 星晕 → 全部预烘焙为离屏贴图
  *   · 天空、山峦、村落、星野等静态层一次性绘制，每帧整层贴回
  *   · 银河噪声场按 performance 时间片分帧烘焙并按尺寸缓存；浅色模式下空闲预热，切主题不再同步卡主线程
  *   · DPR 上限 1.75；数量上限 + 距离节流；prefers-reduced-motion 自动降级（摇移/游移停止）
@@ -268,14 +268,332 @@ const CLOUD_TINTS: Array<[string, string]> = [
 ]
 
 /**
- * 叶片贴图：半透明的叶身 + 发光叶脉（粉光或蓝光，比浅粉/浅蓝深一档）。
+ * 叶片贴图：无色透明玻璃叶身（透光渐变、内缘折射亮边、镜面高光、白边切边）
+ * + 发光叶脉（粉光 / 蓝光，柔光宽晕 → 饱和光带 → 亮芯，裁切在叶身内不向外晕染）。
+ * 两种叶形：卵形锯齿 / 橡叶；每种按随机种子微调轮廓、弯曲与叶脉，
  * 叶尖朝上，绕自身中心旋转 / 翻转使用。
  */
 const leafCache = new Map<string, HTMLCanvasElement>()
-const LEAF_SIZE = 160
+const LEAF_SIZE = 240
+// 贴图实际占用区域（含投影余量）：绘制时只提交这块子矩形，减少逐帧透明像素混合
+const LEAF_DRAW = { sx: 44, sy: 32, sw: 160, sh: 208 } as const
+const LEAF_SPECIES = ['ovate', 'oak'] as const
+type LeafSpecies = (typeof LEAF_SPECIES)[number]
 
-function leafSprite(vein: string, body: string, seed: number): HTMLCanvasElement {
-  const key = `leaf:${vein}:${body}:${seed}`
+interface LeafTint {
+  vein: string
+  glow: string
+  light: string
+}
+
+interface LeafGeometry {
+  outline: Path2D
+  veins: Array<{ path: Path2D; width: number }>
+  stem: Path2D
+}
+
+type Pt = [number, number]
+
+/** 二次贝塞尔取点 */
+function quadPt(p0: Pt, cp: Pt, p1: Pt, t: number): Pt {
+  const u = 1 - t
+  return [
+    u * u * p0[0] + 2 * u * t * cp[0] + t * t * p1[0],
+    u * u * p0[1] + 2 * u * t * cp[1] + t * t * p1[1]
+  ]
+}
+
+interface PinnateConfig {
+  len: number
+  W: number
+  a: number
+  b: number
+  teeth: number
+  tooth: number
+  pairs: number
+  reach: number
+  lift: number
+  ctrl: number
+  bend: number
+  lobes: number
+}
+
+function pinnateConfig(species: LeafSpecies, rnd: () => number): PinnateConfig {
+  const j = (v: number, d: number) => v + (rnd() - 0.5) * 2 * d
+  if (species === 'oak') {
+    return {
+      len: j(0.94, 0.02), W: j(0.28, 0.02), a: 0.86, b: 0.8,
+      teeth: 0, tooth: 0, pairs: 5, reach: j(0.25, 0.015), lift: j(0.09, 0.01),
+      ctrl: 0.52, bend: j(0.07, 0.02), lobes: 4.4
+    }
+  }
+  return {
+    len: j(0.96, 0.02), W: j(0.29, 0.02), a: j(0.86, 0.03), b: 0.88,
+    teeth: 15, tooth: 0.034, pairs: 6, reach: j(0.22, 0.015), lift: j(0.07, 0.01),
+    ctrl: 0.52, bend: j(0.07, 0.02), lobes: 0
+  }
+}
+
+/** 羽状脉叶形：卵形锯齿 / 橡叶 */
+function buildPinnate(species: LeafSpecies, L: number, rnd: () => number): LeafGeometry {
+  const cfg = pinnateConfig(species, rnd)
+  const baseY = L * 0.5
+  const sStart = 0.02
+  const bend = cfg.bend
+
+  const cxAt = (s: number) => bend * L * s * s
+  const yAt = (s: number) => baseY - s * cfg.len * L
+  const widthAt = (s: number) => {
+    if (s <= 0 || s >= 1) return 0
+    let w = cfg.W * L * Math.pow(Math.sin(Math.PI * Math.pow(s, cfg.a)), cfg.b)
+    if (cfg.lobes > 0) {
+      w *= 0.72 + 0.28 * Math.abs(Math.sin(Math.PI * (s * cfg.lobes + 0.08)))
+    }
+    if (cfg.teeth > 0) {
+      const f = (s * cfg.teeth) % 1
+      const tri = f < 0.5 ? f * 2 : (1 - f) * 2
+      w += cfg.tooth * L * tri * Math.sin(Math.PI * s)
+    }
+    return w
+  }
+
+  // 轮廓：右侧由叶基到叶尖，再沿左侧回到叶基
+  const N = 140
+  const pts: Pt[] = []
+  for (let i = 0; i <= N; i++) {
+    const s = sStart + (1 - sStart) * (i / N)
+    pts.push([cxAt(s) + widthAt(s), yAt(s)])
+  }
+  for (let i = N; i >= 0; i--) {
+    const s = sStart + (1 - sStart) * (i / N)
+    pts.push([cxAt(s) - widthAt(s), yAt(s)])
+  }
+
+  const outline = new Path2D()
+  outline.moveTo(pts[0]![0], pts[0]![1])
+  for (let i = 1; i < pts.length; i++) outline.lineTo(pts[i]![0], pts[i]![1])
+  outline.closePath()
+
+  // 叶脉：主脉 + 朝叶尖弯曲的羽状侧脉 + 二级小分叉
+  const mid = new Path2D()
+  const s0 = Math.max(sStart + 0.005, 0.03)
+  mid.moveTo(cxAt(s0), yAt(s0))
+  const MN = 18
+  for (let i = 1; i <= MN; i++) {
+    const s = s0 + (0.955 - s0) * (i / MN)
+    mid.lineTo(cxAt(s), yAt(s))
+  }
+
+  const side = new Path2D()
+  const twig = new Path2D()
+  const pairs = cfg.pairs
+  for (let k = 0; k < pairs; k++) {
+    const sA = 0.12 + (k / pairs) * 0.68 + (rnd() - 0.5) * 0.02
+    const sB = Math.min(0.95, sA + cfg.reach + (rnd() - 0.5) * 0.04)
+    for (const sgn of [-1, 1]) {
+      const p0: Pt = [cxAt(sA), yAt(sA)]
+      const p1: Pt = [
+        cxAt(sB) + sgn * widthAt(sB) * (0.82 + rnd() * 0.06),
+        yAt(sB)
+      ]
+      const cp: Pt = [
+        cxAt(sA) + sgn * widthAt(sA) * cfg.ctrl,
+        yAt(sA) - cfg.len * L * cfg.lift
+      ]
+      side.moveTo(p0[0], p0[1])
+      side.quadraticCurveTo(cp[0], cp[1], p1[0], p1[1])
+
+      const b0 = quadPt(p0, cp, p1, 0.62)
+      const sC = Math.min(0.97, sB + 0.045)
+      const b1: Pt = [
+        cxAt(sC) + sgn * widthAt(sC) * (0.76 + rnd() * 0.05),
+        yAt(sC)
+      ]
+      twig.moveTo(b0[0], b0[1])
+      twig.quadraticCurveTo(
+        (b0[0] + b1[0]) * 0.5,
+        b0[1] - cfg.len * L * 0.018,
+        b1[0],
+        b1[1]
+      )
+    }
+  }
+
+  const stem = new Path2D()
+  const stemBend = (rnd() - 0.5) * 0.08 * L
+  stem.moveTo(0, baseY - 0.035 * L)
+  stem.quadraticCurveTo(stemBend * 0.35, baseY + 0.07 * L, stemBend, baseY + 0.155 * L)
+
+  return {
+    outline,
+    veins: [
+      { path: mid, width: 2.1 },
+      { path: side, width: 1.25 },
+      { path: twig, width: 0.8 }
+    ],
+    stem
+  }
+}
+
+function buildLeafGeometry(species: LeafSpecies, L: number, rnd: () => number): LeafGeometry {
+  return buildPinnate(species, L, rnd)
+}
+
+/** 把玻璃叶身与发光叶脉画到离屏画布 */
+function drawLeafSprite(
+  x: CanvasRenderingContext2D,
+  geo: LeafGeometry,
+  tint: LeafTint,
+  L: number
+): void {
+  const half = LEAF_SIZE / 2
+  const bounds = -half
+
+  // 1) 极淡投影，交代前后层次
+  x.save()
+  x.translate(3, 5)
+  x.shadowColor = 'rgba(38, 62, 86, 0.22)'
+  x.shadowBlur = 8
+  x.fillStyle = 'rgba(38, 62, 86, 0.13)'
+  x.fill(geo.outline)
+  x.restore()
+
+  // 2) 玻璃叶身：无色透明，只叠白色透光 / 反光 / 内缘折射
+  x.save()
+  x.clip(geo.outline)
+
+  const base = x.createLinearGradient(-0.42 * L, -0.48 * L, 0.4 * L, 0.5 * L)
+  base.addColorStop(0, 'rgba(255, 255, 255, 0.44)')
+  base.addColorStop(0.24, 'rgba(255, 255, 255, 0.18)')
+  base.addColorStop(0.55, 'rgba(255, 255, 255, 0.07)')
+  base.addColorStop(0.8, 'rgba(255, 255, 255, 0.15)')
+  base.addColorStop(1, 'rgba(255, 255, 255, 0.28)')
+  x.fillStyle = base
+  x.fillRect(bounds, bounds, LEAF_SIZE, LEAF_SIZE)
+
+  // 左上受光的体积柔光
+  const vol = x.createRadialGradient(-0.16 * L, -0.2 * L, 0, -0.16 * L, -0.2 * L, 0.46 * L)
+  vol.addColorStop(0, 'rgba(255, 255, 255, 0.5)')
+  vol.addColorStop(0.45, 'rgba(255, 255, 255, 0.14)')
+  vol.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  x.fillStyle = vol
+  x.fillRect(bounds, bounds, LEAF_SIZE, LEAF_SIZE)
+
+  // 底部透射焦散：光穿过玻璃在叶缘聚出一抹亮白
+  const caustic = x.createLinearGradient(0, 0.08 * L, 0, 0.52 * L)
+  caustic.addColorStop(0, 'rgba(255, 255, 255, 0)')
+  caustic.addColorStop(0.72, 'rgba(255, 255, 255, 0.16)')
+  caustic.addColorStop(1, 'rgba(255, 255, 255, 0.36)')
+  x.fillStyle = caustic
+  x.fillRect(bounds, bounds, LEAF_SIZE, LEAF_SIZE)
+
+  // 斜向玻璃反光带（一宽一窄）
+  const sheen = x.createLinearGradient(-0.42 * L, -0.44 * L, 0.38 * L, 0.44 * L)
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0)')
+  sheen.addColorStop(0.32, 'rgba(255, 255, 255, 0.36)')
+  sheen.addColorStop(0.42, 'rgba(255, 255, 255, 0.06)')
+  sheen.addColorStop(0.58, 'rgba(255, 255, 255, 0.22)')
+  sheen.addColorStop(0.66, 'rgba(255, 255, 255, 0)')
+  x.fillStyle = sheen
+  x.fillRect(bounds, bounds, LEAF_SIZE, LEAF_SIZE)
+
+  // 内缘折射：宽亮边，裁切后只留内侧，形成透镜边缘的厚度
+  const rim = x.createLinearGradient(-0.42 * L, -0.46 * L, 0.42 * L, 0.46 * L)
+  rim.addColorStop(0, 'rgba(255, 255, 255, 0.94)')
+  rim.addColorStop(0.3, 'rgba(255, 255, 255, 0.34)')
+  rim.addColorStop(0.55, 'rgba(255, 255, 255, 0.18)')
+  rim.addColorStop(0.78, 'rgba(255, 255, 255, 0.42)')
+  rim.addColorStop(1, 'rgba(255, 255, 255, 0.78)')
+  x.lineJoin = 'round'
+  x.lineWidth = L * 0.105
+  x.strokeStyle = rim
+  x.stroke(geo.outline)
+
+  // 左上椭圆镜面高光
+  x.save()
+  x.translate(-0.14 * L, -0.2 * L)
+  x.rotate(-0.6)
+  x.scale(1, 0.36)
+  const spec = x.createRadialGradient(0, 0, 0, 0, 0, 0.27 * L)
+  spec.addColorStop(0, 'rgba(255, 255, 255, 0.86)')
+  spec.addColorStop(0.45, 'rgba(255, 255, 255, 0.26)')
+  spec.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  x.fillStyle = spec
+  x.beginPath()
+  x.arc(0, 0, 0.27 * L, 0, Math.PI * 2)
+  x.fill()
+  x.restore()
+
+  x.restore() // 结束裁切
+
+  // 3) 外轮廓亮线：玻璃切边（纯白，不向外发光）
+  x.save()
+  x.lineJoin = 'round'
+  const edge = x.createLinearGradient(-0.42 * L, -0.46 * L, 0.42 * L, 0.46 * L)
+  edge.addColorStop(0, 'rgba(255, 255, 255, 0.96)')
+  edge.addColorStop(0.32, 'rgba(255, 255, 255, 0.42)')
+  edge.addColorStop(0.62, 'rgba(255, 255, 255, 0.56)')
+  edge.addColorStop(1, 'rgba(255, 255, 255, 0.82)')
+  x.strokeStyle = edge
+  x.lineWidth = 1.8
+  x.stroke(geo.outline)
+  x.restore()
+
+  // 4) 叶柄：透明玻璃茎 + 一点与叶脉同色的光芯
+  x.save()
+  x.lineCap = 'round'
+  x.strokeStyle = 'rgba(255, 255, 255, 0.38)'
+  x.lineWidth = 2.8
+  x.stroke(geo.stem)
+  x.strokeStyle = rgba(tint.vein, 0.8)
+  x.lineWidth = 1.1
+  x.stroke(geo.stem)
+  x.restore()
+
+  // 5) 发光叶脉：主色向浅色渐变（粉 → 浅粉 / 蓝 → 浅蓝），三段叠加，裁切在叶身轮廓内，避免向外晕染
+  x.save()
+  x.clip(geo.outline)
+  x.lineCap = 'round'
+  x.lineJoin = 'round'
+  // 沿叶基 → 叶尖的渐变：根部饱和，向叶尖过渡到浅粉 / 浅蓝
+  const veinGrad = (a: number) => {
+    const g = x.createLinearGradient(0, L * 0.46, L * 0.06, -L * 0.5)
+    g.addColorStop(0, rgba(tint.vein, a))
+    g.addColorStop(0.18, rgba(tint.glow, a))
+    g.addColorStop(0.58, rgba(tint.light, a))
+    g.addColorStop(1, rgba(tint.light, a))
+    return g
+  }
+  x.globalCompositeOperation = 'lighter'
+  x.shadowColor = rgba(tint.glow, 0.8)
+  x.shadowBlur = 13
+  x.strokeStyle = veinGrad(0.34)
+  for (const v of geo.veins) {
+    x.lineWidth = v.width * 2.5
+    x.stroke(v.path)
+  }
+  x.globalCompositeOperation = 'source-over'
+  x.shadowColor = rgba(tint.glow, 0.75)
+  x.shadowBlur = 6
+  x.strokeStyle = veinGrad(0.88)
+  for (const v of geo.veins) {
+    x.lineWidth = v.width * 1.45
+    x.stroke(v.path)
+  }
+  x.shadowColor = rgba(tint.light, 0.5)
+  x.shadowBlur = 2
+  x.strokeStyle = veinGrad(0.96)
+  for (const v of geo.veins) {
+    x.lineWidth = v.width * 0.56
+    x.stroke(v.path)
+  }
+  x.restore()
+
+  x.restore()
+}
+
+function leafSprite(tint: LeafTint, seed: number, species: LeafSpecies): HTMLCanvasElement {
+  const key = `leaf:${species}:${tint.vein}:${seed}`
   const hit = leafCache.get(key)
   if (hit) return hit
 
@@ -293,234 +611,20 @@ function leafSprite(vein: string, body: string, seed: number): HTMLCanvasElement
   }
 
   x.translate(n / 2, n / 2)
-  const L = n * 0.78 // 叶长
-  const Wd = n * (0.3 + rnd() * 0.08) // 叶宽
-  const bend = (rnd() - 0.5) * 0.16 // 叶尖略偏
-
-  const outline = () => {
-    x.beginPath()
-    x.moveTo(bend * L, -L / 2)
-    x.bezierCurveTo(Wd * 0.95, -L * 0.22, Wd * 0.72, L * 0.3, 0, L / 2)
-    x.bezierCurveTo(-Wd * 0.72, L * 0.3, -Wd * 0.95, -L * 0.22, bend * L, -L / 2)
-    x.closePath()
-  }
-
-  // 叶身：半透明，两侧略深、中间通透
-  const bodyGrad = x.createLinearGradient(-Wd / 2, 0, Wd / 2, 0)
-  bodyGrad.addColorStop(0, rgba(body, 0.46))
-  bodyGrad.addColorStop(0.5, rgba(body, 0.24))
-  bodyGrad.addColorStop(1, rgba(body, 0.42))
-  x.fillStyle = bodyGrad
-  outline()
-  x.fill()
-
-  // 叶缘一道细亮边
-  x.strokeStyle = rgba(vein, 0.5)
-  x.lineWidth = 1.4
-  outline()
-  x.stroke()
-
-  // 叶脉：主脉 + 两侧羽状侧脉，先画一层宽的柔光再画细亮芯（发光感）
-  const veins = () => {
-    x.beginPath()
-    x.moveTo(0, L / 2)
-    x.quadraticCurveTo(bend * L * 0.4, 0, bend * L, -L / 2)
-    const pairs = 5 + Math.floor(rnd() * 2)
-    for (let i = 0; i < pairs; i++) {
-      const t = 0.14 + (i / pairs) * 0.72
-      const y0 = L / 2 - L * t
-      const reach = Wd * 0.44 * (1 - t * 0.62)
-      const rise = L * 0.12
-      for (const sgn of [-1, 1]) {
-        x.moveTo(bend * L * t * t, y0)
-        x.quadraticCurveTo(sgn * reach * 0.55, y0 - rise * 0.35, sgn * reach, y0 - rise)
-      }
-    }
-  }
-  x.lineCap = 'round'
-  x.shadowColor = rgba(vein, 0.9)
-  x.shadowBlur = 9
-  x.strokeStyle = rgba(vein, 0.46)
-  x.lineWidth = 4.4
-  veins()
-  x.stroke()
-  x.shadowBlur = 0
-  x.strokeStyle = rgba(vein, 0.95)
-  x.lineWidth = 1.5
-  veins()
-  x.stroke()
+  const L = n * 0.69
+  const geo = buildLeafGeometry(species, L, rnd)
+  drawLeafSprite(x, geo, tint, L)
 
   leafCache.set(key, c)
   return c
 }
 
-/** 叶脉发光色（比浅粉 / 浅蓝深一档）与对应的半透明叶身色 */
-const LEAF_TINTS: Array<{ vein: string; body: string }> = [
-  { vein: '#f07fb0', body: '#ffd9ea' }, // 粉光
-  { vein: '#ee6fa9', body: '#ffd3e6' }, // 粉光
-  { vein: '#5fa8e8', body: '#d6ebff' }, // 蓝光
-  { vein: '#6fb4ee', body: '#dcf0ff' } // 蓝光
+/** 叶脉发光色：粉 → 浅粉 / 蓝 → 浅蓝 */
+const LEAF_TINTS: LeafTint[] = [
+  { vein: '#ff7ab8', glow: '#ff9ecb', light: '#ffd2e8' },
+  { vein: '#6fa4ff', glow: '#8fbcff', light: '#cae3ff' }
 ]
 
-
-/** 满月：写实月面 —— 高地/月海明暗、辐射纹、环形山、细颗粒质感（整图只烘焙一次） */
-let moonSprite: HTMLCanvasElement | null = null
-function getMoonSprite(): HTMLCanvasElement {
-  if (moonSprite) return moonSprite
-  const n = 560
-  moonSprite = makeSprite(n, (x, s) => {
-    const c = s / 2
-    const mr = s * 0.21
-
-    // 1) 月晕：只留一层很淡的大气辉光，不画任何同心圆环
-    const halo = x.createRadialGradient(c, c, mr * 0.92, c, c, s * 0.5)
-    halo.addColorStop(0, 'rgba(248, 232, 186, 0.17)')
-    halo.addColorStop(0.3, 'rgba(248, 232, 186, 0.055)')
-    halo.addColorStop(1, 'rgba(248, 232, 186, 0)')
-    x.fillStyle = halo
-    x.fillRect(0, 0, s, s)
-
-    x.save()
-    x.beginPath()
-    x.arc(c, c, mr, 0, Math.PI * 2)
-    x.clip()
-
-    // 2) 月盘底色：满月几乎没有临边昏暗，只在最外缘收一点
-    const base = x.createRadialGradient(c, c, mr * 0.2, c, c, mr)
-    base.addColorStop(0, '#f4efe0')
-    base.addColorStop(0.72, '#e9e1cb')
-    base.addColorStop(0.93, '#d8cbaa')
-    base.addColorStop(1, '#bfae8b')
-    x.fillStyle = base
-    x.fillRect(c - mr, c - mr, mr * 2, mr * 2)
-
-    // 3) 月海：多团软椭圆叠出不规则暗区（坐标单位 = 月半径）
-    const mare = (dx: number, dy: number, rx: number, ry: number, a: number, rot = 0) => {
-      const g = x.createRadialGradient(0, 0, 0, 0, 0, rx * mr)
-      g.addColorStop(0, `rgba(106, 101, 94, ${a})`)
-      g.addColorStop(0.62, `rgba(106, 101, 94, ${a * 0.82})`)
-      g.addColorStop(1, 'rgba(106, 101, 94, 0)')
-      x.save()
-      x.translate(c + dx * mr, c + dy * mr)
-      x.rotate(rot)
-      x.scale(1, ry / rx)
-      x.fillStyle = g
-      x.beginPath()
-      x.arc(0, 0, rx * mr, 0, Math.PI * 2)
-      x.fill()
-      x.restore()
-    }
-    // 雨海 / 澄海 / 静海 / 危海 / 风暴洋 / 云海 / 丰富海 / 湿海 / 冷海
-    mare(-0.3, -0.36, 0.32, 0.25, 0.48, -0.2)
-    mare(-0.06, -0.26, 0.22, 0.18, 0.38, 0.1)
-    mare(0.16, -0.2, 0.19, 0.17, 0.44, 0)
-    mare(0.34, -0.05, 0.21, 0.17, 0.46, 0.3)
-    mare(0.57, -0.22, 0.11, 0.13, 0.46, 0)
-    mare(-0.56, 0.02, 0.22, 0.38, 0.42, 0.1)
-    mare(-0.3, 0.26, 0.22, 0.18, 0.38, -0.3)
-    mare(0.26, 0.3, 0.18, 0.14, 0.36, 0.2)
-    mare(-0.02, 0.42, 0.15, 0.1, 0.28, 0)
-    mare(-0.74, -0.2, 0.15, 0.22, 0.34, 0)
-    // 几处零碎的小暗区，把大块月海的边缘打散
-    mare(0.02, -0.02, 0.1, 0.08, 0.22, 0.4)
-    mare(-0.18, -0.58, 0.14, 0.07, 0.24, -0.1)
-    mare(0.46, 0.14, 0.09, 0.07, 0.2, 0.5)
-    mare(-0.44, -0.12, 0.1, 0.08, 0.2, 0)
-
-    // 4) 辐射纹：第谷（下方）、哥白尼与开普勒（左侧）甩出的亮纹
-    const rays = (dx: number, dy: number, count: number, len: number, a: number, seed: number) => {
-      const px = c + dx * mr
-      const py = c + dy * mr
-      let sd = seed
-      const rnd = () => {
-        sd = (sd * 16807) % 2147483647
-        return sd / 2147483647
-      }
-      x.lineCap = 'round'
-      for (let i = 0; i < count; i++) {
-        const ang = (i / count) * Math.PI * 2 + rnd() * 0.5
-        const l = len * mr * (0.45 + 0.55 * rnd())
-        const g = x.createLinearGradient(px, py, px + Math.cos(ang) * l, py + Math.sin(ang) * l)
-        g.addColorStop(0, `rgba(255, 253, 244, ${a})`)
-        g.addColorStop(1, 'rgba(255, 253, 244, 0)')
-        x.strokeStyle = g
-        x.lineWidth = Math.max(1, mr * 0.014 * (0.6 + rnd()))
-        x.beginPath()
-        x.moveTo(px, py)
-        x.lineTo(px + Math.cos(ang) * l, py + Math.sin(ang) * l)
-        x.stroke()
-      }
-    }
-    rays(-0.1, 0.62, 16, 0.78, 0.42, 7)
-    rays(-0.34, -0.1, 10, 0.3, 0.34, 23)
-    rays(-0.62, -0.02, 8, 0.24, 0.3, 41)
-
-    // 5) 环形山：亮斑（带辐射纹的小坑）+ 暗底亮缘的大坑
-    const spot = (dx: number, dy: number, r: number, a: number) => {
-      const px = c + dx * mr
-      const py = c + dy * mr
-      const g = x.createRadialGradient(px, py, 0, px, py, r * mr)
-      g.addColorStop(0, `rgba(255, 254, 246, ${a})`)
-      g.addColorStop(0.55, `rgba(255, 254, 246, ${a * 0.5})`)
-      g.addColorStop(1, 'rgba(255, 254, 246, 0)')
-      x.fillStyle = g
-      x.beginPath()
-      x.arc(px, py, r * mr, 0, Math.PI * 2)
-      x.fill()
-    }
-    spot(-0.1, 0.62, 0.085, 0.75) // 第谷
-    spot(-0.34, -0.1, 0.07, 0.7) // 哥白尼
-    spot(-0.62, -0.02, 0.055, 0.65) // 开普勒
-    spot(-0.66, -0.34, 0.045, 0.8) // 阿里斯塔克（最亮）
-    spot(0.06, 0.2, 0.04, 0.4)
-    spot(0.44, 0.46, 0.045, 0.42)
-    spot(-0.42, 0.52, 0.04, 0.4)
-    const pit = (dx: number, dy: number, r: number) => {
-      const px = c + dx * mr
-      const py = c + dy * mr
-      const R = r * mr
-      x.fillStyle = 'rgba(116, 109, 96, 0.26)'
-      x.beginPath()
-      x.arc(px, py, R, 0, Math.PI * 2)
-      x.fill()
-      x.strokeStyle = 'rgba(255, 253, 244, 0.5)'
-      x.lineWidth = Math.max(0.8, R * 0.2)
-      x.beginPath()
-      x.arc(px, py, R, 0, Math.PI * 2)
-      x.stroke()
-    }
-    pit(0.24, 0.56, 0.075)
-    pit(-0.2, 0.06, 0.06)
-    pit(0.5, 0.12, 0.05)
-    pit(-0.48, 0.44, 0.055)
-
-    // 6) 一点点体积感：左上受光、右下略暗（满月本身很平，只给一点）
-    const vol = x.createRadialGradient(c - mr * 0.3, c - mr * 0.35, mr * 0.2, c, c, mr * 1.05)
-    vol.addColorStop(0, 'rgba(255, 255, 255, 0.06)')
-    vol.addColorStop(0.6, 'rgba(255, 255, 255, 0)')
-    vol.addColorStop(1, 'rgba(52, 44, 32, 0.16)')
-    x.fillStyle = vol
-    x.fillRect(c - mr, c - mr, mr * 2, mr * 2)
-
-    // 7) 细颗粒：月面粗糙的质感（putImageData 不受 clip 影响，alpha 原样保留）
-    const bx = Math.floor(c - mr)
-    const size = Math.ceil(mr * 2)
-    const img = x.getImageData(bx, bx, size, size)
-    const d = img.data
-    let sd = 12345
-    for (let i = 0; i < d.length; i += 4) {
-      sd = (sd * 1103515245 + 12345) & 0x7fffffff
-      const nz = (sd / 0x7fffffff - 0.5) * 15
-      d[i] = clamp(d[i]! + nz, 0, 255)
-      d[i + 1] = clamp(d[i + 1]! + nz, 0, 255)
-      d[i + 2] = clamp(d[i + 2]! + nz * 0.9, 0, 255)
-    }
-    x.putImageData(img, bx, bx)
-
-    x.restore()
-  })
-  return moonSprite
-}
 
 /** 亮星的大气光晕（比 glowSprite 收得更紧，适合自然星空里的星晕） */
 function starHaloSprite(color: string, size = 96): HTMLCanvasElement {
@@ -566,7 +670,7 @@ interface Cloud {
   bob: number
   sprite: HTMLCanvasElement
 }
-/** 纷飞的叶片：半透明叶身 + 发光叶脉，随风斜飘、翻转，被指针推开 */
+/** 纷飞的液态玻璃叶片：透光叶身 + 发光叶脉，随风斜飘、轻摆，被指针推开 */
 interface Leaf {
   x: number
   y: number
@@ -575,7 +679,8 @@ interface Leaf {
   kx: number
   ky: number
   rot: number
-  vrot: number
+  rotBase: number
+  rotAmp: number
   flip: number
   flipSpeed: number
   sway: number
@@ -690,7 +795,7 @@ function buildLightSky() {
   x.fillStyle = diag
   x.fillRect(0, 0, w, h * 0.74)
 
-  // 晨光（右上，与深色的月亮同位置 = 昼夜呼应），柔白偏暖
+  // 晨光（右上，柔白偏暖）
   const sunX = w * 0.78
   const sunY = h * 0.17
   const sunR = Math.min(w, h) * 0.42
@@ -751,6 +856,12 @@ function buildLightSky() {
   lightSky = c
 }
 
+/** 叶片基础朝向：以水平飘飞为主（左右横卧），只带少量上下倾斜 */
+function leafRotBase(): number {
+  const dir = Math.random() < 0.65 ? 1 : -1
+  return dir * (Math.PI / 2) + rand(-0.55, 0.55)
+}
+
 function buildLight() {
   buildLightSky()
 
@@ -792,9 +903,11 @@ function buildLight() {
   clouds.sort((a, b) => a.depth - b.depth)
 
   leaves = []
-  const leafCount = Math.round(clamp(cssW / 90, 10, 20) * (REDUCED ? 0.5 : 1))
+  const leafCount = Math.round(clamp(cssW / 140, 7, 13) * (REDUCED ? 0.5 : 1))
   for (let i = 0; i < leafCount; i++) {
     const tint = LEAF_TINTS[i % LEAF_TINTS.length]!
+    const species = LEAF_SPECIES[i % LEAF_SPECIES.length]!
+    const rotBase = leafRotBase()
     leaves.push({
       x: rand(-0.1, 1.1) * cssW,
       y: rand(-0.1, 1.05) * cssH,
@@ -802,15 +915,17 @@ function buildLight() {
       vy: REDUCED ? 0 : rand(16, 48),
       kx: 0,
       ky: 0,
-      rot: rand(0, Math.PI * 2),
-      vrot: REDUCED ? 0 : rand(-1.1, 1.1),
+      rot: rotBase,
+      rotBase,
+      rotAmp: rand(0.22, 0.42),
       flip: rand(0, Math.PI * 2),
-      flipSpeed: REDUCED ? 0 : rand(0.9, 2.4) * (Math.random() < 0.5 ? -1 : 1),
+      // 缓慢翻转：像被风掀动叶面，而不是持续打转
+      flipSpeed: REDUCED ? 0 : rand(0.28, 0.62) * (Math.random() < 0.5 ? -1 : 1),
       sway: rand(0, Math.PI * 2),
-      swaySpeed: REDUCED ? 0 : rand(0.6, 1.5),
-      size: rand(0.5, 1),
-      alpha: rand(0.55, 0.9),
-      sprite: leafSprite(tint.vein, tint.body, i + 1)
+      swaySpeed: REDUCED ? 0 : rand(0.7, 1.5),
+      size: rand(0.38, 0.7),
+      alpha: rand(0.68, 0.95),
+      sprite: leafSprite(tint, i + 1, species)
     })
   }
 
@@ -939,11 +1054,11 @@ function updateLight(dt: number) {
     }
   }
 
-  // 叶片：随风斜飘 + 翻转 + 轻摆，被指针推开后阻尼回落到风速
+  // 叶片：随风斜飘 + 轻摆（角度随风摆来回倾侧，不再持续自转）+ 缓慢翻转，被指针推开后阻尼回落
   for (const lf of leaves) {
     lf.sway += lf.swaySpeed * dt
     lf.flip += lf.flipSpeed * dt
-    lf.rot += lf.vrot * dt
+    lf.rot = lf.rotBase + Math.sin(lf.sway) * lf.rotAmp
     lf.x += (lf.vx + lf.kx + Math.sin(lf.sway) * 22) * dt
     lf.y += (lf.vy + lf.ky + Math.cos(lf.sway * 0.8) * 12) * dt
     lf.kx *= Math.max(0, 1 - 1.6 * dt)
@@ -960,6 +1075,7 @@ function updateLight(dt: number) {
       }
       lf.kx = 0
       lf.ky = 0
+      lf.rotBase = leafRotBase()
     }
   }
 
@@ -1059,16 +1175,22 @@ function drawLight() {
   }
   x.globalAlpha = 1
 
-  // 3. 叶片：半透明叶身 + 发光叶脉；横向按 cos 压缩 = 叶片在空中翻转
+  // 3. 叶片：无色透明玻璃叶身 + 粉 / 蓝发光叶脉；横向按 cos 连续收窄再镜像 = 叶面翻转
+  const half = LEAF_SIZE / 2
   for (const lf of leaves) {
     const cs = Math.cos(lf.flip)
-    const squash = Math.abs(cs) < 0.28 ? (cs < 0 ? -0.28 : 0.28) : cs
+    // 正侧对镜头时几乎是一条线，跳过绘制
+    if (Math.abs(cs) < 0.04) continue
     x.save()
     x.translate(lf.x, lf.y)
     x.rotate(lf.rot)
-    x.scale(lf.size * squash, lf.size)
+    x.scale(lf.size * cs, lf.size)
     x.globalAlpha = lf.alpha
-    x.drawImage(lf.sprite, -LEAF_SIZE / 2, -LEAF_SIZE / 2)
+    x.drawImage(
+      lf.sprite,
+      LEAF_DRAW.sx, LEAF_DRAW.sy, LEAF_DRAW.sw, LEAF_DRAW.sh,
+      LEAF_DRAW.sx - half, LEAF_DRAW.sy - half, LEAF_DRAW.sw, LEAF_DRAW.sh
+    )
     x.restore()
   }
   x.globalAlpha = 1
@@ -1167,7 +1289,7 @@ function drawLight() {
 }
 
 // ============================================================
-//  深色「星月夜」—— 写实银河（星云 + 暗尘 + 密集星野）+ 满月 + 流星
+//  深色「银河夜」—— 写实银河（星云 + 暗尘 + 密集星野）+ 流星
 // ============================================================
 interface Star {
   x: number
@@ -1205,7 +1327,6 @@ const STAR_COLORS = ['#ffffff', '#e8ecff', '#c7d4ff', '#fde8c4', '#b9c8ff']
 const BAND_STAR_COLORS = ['#ffffff', '#eef3ff', '#dbe6ff', '#fff0d6', '#c3d4ff', '#e6dcff']
 const BRIGHT_STAR_COLORS = ['#ffffff', '#e6eeff', '#cfe0ff', '#fff1d8', '#dccdff']
 
-const moon = { x: 0, y: 0, r: 40 }
 
 let darkSky: HTMLCanvasElement | null = null
 let farStars: HTMLCanvasElement | null = null
@@ -1993,7 +2114,7 @@ function buildFarStars() {
   farStars = c
 }
 
-/** 深色动效参数：闪烁近星、流动星云团、顺银河漂流的亮星、流星、星屑与满月位置 */
+/** 深色动效参数：闪烁近星、流动星云团、顺银河漂流的亮星、流星与星屑 */
 function initDarkDynamics() {
   const bs = { x: 0, y: 0, ang: 0, w: 0 }
 
@@ -2072,9 +2193,6 @@ function initDarkDynamics() {
   sparkles = []
   sparkTimer = 0
 
-  moon.x = cssW * 0.78
-  moon.y = cssH * 0.16
-  moon.r = Math.max(32, Math.min(cssW, cssH) * 0.055)
 }
 
 function buildDark() {
@@ -2304,13 +2422,7 @@ function drawDark() {
   x.restore()
   x.globalAlpha = 1
 
-  // 4. 满月（source-over：月盘挡住身后的星点）
-  x.globalCompositeOperation = 'source-over'
-  const breathing = REDUCED ? 1 : 1 + 0.022 * Math.sin(time * 0.5)
-  const ms = moon.r * 4.8 * breathing
-  x.drawImage(getMoonSprite(), moon.x - ms / 2, moon.y - ms / 2, ms, ms)
-
-  // 5. 流星（油画尾迹 + 碎屑）
+  // 4. 流星（油画尾迹 + 碎屑）
   x.globalCompositeOperation = 'lighter'
   x.lineCap = 'round'
   for (const m of meteors) {
@@ -2361,7 +2473,7 @@ function drawDark() {
   }
   x.globalAlpha = 1
 
-  // 6. 星屑 + 光标辉光
+  // 5. 星屑 + 光标辉光
   for (const sp of sparkles) {
     const f = clamp(sp.life / sp.maxLife, 0, 1)
     const s = sp.r * 7
@@ -2484,7 +2596,7 @@ function initCanvas() {
   if (!c) return
   cssW = window.innerWidth
   cssH = window.innerHeight
-  dpr = Math.min(window.devicePixelRatio || 1, 1.75)
+  dpr = Math.min(window.devicePixelRatio || 1, 1.5)
   c.width = Math.round(cssW * dpr)
   c.height = Math.round(cssH * dpr)
   ctx = c.getContext('2d')

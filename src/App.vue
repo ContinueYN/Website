@@ -7,6 +7,9 @@
       :is-dark="isDark"
     />
 
+    <!-- Liquid Glass 折射滤镜定义（隐藏 SVG defs，全站复用） -->
+    <GlassDefs />
+
     <!-- 3D 碎片球开场转场（加载动画结束后、首页内容前）；
          mode=return 时为「回归」流程：About 连点 3 次触发全站故障后，
          满屏马赛克（碎开的页面）反向拼回小球，再点击小球重新进入网站 -->
@@ -65,6 +68,7 @@ import Projects from './components/Projects.vue'
 import Contact from './components/Contact.vue'
 import Footer from './components/Footer.vue'
 import ArtBackground from './components/ArtBackground.vue'
+import GlassDefs from './components/GlassDefs.vue'
 import ClusterIntro from './components/ClusterIntro.vue'
 import GlitchStorm from './components/GlitchStorm.vue'
 import AOS from 'aos'

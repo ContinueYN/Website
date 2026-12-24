@@ -20,7 +20,13 @@
               :key="project.id"
               class="project-card"
             >
-              <div class="card-content" :class="{ 'is-menu-open': openMenuId === project.id }">
+              <component
+                :is="cardComponent"
+                class="card-content"
+                :class="{ 'is-menu-open': openMenuId === project.id, 'is-live-glass': isLiveGlass }"
+                v-bind="cardProps"
+              >
+                <span class="glass-stars" aria-hidden="true"></span>
                 <div class="card-top">
                   <span class="card-index">{{ String(index + 1).padStart(2, '0') }}</span>
                   <span class="card-total">/ {{ String(projects.length).padStart(2, '0') }}</span>
@@ -43,39 +49,48 @@
                 </div>
                 <div class="card-foot" aria-hidden="true"></div>
                 <div class="project-menu" :class="{ 'is-open': openMenuId === project.id }">
-                  <div class="more-panel" :id="`project-more-${project.id}`">
-                    <div class="drawer-body" :aria-hidden="openMenuId !== project.id">
-                      <div class="drawer-head">
-                        <span class="drawer-label">技术栈</span>
-                        <span class="drawer-count">{{ String(project.technologies.length).padStart(2, '0') }}</span>
-                      </div>
-                      <ul class="tech-grid">
-                        <li v-for="(tech, techIndex) in project.technologies" :key="tech" class="tech-item">
-                          <span class="tech-index">{{ String(techIndex + 1).padStart(2, '0') }}</span>
-                          <span class="tech-name">{{ tech }}</span>
-                        </li>
-                      </ul>
-                      <div class="drawer-divider" aria-hidden="true"></div>
-                      <a
-                        :href="project.githubUrl"
-                        class="drawer-github"
-                        :tabindex="openMenuId === project.id ? 0 : -1"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        <span class="github-mark" aria-hidden="true">
-                          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.24-.604-.536-1.529.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.648.353 2.572.11 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
+                  <component
+                    :is="cardComponent"
+                    class="more-panel"
+                    :class="{ 'is-live-glass': isLiveGlass }"
+                    :id="`project-more-${project.id}`"
+                    v-bind="panelProps"
+                  >
+                    <span class="glass-stars" aria-hidden="true"></span>
+                    <div class="drawer-clip">
+                      <div class="drawer-body" :aria-hidden="openMenuId !== project.id">
+                        <div class="drawer-head">
+                          <span class="drawer-label">技术栈</span>
+                          <span class="drawer-count">{{ String(project.technologies.length).padStart(2, '0') }}</span>
+                        </div>
+                        <ul class="tech-grid">
+                          <li v-for="(tech, techIndex) in project.technologies" :key="tech" class="tech-item">
+                            <span class="tech-index">{{ String(techIndex + 1).padStart(2, '0') }}</span>
+                            <span class="tech-name">{{ tech }}</span>
+                          </li>
+                        </ul>
+                        <div class="drawer-divider" aria-hidden="true"></div>
+                        <a
+                          :href="project.githubUrl"
+                          class="drawer-github"
+                          :tabindex="openMenuId === project.id ? 0 : -1"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <span class="github-mark" aria-hidden="true">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                              <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.24-.604-.536-1.529.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.648.353 2.572.11 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
+                            </svg>
+                          </span>
+                          <span class="github-meta">
+                            <span class="github-caption">GITHUB</span>
+                            <span class="github-repo">{{ repoPath(project.githubUrl) }}</span>
+                          </span>
+                          <svg class="drawer-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M7 17L17 7M9 7h8v8"/>
                           </svg>
-                        </span>
-                        <span class="github-meta">
-                          <span class="github-caption">GITHUB</span>
-                          <span class="github-repo">{{ repoPath(project.githubUrl) }}</span>
-                        </span>
-                        <svg class="drawer-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M7 17L17 7M9 7h8v8"/>
-                        </svg>
-                      </a>
+                        </a>
+                      </div>
                     </div>
                     <button
                       class="more-trigger"
@@ -89,10 +104,10 @@
                         <path d="M6 9l6 6 6-6"/>
                       </svg>
                     </button>
-                  </div>
+                  </component>
                 </div>
 
-              </div>
+              </component>
             </div>
           </div>
         </div>
@@ -110,7 +125,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import gsap from 'gsap'
 import ScrollTrigger from 'gsap/ScrollTrigger'
 
@@ -121,15 +136,93 @@ const horizontalTrackRef = ref(null)
 const scrollingTextLeftRef = ref(null)
 const scrollingTextRightRef = ref(null)
 
+// —— 实时液体玻璃卡片 ——
+// 卡片默认走样式表里的 SVG 折射；桌面端挂载后再异步拉取组件库的 GlassCard，
+// 用它的 WebGL 实时重绘替代贴膜式模糊，避免组件库进入首屏关键路径；
+// 移动端与减少动效保持原有轻量玻璃。
+const cardComponent = shallowRef('div')
+const isLiveGlass = computed(() => cardComponent.value !== 'div')
+const liveGlassOptics = {
+  bendDepth: 1,
+  bendCurve: 8,
+  dark: {
+    tint: 0.42,
+    tintColor: '#191545',
+    borderColor: '#c4b5fd',
+    borderAlpha: 0.38,
+    outlineColor: '#7dd3fc',
+    outlineAlpha: 0.12,
+  },
+}
+const cardProps = computed(() =>
+  cardComponent.value === 'div' ? {} : { live: true, tint: 0.26, blur: 5, optics: liveGlassOptics }
+)
+// 抽屉沿用 GlassButton 的清透质感：低染色、薄磨砂，整块面板从胶囊放大时折射同步重算
+const panelGlassOptics = {
+  bendDepth: 1,
+  bendCurve: 8,
+  dark: {
+    tint: 0.22,
+    tintColor: '#1b1648',
+    borderColor: '#c4b5fd',
+    borderAlpha: 0.34,
+    outlineColor: '#7dd3fc',
+    outlineAlpha: 0.12,
+  },
+}
+const panelProps = computed(() =>
+  cardComponent.value === 'div' ? {} : { live: true, tint: 0.08, blur: 3, optics: panelGlassOptics }
+)
+
+let glassCardPromise = null
+let followGlass = null
+let disposed = false
+
+function loadGlassCard() {
+  if (!glassCardPromise) {
+    glassCardPromise = Promise.all([
+      import('@techglint/liquid-glass-vue'),
+      import('@techglint/liquid-glass-vue/style.css'),
+    ]).then(([mod]) => {
+      followGlass = mod.followGlass
+      return mod.GlassCard
+    })
+  }
+  return glassCardPromise
+}
+
+async function syncGlass() {
+  if (disposed) return
+  if (!glassMedia?.matches) {
+    cardComponent.value = 'div'
+    return
+  }
+  const GlassCard = await loadGlassCard()
+  if (!disposed && glassMedia.matches) cardComponent.value = GlassCard
+}
+
+const glassMedia =
+  typeof window !== 'undefined'
+    ? window.matchMedia('(min-width: 769px) and (prefers-reduced-motion: no-preference)')
+    : null
+
+function onGlassMediaChange() {
+  syncGlass()
+}
+
 // 「More」抽屉：同一时间只展开一张卡的子抽屉，点外部或 Esc 收起
 const openMenuId = ref(null)
 
 function toggleMenu(id) {
   openMenuId.value = openMenuId.value === id ? null : id
+  // 面板尺寸由 CSS 过渡驱动，通知引擎逐帧重测玻璃宿主，折射画面与放大动画同帧
+  followGlass?.(horizontalSectionRef.value)
 }
 
 function closeMenu() {
+  if (openMenuId.value === null) return
   openMenuId.value = null
+  followGlass?.(horizontalSectionRef.value)
 }
 
 function onDocPointerDown(e) {
@@ -225,6 +318,11 @@ const projects = ref([
 onMounted(() => {
   window.addEventListener('pointerdown', onDocPointerDown)
   window.addEventListener('keydown', onDocKeydown)
+
+  // 桌面端非减弱动效下，异步升级为实时液体玻璃卡片
+  glassMedia?.addEventListener('change', onGlassMediaChange)
+  syncGlass()
+
   // 连续滚动文字动画 - 向左
   if (scrollingTextLeftRef.value) {
     gsap.to(scrollingTextLeftRef.value, {
@@ -281,8 +379,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('pointerdown', onDocPointerDown)
   window.removeEventListener('keydown', onDocKeydown)
+  glassMedia?.removeEventListener('change', onGlassMediaChange)
   // 离开首页后停止无限滚动动画并解除 pin，否则 tween 会在后台持续运行。
   // 只回收本组件的上下文；mm.revert 同时撤销 pin、触发器与行内样式
   // （此前 ScrollTrigger.getAll().forEach(kill) 会误杀其他组件的触发器）
@@ -410,7 +510,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   isolation: isolate;
 
   /* Liquid Glass：透光冷白渐变 + 斜向镜面光带 + 真实边缘折射 + 多层内阴影 */
@@ -449,27 +549,124 @@ onBeforeUnmount(() => {
   --card-line: rgba(255, 255, 255, 0.11);
 
   background:
-    radial-gradient(130% 115% at 12% 4%, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 38%, rgba(255, 255, 255, 0) 64%),
+    radial-gradient(130% 115% at 12% 4%, rgba(196, 181, 253, 0.2) 0%, rgba(196, 181, 253, 0.06) 38%, rgba(196, 181, 253, 0) 64%),
     linear-gradient(
       118deg,
       rgba(255, 255, 255, 0) 22%,
-      rgba(255, 255, 255, 0.12) 36%,
+      rgba(125, 211, 252, 0.12) 36%,
       rgba(255, 255, 255, 0.02) 47%,
-      rgba(196, 181, 253, 0.08) 59%,
+      rgba(196, 181, 253, 0.1) 59%,
       rgba(255, 255, 255, 0) 74%
     ),
     linear-gradient(
       140deg,
-      rgba(255, 255, 255, 0.13) 0%,
-      rgba(255, 255, 255, 0.03) 48%,
-      rgba(167, 139, 250, 0.1) 100%
+      rgba(27, 23, 72, 0.72) 0%,
+      rgba(17, 14, 48, 0.78) 48%,
+      rgba(42, 27, 90, 0.72) 100%
     );
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.4),
     inset 0 -1px 1px rgba(255, 255, 255, 0.08),
-    inset 0 0 34px rgba(167, 139, 250, 0.1),
+    inset 0 0 34px rgba(125, 211, 252, 0.12),
     0 32px 72px -22px rgba(0, 0, 0, 0.72),
     0 10px 24px -12px rgba(0, 0, 0, 0.36);
+}
+
+/* 实时玻璃宿主必须是纯色底：引擎要读取宿主的背景色作为取样，
+   渐变背景会被判定为不可绘制而退回静态外观；就绪后由组件库接管透明底并绘制玻璃 */
+.card-content.is-live-glass {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.dark .card-content.is-live-glass {
+  --glass-tint: #191545;
+  background: rgba(25, 21, 69, 0.42);
+}
+
+/* 深色玻璃内的流动星空：星云彩晕缓慢游移，星点分两层闪烁漂移 */
+.glass-stars {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 32% 32%, rgba(255, 255, 255, 0.85), transparent 65%),
+    radial-gradient(1.8px 1.8px at 64% 28%, rgba(196, 181, 253, 0.8), transparent 65%),
+    radial-gradient(1.8px 1.8px at 48% 62%, rgba(125, 211, 252, 0.75), transparent 65%),
+    radial-gradient(2px 2px at 74% 74%, rgba(255, 255, 255, 0.7), transparent 65%),
+    radial-gradient(1.6px 1.6px at 26% 74%, rgba(253, 230, 138, 0.7), transparent 65%);
+  background-repeat: no-repeat;
+}
+
+.dark .glass-stars {
+  display: block;
+}
+
+.glass-stars::before,
+.glass-stars::after {
+  content: '';
+  position: absolute;
+  inset: -25%;
+  pointer-events: none;
+}
+
+.glass-stars::before {
+  background:
+    radial-gradient(40% 34% at 20% 26%, rgba(109, 76, 224, 0.4) 0%, rgba(109, 76, 224, 0) 68%),
+    radial-gradient(34% 40% at 82% 18%, rgba(56, 189, 248, 0.3) 0%, rgba(56, 189, 248, 0) 70%),
+    radial-gradient(46% 38% at 64% 84%, rgba(168, 85, 247, 0.34) 0%, rgba(168, 85, 247, 0) 70%),
+    radial-gradient(30% 30% at 8% 86%, rgba(236, 72, 153, 0.22) 0%, rgba(236, 72, 153, 0) 70%);
+  animation: glassNebulaFlow 20s ease-in-out infinite alternate;
+}
+
+.glass-stars::after {
+  background-image:
+    radial-gradient(1.8px 1.8px at 33% 24%, rgba(255, 255, 255, 0.95), transparent 60%),
+    radial-gradient(1.2px 1.2px at 24% 38%, rgba(191, 219, 254, 0.85), transparent 60%),
+    radial-gradient(1.4px 1.4px at 41% 52%, rgba(255, 255, 255, 0.75), transparent 60%),
+    radial-gradient(1px 1px at 36% 68%, rgba(233, 213, 255, 0.85), transparent 60%),
+    radial-gradient(1.6px 1.6px at 52% 28%, rgba(253, 230, 138, 0.8), transparent 60%),
+    radial-gradient(1.1px 1.1px at 58% 44%, rgba(255, 255, 255, 0.8), transparent 60%),
+    radial-gradient(1.3px 1.3px at 64% 62%, rgba(165, 243, 252, 0.85), transparent 60%),
+    radial-gradient(1px 1px at 49% 78%, rgba(255, 255, 255, 0.7), transparent 60%),
+    radial-gradient(1.7px 1.7px at 71% 34%, rgba(255, 255, 255, 0.9), transparent 60%),
+    radial-gradient(1.2px 1.2px at 76% 54%, rgba(233, 213, 255, 0.8), transparent 60%),
+    radial-gradient(1px 1px at 68% 76%, rgba(191, 219, 254, 0.75), transparent 60%),
+    radial-gradient(1.5px 1.5px at 30% 60%, rgba(255, 255, 255, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 44% 36%, rgba(245, 208, 254, 0.8), transparent 60%),
+    radial-gradient(1.1px 1.1px at 56% 70%, rgba(255, 255, 255, 0.7), transparent 60%),
+    radial-gradient(1.4px 1.4px at 22% 50%, rgba(165, 243, 252, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 80% 42%, rgba(255, 255, 255, 0.75), transparent 60%),
+    radial-gradient(1.3px 1.3px at 62% 30%, rgba(253, 230, 138, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 38% 80%, rgba(255, 255, 255, 0.65), transparent 60%),
+    radial-gradient(1.2px 1.2px at 72% 68%, rgba(191, 219, 254, 0.75), transparent 60%),
+    radial-gradient(1.6px 1.6px at 46% 46%, rgba(255, 255, 255, 0.82), transparent 60%),
+    radial-gradient(1px 1px at 26% 28%, rgba(233, 213, 255, 0.7), transparent 60%),
+    radial-gradient(1.1px 1.1px at 82% 78%, rgba(255, 255, 255, 0.65), transparent 60%),
+    radial-gradient(1px 1px at 54% 58%, rgba(255, 255, 255, 0.6), transparent 60%);
+  background-repeat: no-repeat;
+  animation:
+    glassStarDrift 32s ease-in-out infinite alternate,
+    glassStarTwinkle 5.2s ease-in-out infinite alternate;
+}
+
+@keyframes glassNebulaFlow {
+  0% { transform: translate3d(-3%, -2%, 0) rotate(-6deg) scale(1.08); }
+  50% { transform: translate3d(3%, 2%, 0) rotate(4deg) scale(1.16); }
+  100% { transform: translate3d(-1%, 3%, 0) rotate(10deg) scale(1.1); }
+}
+
+@keyframes glassStarDrift {
+  0% { transform: translate3d(-3%, -2%, 0); }
+  100% { transform: translate3d(3%, 2.5%, 0); }
+}
+
+@keyframes glassStarTwinkle {
+  0% { opacity: 0.55; }
+  100% { opacity: 1; }
 }
 
 /* 玻璃切边高光：1px 渐变亮环（遮罩挖空中间，只留边缘） */
@@ -783,6 +980,11 @@ onBeforeUnmount(() => {
 }
 
 /* 抽屉内容：始终位于同一块玻璃内部，展开时从裁切区上方浮现 */
+.drawer-clip {
+  position: relative;
+  z-index: 1;
+}
+
 .drawer-body {
   position: relative;
   z-index: 1;
@@ -883,19 +1085,18 @@ onBeforeUnmount(() => {
 
 .dark .more-panel {
   background:
-    radial-gradient(125% 95% at 10% -8%, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.05) 38%, rgba(255, 255, 255, 0) 64%),
-    radial-gradient(60% 90% at 12% 100%, rgba(196, 181, 253, 0.2), rgba(255, 255, 255, 0) 70%),
+    radial-gradient(125% 95% at 10% -8%, rgba(196, 181, 253, 0.24) 0%, rgba(196, 181, 253, 0.06) 38%, rgba(196, 181, 253, 0) 64%),
+    radial-gradient(60% 90% at 12% 100%, rgba(125, 211, 252, 0.2), rgba(255, 255, 255, 0) 70%),
     linear-gradient(
       152deg,
-      rgba(255, 255, 255, 0.15) 0%,
-      rgba(196, 181, 253, 0.22) 34%,
-      rgba(124, 96, 242, 0.34) 70%,
-      rgba(255, 255, 255, 0.12) 100%
+      rgba(27, 23, 72, 0.72) 0%,
+      rgba(17, 14, 48, 0.78) 48%,
+      rgba(42, 27, 90, 0.72) 100%
     );
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.4),
     inset 0 -1px 1px rgba(255, 255, 255, 0.08),
-    inset 0 0 28px rgba(167, 139, 250, 0.16);
+    inset 0 0 28px rgba(125, 211, 252, 0.14);
 }
 
 .dark .more-panel::before {
@@ -935,6 +1136,89 @@ onBeforeUnmount(() => {
 
 .dark .project-menu:not(.is-open):hover .more-trigger::before {
   border-color: rgba(255, 255, 255, 0.42);
+}
+
+/* 实时玻璃抽屉：面板本身就是按钮——折叠时是胶囊尺寸，点击后整体放大成抽屉面板，
+   同一块玻璃随宿主尺寸变化由引擎重算边缘折射，不再是按钮与面板各画各的 */
+.more-panel.is-live-glass {
+  width: var(--trigger-w);
+  margin-left: var(--trigger-inset);
+  padding: 0 0 var(--trigger-h);
+  border: 0;
+  border-radius: 1.25rem;
+  overflow: hidden;
+  clip-path: none;
+  background: rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  will-change: auto;
+  transition:
+    width 0.56s cubic-bezier(0.22, 0.9, 0.24, 1),
+    margin-left 0.56s cubic-bezier(0.22, 0.9, 0.24, 1),
+    border-radius 0.56s cubic-bezier(0.22, 0.9, 0.24, 1);
+}
+
+.dark .more-panel.is-live-glass {
+  --glass-tint: #1b1648;
+  background: rgba(27, 22, 72, 0.22);
+}
+
+.project-menu.is-open .more-panel.is-live-glass {
+  width: 100%;
+  margin-left: 0;
+  border-radius: var(--panel-radius);
+  clip-path: none;
+}
+
+.more-panel.is-live-glass::before,
+.more-panel.is-live-glass::after {
+  display: none;
+}
+
+.more-panel.is-live-glass .drawer-clip {
+  display: grid;
+  grid-template-rows: 0fr;
+  grid-template-columns: minmax(0, 100%);
+  min-width: 0;
+  transition: grid-template-rows 0.56s cubic-bezier(0.22, 0.9, 0.24, 1);
+}
+
+.project-menu.is-open .more-panel.is-live-glass .drawer-clip {
+  grid-template-rows: 1fr;
+}
+
+.more-panel.is-live-glass .drawer-body {
+  width: calc(400px - 2rem);
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  transition:
+    opacity 0.28s ease,
+    transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1),
+    padding 0.56s cubic-bezier(0.22, 0.9, 0.24, 1);
+}
+
+.project-menu.is-open .more-panel.is-live-glass .drawer-body {
+  padding-top: 1.05rem;
+  padding-bottom: 0.4rem;
+}
+
+.more-panel.is-live-glass .more-trigger {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  margin-left: 0;
+  transition: left 0.56s cubic-bezier(0.22, 0.9, 0.24, 1);
+}
+
+.project-menu.is-open .more-panel.is-live-glass .more-trigger {
+  left: var(--trigger-inset);
+}
+
+.more-panel.is-live-glass .more-trigger::before {
+  display: none;
 }
 
 
@@ -1164,6 +1448,12 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .glass-stars,
+  .glass-stars::before,
+  .glass-stars::after {
+    animation: none;
+  }
+
   .project-menu,
   .more-panel,
   .drawer-body,

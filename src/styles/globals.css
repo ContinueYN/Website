@@ -94,10 +94,10 @@
   --primary-dark: #8b5cf6;
   --primary-light: #c4b5fd;
 
-  /* 联系页液体：深色模式深粉 */
-  --liquid-light: #ff9ec9;
-  --liquid-main: #e0458a;
-  --liquid-dark: #8f1d55;
+  /* 联系页液体：深色模式星空配色（星光蓝白 → 靛蓝紫 → 深空） */
+  --liquid-light: #cfe0ff;
+  --liquid-main: #585ee8;
+  --liquid-dark: #16114a;
 
   --blog-left: #2f2e79;
   --blog-right: #161719;

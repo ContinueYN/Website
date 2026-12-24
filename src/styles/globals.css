@@ -1,7 +1,7 @@
 /* ============================================================
    全局样式与设计令牌 —— 「湖畔昼夜」艺术方向
    浅色=晨曦湖岸（奶油白 → 雾青 → 桃色地平线）
-   深色=星月夜（深蓝夜穹 → 靛紫 → 山脚暖灯村落）
+   深色=银河夜（深蓝夜穹 → 靛紫 → 山脚暖灯村落）
    ============================================================ */
 
 :root {
@@ -68,12 +68,27 @@
   --scrollbar-thumb-hover: rgba(15, 118, 110, 0.85);
   --scrollbar-track: rgba(0, 0, 0, 0.03);
 
-  /* 字体 */
-  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-display: 'Georgia', 'Noto Serif SC', 'Songti SC', 'SimSun', 'Times New Roman', serif;
+  /* 字体：全部走本地系统字体，兼容严格 CSP（不下载、不外链） */
+  --font-body:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', Roboto,
+    'Helvetica Neue', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    'Noto Sans SC', 'Noto Sans CJK SC', Arial, sans-serif;
+  --font-display:
+    'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, 'Charter', Georgia, 'Noto Serif SC',
+    'Source Han Serif SC', 'Songti SC', 'STZhongsong', 'STSong', 'SimSun', 'Times New Roman', serif;
+  /* 中文三级字族（全部走本地系统字体，兼容严格 CSP）：书法体 / 宋体正文 / 现代无衬线 */
+  --font-calligraphy: 'STKaiti', 'Kaiti SC', 'KaiTi', 'FangSong', 'STFangsong', 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  --font-serif-body: 'Iowan Old Style', Georgia, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', serif;
+  --font-ui:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', Roboto,
+    'Helvetica Neue', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei',
+    'Noto Sans SC', 'Noto Sans CJK SC', Arial, sans-serif;
+  --font-mono:
+    ui-monospace, 'SF Mono', 'Cascadia Mono', 'Cascadia Code', Consolas, 'Liberation Mono', Menlo,
+    'Noto Sans Mono', monospace;
 }
 
-/* 深色模式 —— 星月夜 */
+/* 深色模式 —— 银河夜 */
 .dark {
   --primary-color: #a78bfa;
   --primary-dark: #8b5cf6;
@@ -149,12 +164,36 @@ html {
 
 body {
   font-family: var(--font-body);
-  line-height: 1.6;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.65;
+  letter-spacing: 0.005em;
+  text-align: left;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   color: var(--text-primary);
   background: var(--bg-primary);
   transition: all 0.3s ease;
   min-height: 100vh;
   overflow-x: hidden;
+}
+
+/* 标题统一走衬线字族：紧凑行高 + 平衡换行，正文默认左对齐 */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--font-display);
+  line-height: 1.18;
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
 }
 
 ::selection {
@@ -248,9 +287,9 @@ body {
 }
 
 .btn-outline {
-  background: transparent;
-  border: 1.5px solid var(--primary-color);
-  color: var(--primary-color);
+  background: rgba(255, 255, 255, 0.3);
+  border: 1.5px solid var(--primary-dark);
+  color: var(--primary-dark);
   box-shadow: none;
 }
 
@@ -259,6 +298,13 @@ body {
   color: #fff;
   box-shadow: 0 8px 30px var(--shadow-glow);
   transform: translateY(-3px);
+}
+
+/* 深色模式：亮紫描边 + 近白文字，避免紫字紫底看不清 */
+.dark .btn-outline {
+  background: rgba(196, 181, 253, 0.16);
+  border-color: #c4b5fd;
+  color: #f3f0ff;
 }
 
 .dark .btn-outline:hover {

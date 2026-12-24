@@ -291,8 +291,6 @@ const initLiquids = () => {
     columns: 56,
     fill: 0.3,
     couple: 4200,
-    bubbles: 8,
-    bubbleSize: [2, 5],
     alpha: 0.92,
     wallClimb: 3,
     ambient: 3.6,
@@ -309,8 +307,6 @@ const initLiquids = () => {
       columns: 18,
       fill: 0.52,
       couple: 1500,
-      bubbles: 2,
-      bubbleSize: [1.2, 2.6],
       wallClimb: 1.6,
       idle: 0.5,
       ambient: 1.6,
@@ -1097,8 +1093,17 @@ const submitAction = async () => {
   resize: none;
 }
 
+/* 占位文字叠在流动液面上，需比正文略亮一档并加重字重，避免被高光吞掉 */
 .morph-input::placeholder {
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  font-weight: 500;
+  opacity: 1;
+  -webkit-text-fill-color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+}
+
+.dark .morph-input::placeholder {
+  color: rgba(244, 245, 252, 0.78);
+  -webkit-text-fill-color: rgba(244, 245, 252, 0.78);
 }
 
 /* ============ 发送按钮：液态玻璃（GlassActionButton） ============ */

@@ -779,65 +779,150 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 2.6rem 2rem 2rem;
+  padding: 1.3rem 1.35rem 1.15rem;
 }
 
+/* 三级字体层级：
+   ① 标题 —— 书法体（STKaiti/KaiTi），大字距、渐变鎏金
+   ② 副题 —— 现代无衬线，中字重、宽字距，主色点睛
+   ③ 正文 —— 宋体，舒展行高 + 书法体首字下沉，适合长文阅读 */
+
 .back-title {
-  font-size: 1.9rem;
-  font-weight: 900;
+  font-family: var(--font-calligraphy);
+  font-size: 2.4rem;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+  text-align: center;
   background: var(--gradient-primary);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 0 1.2rem rgba(167, 254, 215, 0.45));
-  margin-bottom: 0.4rem;
+  filter: drop-shadow(0 0 0.9rem rgba(20, 184, 166, 0.32));
+  margin-bottom: 0.15rem;
 }
 
 .back-desc {
-  font-size: 0.95rem;
-  line-height: 1.6;
-  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.55;
+  letter-spacing: 0.11em;
+  color: var(--primary-dark);
   text-align: center;
-  margin-bottom: 0.9rem;
+  padding: 0 0.25rem;
+  margin-bottom: 0.5rem;
 }
 
 .back-tags {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 0.45rem;
-  margin-bottom: 0.8rem;
+  gap: 0.32rem;
+  margin-bottom: 0.6rem;
 }
 
 .back-tag {
-  padding: 0.28rem 0.75rem;
-  font-size: 0.75rem;
+  padding: 0.2rem 0.62rem;
+  font-family: var(--font-ui);
+  font-size: 0.66rem;
   font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
   color: var(--primary-dark);
-  background: rgba(167, 254, 215, 0.14);
-  border: 1px solid var(--primary-color);
+  background: rgba(20, 184, 166, 0.1);
+  border: 1px solid rgba(20, 184, 166, 0.36);
   border-radius: 2rem;
-  box-shadow: 0 0 8px rgba(167, 254, 215, 0.25);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 0 8px rgba(20, 184, 166, 0.14);
   white-space: nowrap;
 }
 
 .back-divider {
-  width: 82%;
+  position: relative;
+  width: 78%;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--primary-color), transparent);
-  margin-bottom: 0.8rem;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--primary-color) 28%,
+    transparent 46%,
+    transparent 54%,
+    var(--primary-color) 72%,
+    transparent 100%
+  );
+  margin-bottom: 0.55rem;
+}
+
+.back-divider::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: var(--primary-color);
+  box-shadow: 0 0 8px rgba(20, 184, 166, 0.5);
 }
 
 .back-details {
-  font-size: 0.82rem;
-  line-height: 1.95;
+  font-family: var(--font-serif-body);
+  font-size: 0.89rem;
+  font-weight: 400;
+  line-height: 1.78;
+  letter-spacing: 0.025em;
   color: var(--text-secondary);
   text-align: justify;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 0.2rem;
+  padding: 0 0.1rem;
   scrollbar-width: none;
+}
+
+.back-details::-webkit-scrollbar {
+  display: none;
+}
+
+/* 首字下沉：书法体大字，主色点题 */
+.back-details::first-letter {
+  font-family: var(--font-calligraphy);
+  font-size: 2.5em;
+  font-weight: 700;
+  line-height: 0.9;
+  float: left;
+  margin: 0.08em 0.14em 0 0;
+  color: var(--primary-dark);
+  text-shadow: 0 2px 10px rgba(20, 184, 166, 0.22);
+}
+
+.dark .back-title {
+  filter: drop-shadow(0 0 0.9rem rgba(167, 139, 250, 0.45));
+}
+
+.dark .back-desc {
+  color: var(--primary-light);
+}
+
+.dark .back-tag {
+  color: var(--primary-light);
+  background: rgba(167, 139, 250, 0.14);
+  border-color: rgba(196, 181, 253, 0.4);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 10px rgba(167, 139, 250, 0.2);
+}
+
+.dark .back-divider::after {
+  box-shadow: 0 0 10px rgba(167, 139, 250, 0.55);
+}
+
+.dark .back-details::first-letter {
+  color: var(--primary-light);
+  text-shadow: 0 2px 12px rgba(167, 139, 250, 0.4);
 }
 
 .poker .card-content {
@@ -1009,38 +1094,44 @@ onBeforeUnmount(() => {
   }
 
   /* 小屏牌面宽 40vw：牌背文字按牌宽等比缩放
-    （桌面 rem 值以 20rem 牌宽标定，比例一一对应） */
+    （桌面 rem 值以 20rem 牌宽标定，比例一一对应：1rem ≈ 2vw） */
   .card-back {
-    padding: 5vw 4vw 4vw;
+    padding: 2.6vw 2.7vw 2.3vw;
   }
 
   .back-title {
-    font-size: 3.7vw;
-    margin-bottom: 1.2vw;
+    font-size: 4.8vw;
+    margin-bottom: 0.3vw;
   }
 
   .back-desc {
-    font-size: 1.85vw;
-    margin-bottom: 2.2vw;
+    font-size: 1.8vw;
+    margin-bottom: 1vw;
   }
 
   .back-tags {
-    gap: 1vw;
-    margin-bottom: 2.2vw;
+    gap: 0.64vw;
+    margin-bottom: 1.2vw;
   }
 
   .back-tag {
-    font-size: 1.5vw;
-    padding: 0.6vw 1.6vw;
+    font-size: 1.32vw;
+    padding: 0.4vw 1.24vw;
   }
 
   .back-divider {
-    margin-bottom: 2.2vw;
+    width: 78%;
+    margin-bottom: 1.1vw;
+  }
+
+  .back-divider::after {
+    width: 1vw;
+    height: 1vw;
   }
 
   .back-details {
-    font-size: 1.6vw;
-    line-height: 2;
+    font-size: 1.78vw;
+    line-height: 1.78;
   }
 }
 </style>

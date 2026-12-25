@@ -1534,13 +1534,24 @@ onBeforeUnmount(() => {
   pointer-events: none;
   background: radial-gradient(
     ellipse at 50% 50%,
+    rgba(255, 244, 250, 0.38) 0%,
+    rgba(255, 212, 232, 0.24) 34%,
+    rgba(255, 188, 218, 0.12) 52%,
+    transparent 70%
+  );
+  mix-blend-mode: normal;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.dark .merge-aura {
+  background: radial-gradient(
+    ellipse at 50% 50%,
     rgba(208, 198, 255, 0.34),
     rgba(152, 132, 255, 0.14) 42%,
     transparent 70%
   );
   mix-blend-mode: screen;
-  opacity: 0;
-  transition: opacity 0.4s ease;
 }
 
 .merge-trigger.is-ready:hover + .merge-aura,

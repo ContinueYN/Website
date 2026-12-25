@@ -37,7 +37,7 @@ export interface LiquidOptions {
   alpha?: number
   /** 壁面爬升（px）：液体在容器壁上略微上扬 */
   wallClimb?: number
-  /** 平时自发的轻微涟漪强度（0 = 静止时完全不动） */
+  /** 平时自发的轻微涟漪强度（0 = 静止时完全不动），越小间隔越久 */
   idle?: number
   /** 常态微波的幅度（px）：让液面永远有轻微起伏，0 = 静止时完全平 */
   ambient?: number
@@ -366,6 +366,7 @@ export class Liquid {
   private ballistic = false // true = 液面只受重力（自由落体）
   private rings: Ring[] = [] // 正在扩散的冲击波圈
   private idleTimer = 1
+  private hotTimer = 0 // 交互余波时长（秒）：期间全速推进并逐帧重绘
   private time = 0
   private isStatic = false
   private themeAlpha = 1
@@ -516,7 +517,10 @@ export class Liquid {
       this.ballistic = false
       this.liftPx = 0
       this.holdTimer = 0
+      this.hotTimer = 0
+      return
     }
+    if (Math.abs(this.levelY - this.targetY) > 1) this.hotTimer = Math.max(this.hotTimer, 1.8)
   }
 
   /** 关闭动态：液面定格成一条轻微起伏的曲线（prefers-reduced-motion） */
@@ -526,6 +530,7 @@ export class Liquid {
     this.ballistic = false
     this.liftPx = 0
     this.holdTimer = 0
+    this.hotTimer = 0
     if (!on) return
     this.vel.fill(0)
     for (let i = 0; i < this.n; i++) {
@@ -536,8 +541,9 @@ export class Liquid {
   }
 
   /** 在 x（0~1）处按一下：给附近水柱一个向下的初速度，波会向两侧传开 */
-  plunge(x: number, strength: number) {
+  plunge(x: number, strength: number, hot = true) {
     if (this.isStatic) return
+    if (hot) this.hotTimer = Math.max(this.hotTimer, 2.4)
     const { n, vel } = this
     const sigma = Math.max(1.2, n * 0.07)
     for (let i = 0; i < n; i++) {
@@ -547,8 +553,9 @@ export class Liquid {
   }
 
   /** 整体晃荡：按一阶模态（cos）给速度，液面先倾斜再回来荡几次 */
-  slosh(strength: number) {
+  slosh(strength: number, hot = true) {
     if (this.isStatic) return
+    if (hot) this.hotTimer = Math.max(this.hotTimer, 2.4)
     const { n, vel } = this
     for (let i = 0; i < n; i++) {
       vel[i] = vel[i]! + strength * Math.cos((i / (n - 1)) * Math.PI)
@@ -566,6 +573,7 @@ export class Liquid {
     opts: { lift?: number; hold?: number; y?: number; rings?: number } = {}
   ) {
     if (this.isStatic) return
+    this.hotTimer = Math.max(this.hotTimer, 2.8)
     const cx = x * this.w // 震源允许落在容器外（波从外面扫进来）
     const cy = opts.y ?? this.surfaceAt(x)
     // 震源到容器四角的最远距离：波要跑这么远才把容器扫完
@@ -614,6 +622,19 @@ export class Liquid {
     const a = this.hgt[i]!
     const b = this.hgt[i + 1]!
     return this.levelY + a + (b - a) * (f - i)
+  }
+
+  /** 交互余波是否还在：期间全速推进并逐帧重绘；平时只保留慢速常驻微动 */
+  isActive(): boolean {
+    if (this.isStatic || !this.w) return false
+    if (this.hotTimer > 0 || this.rings.length || this.ballistic || this.holdTimer > 0) return true
+    if (Math.abs(this.levelY - this.targetY) > 0.1 || Math.abs(this.levelVel) > 0.5) return true
+    const waveLimit = Math.max(2.8, this.o.ambient * 2.4)
+    const velLimit = waveLimit * 12
+    for (let i = 0; i < this.n; i++) {
+      if (Math.abs(this.hgt[i]!) > waveLimit || Math.abs(this.vel[i]!) > velLimit) return true
+    }
+    return false
   }
 
   step(dt: number) {
@@ -694,6 +715,8 @@ export class Liquid {
       }
     }
 
+    if (this.hotTimer > 0) this.hotTimer = Math.max(0, this.hotTimer - span)
+
     // 震开后的保持时间到点：放开液面，让它自由落体
     if (this.holdTimer > 0) {
       this.holdTimer -= span
@@ -705,12 +728,12 @@ export class Liquid {
       }
     }
 
-    // 平时偶尔起一点涟漪
+    // 平时偶尔起一点涟漪：idle 越小，间隔越长、越轻，且不算交互余波
     if (this.o.idle > 0) {
       this.idleTimer -= span
       if (this.idleTimer <= 0) {
-        this.plunge(0.08 + Math.random() * 0.84, (60 + Math.random() * 80) * this.o.idle)
-        this.idleTimer = 1.8 + Math.random() * 2.8
+        this.plunge(0.08 + Math.random() * 0.84, (60 + Math.random() * 80) * this.o.idle, false)
+        this.idleTimer = (1.8 + Math.random() * 2.8) / Math.max(0.25, Math.sqrt(this.o.idle))
       }
     }
   }

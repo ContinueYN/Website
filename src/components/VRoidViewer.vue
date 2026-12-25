@@ -22,7 +22,6 @@
       <div v-if="caption" class="action-caption" aria-live="polite">{{ caption }}</div>
     </transition>
 
-    <div v-if="!loading && !error" class="drag-hint" aria-hidden="true">点我互动 · 拖拽旋转</div>
 
     <!-- 动作转盘：五片半透明磨砂玻璃扇区 -->
     <div class="wheel-layer" :class="{ open: wheelOpen }" :aria-hidden="!wheelOpen">
@@ -1337,28 +1336,6 @@ function removeDebugApi() {
 @keyframes spin { to { transform: rotate(360deg); } }
 .error-message { font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem; }
 
-/* ===== 悬停提示 ===== */
-.drag-hint {
-  position: absolute;
-  top: 8px;
-  left: 50%;
-  transform: translateX(-50%) translateY(-4px);
-  background: rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(6px);
-  color: rgba(255, 255, 255, 0.88);
-  padding: 4px 14px;
-  border-radius: 20px;
-  font-size: 0.72rem;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.35s ease, transform 0.35s ease;
-  z-index: 5;
-  white-space: nowrap;
-}
-.vroid-viewer.is-ready:hover .drag-hint { opacity: 1; transform: translateX(-50%) translateY(0); }
-.vroid-viewer.wheel-open .drag-hint,
-.vroid-viewer.has-caption .drag-hint { opacity: 0; transform: translateX(-50%) translateY(-4px); }
-
 /* ===== 动作气泡 ===== */
 .action-caption {
   position: absolute;
@@ -1589,7 +1566,6 @@ function removeDebugApi() {
 
 @media (max-width: 768px) {
   .vroid-viewer { width: 220px; height: 260px; --ws: 0.80; }
-  .drag-hint { font-size: 0.68rem; padding: 3px 10px; }
   .action-caption { font-size: 0.72rem; padding: 4px 11px; bottom: 6px; }
 }
 @media (max-width: 480px) {

@@ -18,6 +18,11 @@
         @click="drawCard(index)"
       >
         <div class="card-face card-front">
+          <span
+            class="suit-corner suit-corner--front"
+            :class="card.suitRed ? 'suit-corner--red' : 'suit-corner--black'"
+            aria-hidden="true"
+          >{{ card.suit }}</span>
           <div class="card-content">
             <div class="vertical-text">
               <span>{{ card.text.charAt(0) }}</span>
@@ -26,6 +31,11 @@
           </div>
         </div>
         <div class="card-face card-back">
+          <span
+            class="suit-corner suit-corner--back"
+            :class="card.suitRed ? 'suit-corner--red' : 'suit-corner--black'"
+            aria-hidden="true"
+          >{{ card.suit }}</span>
           <h3 class="back-title">{{ card.title }}</h3>
           <p class="back-desc">{{ card.description }}</p>
           <div class="back-tags">
@@ -99,6 +109,8 @@ const cards = ref([
   {
     text: '雅好',
     title: '雅好',
+    suit: '♥',
+    suitRed: true,
     description: '敲键之暇，寄兴所好',
     tags: ['动漫游艺', '丝竹之乐', '格物新器'],
     details: '敲键之暇，吾常寓目于动漫游艺之境：剧之演出、戏之交互，每启吾设计之妙悟；一入丝竹，万虑俱消，首页之曲，即出吾之私藏。至若新出之 AI 利器、开源之奇物，必先试为快——盖好玩之物，多多益善，从不嫌多。'
@@ -106,6 +118,8 @@ const cards = ref([
   {
     text: '秉性',
     title: '秉性',
+    suit: '♠',
+    suitRed: false,
     description: '好奇为引，然诺为骨，兼有求全之癖',
     tags: ['好奇若渴', '秋毫必察', '一诺千金'],
     details: '吾以「余诺」为号——「余」者，吾也；「诺」者，言也；合而为一，即「吾之诺言」。故平生最重然诺：凡有所诺，必力践之，此吾最珍之德也。遇未闻之物，奇心辄动，新技在前，必亲手一验而后快；行事则秋毫必察，为一像素之偏、一过渡之涩，屡改不厌。胸中常乐，纵代码生虫，亦安然入梦。'
@@ -113,6 +127,8 @@ const cards = ref([
   {
     text: '历练',
     title: '历练',
+    suit: '♣',
+    suitRed: false,
     description: '始于「Hello World」一行，臻于 AI 全栈之境',
     tags: ['无师自通', '躬行实践', '与 AI 偕行'],
     details: '吾之起点，纯出自学：自「Hello World」一行始，赖文档、开源之社与亲手所营之项目，寸积铢累，乃有所成。使吾真正蜕变者，乃化虚想为完器之功——需求、设计、开发、部署，环环皆曾踬踣，步步亦皆有所得。今吾专志于 AI 原生之道，以新法构筑应用。所营何物，请移步下方 Projects，一探究竟。'
@@ -120,6 +136,8 @@ const cards = ref([
   {
     text: '吾道',
     title: '吾道',
+    suit: '♦',
+    suitRed: true,
     description: '尽人事于当下，听天命于将来',
     tags: ['承因果', '尽人事', '顺天命'],
     details: '顶牌三语，即吾座右之铭也。承因果者，种何因、结何果，所写每行代码、所下每次抉择，俱自有数；尽人事者，凡事竭尽全力，不使留「本可以」之憾；顺天命者，成败荣辱，付诸时日。信因果者，其行事也必敬。'
@@ -127,6 +145,8 @@ const cards = ref([
   {
     text: '远志',
     title: '远志',
+    suit: '♠',
+    suitRed: false,
     description: '日就月将，作有温度之数字之作',
     tags: ['深耕不辍', '回馈开源', '薪火相传'],
     details: '近者，愿于 AI 应用之道愈掘愈深，与更具挑战之役，每成一作，必打磨至吾心悦诚服；远者，愿以代码回馈开源之社，录平生所踣之坑，编次分享，俾后来者少行弯路。夫成长无捷径，然所行步步，皆作数也。'
@@ -934,6 +954,48 @@ onBeforeUnmount(() => {
   padding-left: 3rem;
 }
 
+/* 扑克花色角标：牌面左上角；牌背整体预旋转 180°，翻面后 DOM 右上角即视觉右上角 */
+.suit-corner {
+  position: absolute;
+  top: 1.05rem;
+  z-index: 2;
+  font-family: 'Segoe UI Symbol', 'Apple Symbols', 'Noto Sans Symbols 2', serif;
+  font-size: 1.65rem;
+  line-height: 1;
+  color: var(--suit-color);
+  text-shadow: 0 0 12px var(--suit-glow);
+  pointer-events: none;
+  user-select: none;
+}
+
+.suit-corner--front {
+  left: 1.2rem;
+}
+
+.suit-corner--back {
+  right: 1.2rem;
+}
+
+.suit-corner--red {
+  --suit-color: #c23b4b;
+  --suit-glow: rgba(194, 59, 75, 0.28);
+}
+
+.suit-corner--black {
+  --suit-color: #1b2733;
+  --suit-glow: rgba(27, 39, 51, 0.22);
+}
+
+.dark .suit-corner--red {
+  --suit-color: #ff8794;
+  --suit-glow: rgba(255, 135, 148, 0.4);
+}
+
+.dark .suit-corner--black {
+  --suit-color: #ece8ff;
+  --suit-glow: rgba(236, 232, 255, 0.32);
+}
+
 .poker .vertical-text {
   display: flex;
   flex-direction: column;
@@ -1068,6 +1130,19 @@ onBeforeUnmount(() => {
   
   .poker .vertical-text span {
     font-size: 15vw;
+  }
+
+  .suit-corner {
+    top: 2.1vw;
+    font-size: 3.3vw;
+  }
+
+  .suit-corner--front {
+    left: 2.4vw;
+  }
+
+  .suit-corner--back {
+    right: 2.4vw;
   }
 
   .mount {

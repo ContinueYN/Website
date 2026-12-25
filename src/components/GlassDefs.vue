@@ -145,6 +145,13 @@ onMounted(() => {
       scale: 38,
       radius: 0.12,
       band: 0.16
+    },
+    {
+      name: 'round',
+      href: buildDisplacementMap(120, 120, 1, 0.5, 0.2),
+      scale: 42,
+      radius: 0.5,
+      band: 0.2
     }
   ]
 })

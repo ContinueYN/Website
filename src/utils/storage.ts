@@ -28,13 +28,5 @@ export const storage = {
    */
   set<T>(key: string, value: T): void {
     localStorage.setItem(key, JSON.stringify(value))
-  },
-
-  /**
-   * 从 localStorage 删除值
-   * @param key - 存储键
-   */
-  remove(key: string): void {
-    localStorage.removeItem(key)
   }
 }

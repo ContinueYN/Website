@@ -15,18 +15,6 @@
   --liquid-main: #8dcbff;
   --liquid-dark: #4d93df;
 
-  /* 博客左右颜色 */
-  --blog-left: #faf8e9;
-  --blog-right: #bde9e8;
-
-  /* 辅助色 */
-  --secondary-color: #64748b;
-  --secondary-light: #94a3b8;
-
-  /* 强调色：晨曦鎏金 */
-  --accent-color: #f59e0b;
-  --accent-light: #fcd34d;
-
   /* 文字色 */
   --text-primary: #23303c;
   --text-secondary: #5c6b77;
@@ -35,7 +23,6 @@
 
   /* 背景渐变：晨光（自上而下 = 天空 → 湖面） */
   --bg-primary: linear-gradient(180deg, #fdf9f0 0%, #e9f4f2 55%, #ffe9d6 100%);
-  --bg-secondary: linear-gradient(180deg, #ffffff 0%, #f0f8f6 50%, #fdf3df 100%);
   --bg-card: rgba(255, 255, 255, 0.68);
 
   --about-card: linear-gradient(160deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.5) 45%, rgba(255, 255, 255, 0.56) 100%);
@@ -43,7 +30,6 @@
   /* 玻璃拟态 */
   --glass-bg: rgba(255, 255, 255, 0.5);
   --glass-border: rgba(255, 255, 255, 0.6);
-  --glass-blur: blur(18px);
 
   /* 边框与阴影 */
   --border-color: rgba(23, 34, 44, 0.08);
@@ -53,20 +39,6 @@
 
   /* 渐变：晨曦 → 鎏金 */
   --gradient-primary: linear-gradient(120deg, #0e9f8e 0%, #22c3a6 45%, #f6b93b 100%);
-  --gradient-accent: radial-gradient(circle, #fcd34d 0%, #f59e0b 100%);
-  --gradient-mesh:
-    radial-gradient(at 0% 0%, rgba(20, 184, 166, 0.1) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(245, 158, 11, 0.08) 0px, transparent 50%),
-    radial-gradient(at 100% 100%, rgba(20, 184, 166, 0.08) 0px, transparent 50%),
-    radial-gradient(at 0% 100%, rgba(245, 158, 11, 0.05) 0px, transparent 50%);
-
-  /* 博客卡片 */
-  --blog-card-bg: rgba(0, 0, 0, 0.15);
-
-  /* 滚动条 */
-  --scrollbar-thumb: rgba(20, 184, 166, 0.55);
-  --scrollbar-thumb-hover: rgba(15, 118, 110, 0.85);
-  --scrollbar-track: rgba(0, 0, 0, 0.03);
 
   /* 字体：全部走本地系统字体，兼容严格 CSP（不下载、不外链） */
   --font-body:
@@ -99,15 +71,6 @@
   --liquid-main: #585ee8;
   --liquid-dark: #16114a;
 
-  --blog-left: #2f2e79;
-  --blog-right: #161719;
-
-  --secondary-color: #94a3b8;
-  --secondary-light: #cbd5e1;
-
-  --accent-color: #fbbf24;
-  --accent-light: #fcd34d;
-
   --text-primary: #e8ebf7;
   --text-secondary: #a9b1d2;
   --text-muted: #7d86ac;
@@ -115,7 +78,6 @@
 
   /* 夜空：深蓝 → 靛紫 */
   --bg-primary: linear-gradient(180deg, #0a0f26 0%, #141a3c 60%, #241f52 100%);
-  --bg-secondary: linear-gradient(180deg, #0f1530 0%, #1b2147 55%, #2e2760 100%);
   --bg-card: rgba(18, 23, 52, 0.66);
 
   --about-card: linear-gradient(160deg, rgba(20, 26, 58, 0.62) 0%, rgba(28, 34, 74, 0.5) 50%, rgba(50, 43, 104, 0.56) 100%);
@@ -130,16 +92,6 @@
 
   /* 渐变：紫罗兰 → 鎏金（梵高的夜空） */
   --gradient-primary: linear-gradient(120deg, #8b5cf6 0%, #a78bfa 45%, #fbbf24 100%);
-  --gradient-accent: radial-gradient(circle, #a78bfa 0%, #7c3aed 100%);
-  --gradient-mesh:
-    radial-gradient(at 0% 0%, rgba(139, 92, 246, 0.15) 0px, transparent 50%),
-    radial-gradient(at 100% 0%, rgba(251, 191, 36, 0.1) 0px, transparent 50%),
-    radial-gradient(at 100% 100%, rgba(139, 92, 246, 0.1) 0px, transparent 50%),
-    radial-gradient(at 0% 100%, rgba(251, 191, 36, 0.08) 0px, transparent 50%);
-
-  --scrollbar-thumb: rgba(167, 139, 250, 0.55);
-  --scrollbar-thumb-hover: rgba(139, 92, 246, 0.85);
-  --scrollbar-track: rgba(255, 255, 255, 0.04);
 }
 
 html {
@@ -217,32 +169,6 @@ p {
    通用艺术组件
    ============================================================ */
 
-/* 渐变文字 */
-.text-gradient {
-  background: var(--gradient-primary);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-/* 区块标题：衬线大字 + 渐变 */
-.section-title {
-  font-family: var(--font-display);
-  font-size: clamp(2.4rem, 5vw, 3.4rem);
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  color: var(--text-main);
-  position: relative;
-  text-align: center;
-}
-
-.section-title.gradient {
-  background: var(--gradient-primary);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
 /* 玻璃卡片 */
 .glass-card {
   background: var(--bg-card);
@@ -284,32 +210,6 @@ p {
 
 .dark .btn:hover {
   box-shadow: 0 12px 36px rgba(139, 92, 246, 0.5);
-}
-
-.btn-outline {
-  background: rgba(255, 255, 255, 0.3);
-  border: 1.5px solid var(--primary-dark);
-  color: var(--primary-dark);
-  box-shadow: none;
-}
-
-.btn-outline:hover {
-  background: var(--primary-color);
-  color: #fff;
-  box-shadow: 0 8px 30px var(--shadow-glow);
-  transform: translateY(-3px);
-}
-
-/* 深色模式：亮紫描边 + 近白文字，避免紫字紫底看不清 */
-.dark .btn-outline {
-  background: rgba(196, 181, 253, 0.16);
-  border-color: #c4b5fd;
-  color: #f3f0ff;
-}
-
-.dark .btn-outline:hover {
-  background: var(--primary-color);
-  color: #12162e;
 }
 
 /* 动画 */
@@ -386,64 +286,29 @@ p {
 }
 
 /* ============================================================
-   指针系统 —— 与「湖畔昼夜」同一套语言的定制光标
-   浅色 = 晨光青碧（白瓷箭头 + 青脊线 + 鎏金珠）
-   深色 = 星夜紫金（靛蓝箭头 + 紫脊线 + 金珠）
-   · default  白瓷笔尖箭头
-   · pointer  箭头 + 鎏金珠与一圈青色涟弧（点击处荡开）
-   · text     青墨工字笔杆 + 金点（选字 caret 位）
-   · grab     水珠 + 向上挑起的金箭（托起 / 可拖）
-   · grabbing 实心水珠 + 向下压的金箭（按住 / 拖动中）
-   · progress 箭头 + 青色旋涡（路由切换等加载态，main.ts 切换）
-   · not-allowed 箭头 + 朱砂禁示章
-   不支持 SVG 指针的浏览器自动回退系统光标。
+   指针系统 —— 鼠标样式包接管
+   浅色 = 液态琉璃（浅蓝浅粉）；深色 = 星辰银河
+   · default / pointer / text / grab / grabbing / not-allowed
+   · progress 路由切换加载态借用 wait 光标（main.ts 切换）
    ============================================================ */
 :root {
-  --cursor-default:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffffff'/%3E%3Cstop offset='1' stop-color='%23c9f2ec'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M6 2.5L6 22.8C6 23.7 7.1 24.2 7.7 23.5L11.6 19.3L14.4 26.3C14.7 27 15.5 27.4 16.2 27.1L17.6 26.5C18.3 26.2 18.6 25.4 18.3 24.7L15.5 17.9L21.3 17.9C22.2 17.9 22.6 16.8 22 16.2L7.7 1.9C7.1 1.3 6 1.8 6 2.5Z' fill='url(%23g)' stroke='%2317323a' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M8.3 5.8L8.3 17' fill='none' stroke='%2314b8a6' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") 6 3,
-    default;
-  --cursor-pointer:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffffff'/%3E%3Cstop offset='1' stop-color='%23c9f2ec'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M6 2.5L6 22.8C6 23.7 7.1 24.2 7.7 23.5L11.6 19.3L14.4 26.3C14.7 27 15.5 27.4 16.2 27.1L17.6 26.5C18.3 26.2 18.6 25.4 18.3 24.7L15.5 17.9L21.3 17.9C22.2 17.9 22.6 16.8 22 16.2L7.7 1.9C7.1 1.3 6 1.8 6 2.5Z' fill='url(%23g)' stroke='%2317323a' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M8.3 5.8L8.3 17' fill='none' stroke='%2314b8a6' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='25' cy='24.6' r='3' fill='%23f6b93b' stroke='%2317323a' stroke-width='1.2'/%3E%3Cpath d='M19.9 24.8a5.5 5.5 0 0 1 10.2 0' fill='none' stroke='%2314b8a6' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") 6 3,
-    pointer;
-  --cursor-text:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M10.5 5.5H21.5M16 5.5V26.5M10.5 26.5H21.5' fill='none' stroke='%2317323a' stroke-width='3.6' stroke-linecap='round'/%3E%3Cpath d='M10.5 5.5H21.5M16 5.5V26.5M10.5 26.5H21.5' fill='none' stroke='%2314b8a6' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='1.8' fill='%23f6b93b'/%3E%3C/svg%3E") 16 16,
-    text;
-  --cursor-grab:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='18.5' r='7.4' fill='%23ffffff' stroke='%2317323a' stroke-width='1.7'/%3E%3Cpath d='M16 14.2c2.1 2.5 3.1 3.9 3.1 5.2a3.1 3.1 0 1 1-6.2 0c0-1.3 1-2.7 3.1-5.2z' fill='%2314b8a6'/%3E%3Cpath d='M11.6 7.6L16 3.4L20.4 7.6' fill='none' stroke='%23f6b93b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 16 18,
-    grab;
-  --cursor-grabbing:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='18.5' r='6.4' fill='%2314b8a6' stroke='%2317323a' stroke-width='1.7'/%3E%3Cpath d='M16 14.8c1.8 2.2 2.7 3.4 2.7 4.5a2.7 2.7 0 1 1-5.4 0c0-1.1.9-2.3 2.7-4.5z' fill='%23ffffff' opacity='.92'/%3E%3Cpath d='M11.6 4.6L16 8.8L20.4 4.6' fill='none' stroke='%23f6b93b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 16 18,
-    grabbing;
-  --cursor-progress:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffffff'/%3E%3Cstop offset='1' stop-color='%23c9f2ec'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M6 2.5L6 22.8C6 23.7 7.1 24.2 7.7 23.5L11.6 19.3L14.4 26.3C14.7 27 15.5 27.4 16.2 27.1L17.6 26.5C18.3 26.2 18.6 25.4 18.3 24.7L15.5 17.9L21.3 17.9C22.2 17.9 22.6 16.8 22 16.2L7.7 1.9C7.1 1.3 6 1.8 6 2.5Z' fill='url(%23g)' stroke='%2317323a' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M8.3 5.8L8.3 17' fill='none' stroke='%2314b8a6' stroke-width='1.5' stroke-linecap='round'/%3E%3Cpath d='M25.6 21.2a4.6 4.6 0 1 0 1.2 8.9' fill='none' stroke='%2314b8a6' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='24.2' cy='25.8' r='1.7' fill='%23f6b93b' stroke='%2317323a' stroke-width='.8'/%3E%3C/svg%3E") 6 3,
-    progress;
-  --cursor-not-allowed:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffffff'/%3E%3Cstop offset='1' stop-color='%23c9f2ec'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M6 2.5L6 22.8C6 23.7 7.1 24.2 7.7 23.5L11.6 19.3L14.4 26.3C14.7 27 15.5 27.4 16.2 27.1L17.6 26.5C18.3 26.2 18.6 25.4 18.3 24.7L15.5 17.9L21.3 17.9C22.2 17.9 22.6 16.8 22 16.2L7.7 1.9C7.1 1.3 6 1.8 6 2.5Z' fill='url(%23g)' stroke='%2317323a' stroke-width='1.6' stroke-linejoin='round'/%3E%3Ccircle cx='24.5' cy='24.5' r='6.8' fill='%23fdf9f0' stroke='%2317323a' stroke-width='1.6'/%3E%3Cline x1='19.9' y1='19.9' x2='29.1' y2='29.1' stroke='%23e05868' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") 6 3,
-    not-allowed;
+  --cursor-default: url("../assets/cursors/liquid-glass/default.png") 5 2, auto;
+  --cursor-pointer: url("../assets/cursors/liquid-glass/pointer.png") 14 2, pointer;
+  --cursor-text: url("../assets/cursors/liquid-glass/text.png") 16 16, text;
+  --cursor-grab: url("../assets/cursors/liquid-glass/grab.png") 16 16, grab;
+  --cursor-grabbing: url("../assets/cursors/liquid-glass/grabbing.png") 16 16, grabbing;
+  --cursor-progress: url("../assets/cursors/liquid-glass/wait.png") 16 16, progress;
+  --cursor-not-allowed: url("../assets/cursors/liquid-glass/not-allowed.png") 16 16, not-allowed;
 }
 
 .dark {
-  --cursor-default:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234a5290'/%3E%3Cstop offset='1' stop-color='%23232a52'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M6 2.5L6 22.8C6 23.7 7.1 24.2 7.7 23.5L11.6 19.3L14.4 26.3C14.7 27 15.5 27.4 16.2 27.1L17.6 26.5C18.3 26.2 18.6 25.4 18.3 24.7L15.5 17.9L21.3 17.9C22.2 17.9 22.6 16.8 22 16.2L7.7 1.9C7.1 1.3 6 1.8 6 2.5Z' fill='url(%23g)' stroke='%23e3e8ff' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M8.3 5.8L8.3 17' fill='none' stroke='%23a78bfa' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") 6 3,
-    default;
-  --cursor-pointer:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234a5290'/%3E%3Cstop offset='1' stop-color='%23232a52'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M6 2.5L6 22.8C6 23.7 7.1 24.2 7.7 23.5L11.6 19.3L14.4 26.3C14.7 27 15.5 27.4 16.2 27.1L17.6 26.5C18.3 26.2 18.6 25.4 18.3 24.7L15.5 17.9L21.3 17.9C22.2 17.9 22.6 16.8 22 16.2L7.7 1.9C7.1 1.3 6 1.8 6 2.5Z' fill='url(%23g)' stroke='%23e3e8ff' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M8.3 5.8L8.3 17' fill='none' stroke='%23a78bfa' stroke-width='1.5' stroke-linecap='round'/%3E%3Ccircle cx='25' cy='24.6' r='3' fill='%23fbbf24' stroke='%2310142b' stroke-width='1.2'/%3E%3Cpath d='M19.9 24.8a5.5 5.5 0 0 1 10.2 0' fill='none' stroke='%23a78bfa' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E") 6 3,
-    pointer;
-  --cursor-text:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M10.5 5.5H21.5M16 5.5V26.5M10.5 26.5H21.5' fill='none' stroke='%23e3e8ff' stroke-width='3.6' stroke-linecap='round'/%3E%3Cpath d='M10.5 5.5H21.5M16 5.5V26.5M10.5 26.5H21.5' fill='none' stroke='%23a78bfa' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='16' r='1.8' fill='%23fbbf24'/%3E%3C/svg%3E") 16 16,
-    text;
-  --cursor-grab:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='18.5' r='7.4' fill='%23232a52' stroke='%23e3e8ff' stroke-width='1.7'/%3E%3Cpath d='M16 14.2c2.1 2.5 3.1 3.9 3.1 5.2a3.1 3.1 0 1 1-6.2 0c0-1.3 1-2.7 3.1-5.2z' fill='%23a78bfa'/%3E%3Cpath d='M11.6 7.6L16 3.4L20.4 7.6' fill='none' stroke='%23fbbf24' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 16 18,
-    grab;
-  --cursor-grabbing:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='18.5' r='6.4' fill='%23a78bfa' stroke='%23e3e8ff' stroke-width='1.7'/%3E%3Cpath d='M16 14.8c1.8 2.2 2.7 3.4 2.7 4.5a2.7 2.7 0 1 1-5.4 0c0-1.1.9-2.3 2.7-4.5z' fill='%23ffffff' opacity='.95'/%3E%3Cpath d='M11.6 4.6L16 8.8L20.4 4.6' fill='none' stroke='%23fbbf24' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") 16 18,
-    grabbing;
-  --cursor-progress:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234a5290'/%3E%3Cstop offset='1' stop-color='%23232a52'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M6 2.5L6 22.8C6 23.7 7.1 24.2 7.7 23.5L11.6 19.3L14.4 26.3C14.7 27 15.5 27.4 16.2 27.1L17.6 26.5C18.3 26.2 18.6 25.4 18.3 24.7L15.5 17.9L21.3 17.9C22.2 17.9 22.6 16.8 22 16.2L7.7 1.9C7.1 1.3 6 1.8 6 2.5Z' fill='url(%23g)' stroke='%23e3e8ff' stroke-width='1.6' stroke-linejoin='round'/%3E%3Cpath d='M8.3 5.8L8.3 17' fill='none' stroke='%23a78bfa' stroke-width='1.5' stroke-linecap='round'/%3E%3Cpath d='M25.6 21.2a4.6 4.6 0 1 0 1.2 8.9' fill='none' stroke='%23a78bfa' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='24.2' cy='25.8' r='1.7' fill='%23fbbf24' stroke='%2310142b' stroke-width='.8'/%3E%3C/svg%3E") 6 3,
-    progress;
-  --cursor-not-allowed:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234a5290'/%3E%3Cstop offset='1' stop-color='%23232a52'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M6 2.5L6 22.8C6 23.7 7.1 24.2 7.7 23.5L11.6 19.3L14.4 26.3C14.7 27 15.5 27.4 16.2 27.1L17.6 26.5C18.3 26.2 18.6 25.4 18.3 24.7L15.5 17.9L21.3 17.9C22.2 17.9 22.6 16.8 22 16.2L7.7 1.9C7.1 1.3 6 1.8 6 2.5Z' fill='url(%23g)' stroke='%23e3e8ff' stroke-width='1.6' stroke-linejoin='round'/%3E%3Ccircle cx='24.5' cy='24.5' r='6.8' fill='%23232a52' stroke='%23e3e8ff' stroke-width='1.6'/%3E%3Cline x1='19.9' y1='19.9' x2='29.1' y2='29.1' stroke='%23e05868' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") 6 3,
-    not-allowed;
+  --cursor-default: url("../assets/cursors/galaxy/default.png") 5 2, auto;
+  --cursor-pointer: url("../assets/cursors/galaxy/pointer.png") 14 2, pointer;
+  --cursor-text: url("../assets/cursors/galaxy/text.png") 16 16, text;
+  --cursor-grab: url("../assets/cursors/galaxy/grab.png") 16 16, grab;
+  --cursor-grabbing: url("../assets/cursors/galaxy/grabbing.png") 16 16, grabbing;
+  --cursor-progress: url("../assets/cursors/galaxy/wait.png") 16 16, progress;
+  --cursor-not-allowed: url("../assets/cursors/galaxy/not-allowed.png") 16 16, not-allowed;
 }
 
 /* —— 接管：全站光标统一由这里分发（组件内的 cursor 声明一律让位） —— */

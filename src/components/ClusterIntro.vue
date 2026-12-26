@@ -15,8 +15,8 @@ import type { ClusterIntroHandle } from '../utils/clusterIntro'
  * 事件时序：
  *  - ready：首帧渲染完成（小球可见），宿主此时让加载遮罩淡出
  *  - reveal：马赛克盖满屏幕（宿主挂载内容 + 内容淡入）
- *  - fading：马赛克开始整层淡出（宿主此时初始化 AOS，入场动画随遮罩揭起播放）
- *  - done：淡出完成（宿主卸载本组件）
+ *  - fading：马赛克原位径向溶解为透明、化入页面（宿主此时初始化 AOS，入场动画随遮罩揭开播放）
+ *  - done：化出完成（宿主卸载本组件）
  *
  * 本组件动态 import clusterIntro.ts（含 three/webgpu，体积大），只在需要时加载。
  */
@@ -61,18 +61,23 @@ onMounted(async () => {
       onReveal: () => {
         if (disposed) return
         emit('reveal')
-        // 等主页内容淡入启动后，再整层淡出马赛克
+        // 等主页内容就绪后，马赛克原位径向溶解（从四周向中心化为透明融入页面）
         revealTimer = window.setTimeout(() => {
           if (disposed) return
           emit('fading')
+          // 画布透明处露出下方页面：撤掉覆盖层黑底（铺满时马赛克不透明，无闪烁），
+          // 同时整层轻微模糊，和马赛克向主题底色收敛叠成柔和过渡
           const el = root.value
           if (el) {
-            el.style.transition = 'opacity 0.8s ease'
-            el.style.opacity = '0'
+            el.style.backgroundColor = 'transparent'
+            el.style.transition = 'filter 1.2s cubic-bezier(0.4, 0, 0.2, 1)'
+            void el.offsetWidth
+            el.style.filter = 'blur(8px)'
           }
+          handle?.startDissolve()
           fadeTimer = window.setTimeout(() => {
             if (!disposed) emit('done')
-          }, 850)
+          }, 1250)
         }, 500)
       },
     })

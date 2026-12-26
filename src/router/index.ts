@@ -4,7 +4,8 @@ const routes = [
   {
     path: '/',
     name: 'Home',
-    component: () => import('../views/Home.vue')
+    // 首页由 App.vue 直接渲染，占位组件只用于保留 `/` 的路由匹配
+    component: { name: 'HomeRoute', render: () => null }
   },
   {
     path: '/blog',
@@ -27,7 +28,7 @@ const routes = [
 const router = createRouter({
   history: createWebHashHistory(),
   routes,
-  scrollBehavior(to, from, savedPosition) {
+  scrollBehavior(_to, _from, savedPosition) {
     if (savedPosition) {
       return savedPosition
     } else {

@@ -230,12 +230,6 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
-.footer-description {
-  color: var(--text-secondary);
-  line-height: 1.6;
-  margin: 0;
-}
-
 .footer-social {
   display: flex;
   gap: 1rem;

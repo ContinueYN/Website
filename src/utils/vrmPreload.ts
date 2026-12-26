@@ -14,9 +14,6 @@
 // Vite 会将此 URL 重写为带 hash 的构建产物路径
 export const VRM_URL = new URL('/src/assets/3D/loli_web.glb', import.meta.url).href
 
-// 兼容旧调用名
-export const CHARACTER_URL = VRM_URL
-
 let bufferPromise: Promise<ArrayBuffer> | null = null
 
 /** 获取模型 ArrayBuffer（带缓存：多处调用共享同一次下载） */
@@ -33,9 +30,6 @@ export function preloadVrmModel(): Promise<ArrayBuffer> {
   }
   return bufferPromise
 }
-
-/** 语义化别名 */
-export const preloadCharacterModel = preloadVrmModel
 
 /** 浏览器空闲时预取 Viewer chunk（three.js 等），滚到页脚时只需初始化场景 */
 export function prefetchViewerChunk(): void {

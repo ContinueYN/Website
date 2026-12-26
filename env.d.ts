@@ -27,6 +27,9 @@ declare module 'three/tsl' {
   export const uniform: any
   export const cameraPosition: any
   export const distance: any
+  export const vec4: any
+  export const screenUV: any
+  export const length: any
 }
 declare module 'three/addons/tsl/display/SobelOperatorNode.js' {
   export const sobel: any

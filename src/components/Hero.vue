@@ -1,5 +1,5 @@
 <template>
-  <section id="home" class="hero">
+  <section id="home" class="hero" ref="heroRef">
 
     <div class="container">
       <div class="hero-card-slot" ref="slotRef">
@@ -156,6 +156,17 @@
       <div class="shatter-layer" ref="shatterRef" aria-hidden="true"></div>
       </div>
     </div>
+    <!-- 开场书法飞行层：余诺从图中位置描边绘制，结束后平滑归位到卡片内 -->
+    <div class="calligraphy-overlay" ref="calliOverlayRef" aria-hidden="true"></div>
+    <!-- 入场动画滚动守卫：透明全屏层，拦下滚轮/触摸/滚动键，动画彻底结束才移除 -->
+    <div
+      v-if="introGuard"
+      class="intro-scroll-guard"
+      aria-hidden="true"
+      @wheel.prevent
+      @touchmove.prevent
+      @contextmenu.prevent
+    ></div>
   </section>
 </template>
 
@@ -168,6 +179,9 @@ const waveCanvas = ref(null)
 const avatarElement = ref(null)
 const yuSvg = ref(null)
 const nuoSvg = ref(null)
+const heroRef = ref(null)
+const calliOverlayRef = ref(null)
+const introGuard = ref(false) // 入场动画期间显示透明滚动守卫
 const isPlaying = ref(false)
 
 // ---------- 余诺书法描边动画 ----------
@@ -184,6 +198,8 @@ let drawStartT = 0
 let drawRafId = 0
 let displayP = 0
 let lastFrameT = 0
+let introDuration = DRAW_DURATION // 开场绘制时长：有飞入时对齐飞入时长
+let flight = null // 开场书法轨迹飞行状态（见 startCalligraphyFlight）
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v))
 const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3)
@@ -202,15 +218,16 @@ function initCalligraphyStrokes() {
 }
 
 function updateCalligraphy() {
-  // 开场 3D 转场遮罩卸载后页面才真正可见，此刻起笔（保证「同时渲染」被看见；
-  // 无转场路径（移动端等）遮罩从不出现，mounted 后即起笔）
-  if (drawStartT === 0 && !document.querySelector('.cluster-intro')) {
+  // 有飞入时起笔由 startCalligraphyFlight 与碎片飞入同帧对齐；
+  // 无转场路径（移动端等）遮罩从不出现，mounted 后即起笔
+  if (drawStartT === 0 && !flight && !document.querySelector('.cluster-intro')) {
+    introDuration = DRAW_DURATION
     drawStartT = performance.now()
   }
   const introP =
     drawStartT === 0
       ? 0
-      : easeOutCubic(clamp01((performance.now() - drawStartT) / DRAW_DURATION))
+      : easeOutCubic(clamp01((performance.now() - drawStartT) / introDuration))
   const scrollP = 1 - clamp01(window.scrollY / (window.innerHeight * SCROLL_RANGE))
   const target = Math.min(introP, scrollP)
 
@@ -232,6 +249,7 @@ function updateCalligraphy() {
 
 function calligraphyLoop() {
   updateCalligraphy()
+  updateCalligraphyFlight(performance.now())
   drawRafId = requestAnimationFrame(calligraphyLoop)
 }
 // ---------- 书法描边动画结束 ----------
@@ -341,8 +359,8 @@ function buildShatter() {
     wrap.style.transformOrigin = `${g.cx.toFixed(1)}px ${g.cy.toFixed(1)}px`
     const clone = card.cloneNode(true)
     clone.classList.add('is-shard')
-    // 真实卡片碎裂/飞入期间可能被隐藏，克隆体必须始终可见
-    clone.style.visibility = 'visible'
+    // 克隆体复制了真实卡片的内联 visibility（隐藏时重建会带过来），清掉让显隐完全跟随碎片层
+    clone.style.removeProperty('visibility')
     clone.style.clipPath = g.clip
     clone.style.webkitClipPath = g.clip
     clone.style.width = `${w}px`
@@ -519,8 +537,37 @@ function applyShatter(p) {
   syncShardContent()
 }
 
+// ---------- 入场滚动守卫：动画彻底结束前禁止滚动 ----------
+// 透明全屏 fixed 层拦下滚轮/触摸（pointer-events auto），并拦截滚动键；
+// 通过 hero-intro-start / hero-intro-done 通知 App 同步锁 body 滚动，覆盖 3D 转场与碎片飞入全程
+let heroLockActive = false
+const INTRO_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Spacebar'])
+
+function onIntroScrollKeydown(e) {
+  if (INTRO_SCROLL_KEYS.has(e.key)) e.preventDefault()
+}
+
+function beginHeroIntroLock() {
+  if (heroLockActive) return
+  heroLockActive = true
+  introGuard.value = true
+  window.addEventListener('keydown', onIntroScrollKeydown, { passive: false })
+  window.dispatchEvent(new Event('hero-intro-start'))
+}
+
+function endHeroIntroLock() {
+  if (!heroLockActive) return
+  heroLockActive = false
+  introGuard.value = false
+  window.removeEventListener('keydown', onIntroScrollKeydown)
+  window.dispatchEvent(new Event('hero-intro-done'))
+}
+// ---------- 入场滚动守卫结束 ----------
+
 // ---------- 开场碎片飞入（与 3D 转场溶解同步） ----------
-const FLY_DURATION = 1.6 // 秒
+// 3s：碎片从飞入首帧起从四周汇合，书法也在同一帧起笔缓慢绘制，
+// 归位完成与碎片合并结束同帧对齐
+const FLY_DURATION = 3.0 // 秒
 let flyActive = false
 let flyStartT = 0
 
@@ -533,7 +580,8 @@ function applyFlyIn(q) {
   layer.style.visibility = 'visible'
   ghost.style.visibility = 'visible'
 
-  const ease = 1 - Math.pow(1 - q, 4)
+  // 三次缓出：收尾阶段碎片仍持续向中心合拢，合拢末段与书法归位同步收束
+  const ease = 1 - Math.pow(1 - q, 3)
   const sep = 1 - ease
   const diag = Math.hypot(window.innerWidth, window.innerHeight)
   const appears = smoothstep(clamp01(q / 0.22))
@@ -563,7 +611,10 @@ function startHeroFlyIn() {
   shatterP = 0
   flyActive = true
   flyStartT = performance.now()
+  beginHeroIntroLock()
   applyFlyIn(0)
+  // 首次开场：余诺同时起飞（回归流程等已画完时不再重播）
+  if (drawStartT === 0) startCalligraphyFlight(flyStartT)
 }
 
 function finishHeroFlyIn() {
@@ -573,8 +624,130 @@ function finishHeroFlyIn() {
   if (ghost) ghost.style.opacity = ''
   applyShatter(0)
   shatterLastT = performance.now()
+  // 与书法飞行同帧交接：有飞行时由它收尾并释放守卫，否则（回归流程）直接解锁
+  if (flight) updateCalligraphyFlight(performance.now())
+  else endHeroIntroLock()
 }
 // ---------- 开场碎片飞入结束 ----------
+
+// ---------- 开场书法轨迹飞行（余诺从图中位置描边，绘制完毕后平滑归位） ----------
+// 飞入期间真实卡片和碎片克隆都隐藏书法字，由全屏覆盖层代演：
+// 诺在卡片上方偏左、余在卡片右下方（参考图位置）；与碎片出现同帧起笔，
+// 线性匀速缓慢描边（前 70% 描边、后 30% 填充）让绘制过程清晰可见，
+// 随后平滑归位，完成时刻与碎片飞入结束（FLY_DURATION 末帧）同帧对齐
+const FLIGHT_DRAW_SHARE = 0.7 // 飞入时长中用于绘制的比例（其余为归位）
+const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+
+function startCalligraphyFlight(t0) {
+  const overlay = calliOverlayRef.value
+  const yu = yuSvg.value
+  const nuo = nuoSvg.value
+  const slot = slotRef.value
+  if (!overlay || !yu || !nuo || !slot) return
+
+  const slotRect = slot.getBoundingClientRect()
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const margin = 24
+  overlay.textContent = ''
+  // 起点：相对卡片几何摆位（诺在上方偏左、余在右下），并夹在视口内
+  const specs = [
+    { src: nuo, rx: 0.27, ry: -0.36, scale: 1.12, rot: -7 },
+    { src: yu, rx: 0.82, ry: 0.82, scale: 1.16, rot: 6 },
+  ]
+  const items = []
+  specs.forEach((spec, i) => {
+    const rect = spec.src.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const clone = spec.src.cloneNode(true)
+    dedupeIds(clone, `fly${i}`)
+    clone.style.cssText = `position:absolute;left:0;top:0;width:${rect.width}px;height:${rect.height}px;transform-origin:center center;will-change:transform;`
+    overlay.appendChild(clone)
+    const paths = [...clone.querySelectorAll('path')].map((el) => {
+      const len = el.getTotalLength()
+      el.style.strokeDasharray = `${len}`
+      el.style.strokeDashoffset = `${len}`
+      el.style.fillOpacity = '0'
+      return { el, len }
+    })
+    const w = rect.width
+    const h = rect.height
+    const halfW = (w * spec.scale) / 2
+    const halfH = (h * spec.scale) / 2
+    const sx = Math.min(Math.max(slotRect.left + slotRect.width * spec.rx, margin + halfW), Math.max(margin + halfW, vw - margin - halfW))
+    const sy = Math.min(Math.max(slotRect.top + slotRect.height * spec.ry, margin + halfH), Math.max(margin + halfH, vh - margin - halfH))
+    items.push({ el: clone, paths, w, h, sx, sy, ss: spec.scale, sr: spec.rot, src: spec.src })
+    clone.style.transform = `translate3d(${(sx - w / 2).toFixed(2)}px, ${(sy - h / 2).toFixed(2)}px, 0) scale(${spec.scale}) rotate(${spec.rot}deg)`
+  })
+  if (!items.length) return
+
+  // 起笔与碎片出现同帧；绘制占飞入前 70%，剩余时间平滑归位
+  const totalMs = FLY_DURATION * 1000
+  const drawMs = totalMs * FLIGHT_DRAW_SHARE
+  drawStartT = t0
+  introDuration = drawMs
+  flight = {
+    startT: t0,
+    endT: t0 + totalMs,
+    drawMs,
+    items,
+  }
+  heroRef.value?.classList.add('is-calli-flight')
+  shatterRef.value?.classList.add('is-flight')
+}
+
+function updateCalligraphyFlight(now) {
+  const fl = flight
+  if (!fl) return
+
+  const elapsed = Math.max(0, now - fl.startT)
+  // 线性匀速推进：描边和填充过程均匀展开，肉眼能看清每一笔的走势
+  const progress = clamp01(elapsed / fl.drawMs)
+  const drawP = clamp01(progress / FILL_START)
+  const fillP = clamp01((progress - FILL_START) / (1 - FILL_START))
+  const totalMs = fl.endT - fl.startT
+  const returnMs = Math.max(120, totalMs - fl.drawMs)
+  const u = easeInOutCubic(clamp01((elapsed - fl.drawMs) / returnMs))
+
+  for (const it of fl.items) {
+    for (const p of it.paths) {
+      p.el.style.strokeDashoffset = `${p.len * (1 - drawP)}`
+      p.el.style.fillOpacity = `${fillP}`
+    }
+    let cx = it.sx
+    let cy = it.sy
+    if (u > 0) {
+      // 终点每帧重测：卡片标题入场/布局变化期间真实字位会移动，归位必须与真实 svg 重合
+      const r = it.src.getBoundingClientRect()
+      const tx = r.left + r.width / 2
+      const ty = r.top + r.height / 2
+      cx += (tx - cx) * u
+      cy += (ty - cy) * u
+    }
+    const sc = it.ss + (1 - it.ss) * u
+    const rot = it.sr * (1 - u)
+    it.el.style.transform = `translate3d(${(cx - it.w / 2).toFixed(2)}px, ${(cy - it.h / 2).toFixed(2)}px, 0) scale(${sc.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`
+  }
+  // 归位完成与碎片飞入结束同帧对齐：碎片循环先收尾时由 finishHeroFlyIn 回调本函数
+  if (elapsed >= totalMs) {
+    if (flyActive) return
+    finishCalligraphyFlight()
+  }
+}
+
+function finishCalligraphyFlight() {
+  flight = null
+  if (calliOverlayRef.value) calliOverlayRef.value.textContent = ''
+  heroRef.value?.classList.remove('is-calli-flight')
+  shatterRef.value?.classList.remove('is-flight')
+  // 交还真实 svg：把平滑显示进度瞬时对齐到当前滚动状态，避免归位后描边回跳
+  drawStartT = drawStartT || performance.now()
+  displayP = Math.min(1, 1 - clamp01(window.scrollY / (window.innerHeight * SCROLL_RANGE)))
+  lastFrameT = performance.now()
+  updateCalligraphy()
+  if (!flyActive) endHeroIntroLock()
+}
+// ---------- 开场书法轨迹飞行结束 ----------
 
 function shatterLoop() {
   // 先排下一帧再渲染：单帧出错也不会让循环死掉（卡片再也回不来）
@@ -591,7 +764,8 @@ function shatterLoop() {
   }
   const dt = Math.min(Math.max((now - shatterLastT) / 1000, 0), 0.1)
   shatterLastT = now
-  let target = window.scrollY / shatterEndPx
+  // 极小滚动（触控板/缩放下的亚像素回弹）视作未离开顶部，避免仅因非零 scrollY 切到碎片态
+  let target = window.scrollY < 2 ? 0 : window.scrollY / shatterEndPx
   if (!Number.isFinite(target)) target = 0
   target = clamp01(target)
   if (target >= 1) {
@@ -1144,6 +1318,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', resizeCanvas)
   window.removeEventListener('resize', scheduleRebuild)
   window.removeEventListener('hero-fly-in', startHeroFlyIn)
+  endHeroIntroLock()
 
   if (themeObserver) {
     themeObserver.disconnect()
@@ -1348,6 +1523,36 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 14px;
+}
+
+/* 开场书法飞行覆盖层：固定视口坐标，余诺从图中位置描边后归位到卡片内 */
+.calligraphy-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 飞行期间隐藏真实卡片与碎片克隆里的书法字，由覆盖层代演，避免双影 */
+.hero.is-calli-flight .calligraphy-line svg {
+  visibility: hidden;
+}
+
+.shatter-layer.is-flight :deep(.animated-svg) {
+  visibility: hidden;
+}
+
+/* 入场动画滚动守卫：透明全屏层，落在 3D 转场层（9998）下方覆盖页面，拦截滚轮/触摸滚动键 */
+.intro-scroll-guard {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  overscroll-behavior: contain;
+  cursor: default;
 }
 
 /* 欢迎语：衬线编辑排版 + 极细引导线；

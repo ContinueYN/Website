@@ -96,8 +96,61 @@ const glitchStorm = ref(false)
 const glitchLeaving = ref(false)
 // 回归流程互斥：进行中忽略再次触发，避免叠加
 let stormRunning = false
+// 滚动锁协调：入场（转场 + Hero 飞入）与回归故障各持一把锁，配对释放避免锁死
+let introLocked = false
+let glitchLocked = false
+let heroIntroRunning = false
+let heroIntroFallbackTimer = 0
 // AOS 只初始化一次（intro 正常/降级两条路径都会走到）
 let aosInited = false
+
+function lockIntroScroll() {
+  if (introLocked) return
+  introLocked = true
+  lockScroll()
+}
+function unlockIntroScroll() {
+  if (!introLocked) return
+  introLocked = false
+  unlockScroll()
+}
+function lockGlitchScroll() {
+  if (glitchLocked) return
+  glitchLocked = true
+  lockScroll()
+}
+function releaseGlitchLock() {
+  if (!glitchLocked) return
+  glitchLocked = false
+  unlockScroll()
+}
+
+// Hero 入场动画（碎片飞入 + 书法绘制归位）开始/结束：期间持续保持滚动锁，结束才解锁
+function onHeroIntroStart() {
+  heroIntroRunning = true
+  lockIntroScroll()
+  window.clearTimeout(heroIntroFallbackTimer)
+  // 兜底：异常情况下 hero-intro-done 丢失也不让页面锁死
+  heroIntroFallbackTimer = window.setTimeout(() => {
+    heroIntroRunning = false
+    unlockIntroScroll()
+    releaseGlitchLock()
+  }, 8000)
+}
+function onHeroIntroDone() {
+  heroIntroRunning = false
+  window.clearTimeout(heroIntroFallbackTimer)
+  // 转场还没结束时继续由转场锁着，等 showIntro 变 false / onIntroDone 再释放
+  if (showIntro.value) return
+  unlockIntroScroll()
+  releaseGlitchLock()
+}
+
+// 转场挂载即锁滚动，直到 Hero 入场动画彻底结束
+watch(showIntro, (v) => {
+  if (v) lockIntroScroll()
+  else if (!heroIntroRunning) unlockIntroScroll()
+})
 
 // 计算是否是博客相关路径
 // 直接访问 /#/blog 时，Blog.vue 是异步路由组件，首次导航完成前 route.path 仍是 '/'
@@ -173,7 +226,9 @@ const onIntroDone = () => {
   showIntro.value = false
   introMode.value = 'intro'
   stormRunning = false
-  unlockScroll()
+  releaseGlitchLock()
+  // Hero 飞入/书法还在进行时保留 intro 锁，由 hero-intro-done 释放
+  if (!heroIntroRunning) unlockIntroScroll()
   // 通知 About：回归流程结束，连点计数重新武装
   window.dispatchEvent(new Event('cluster-reset'))
   // 兜底：intro 中途失败/降级时也保证内容出现并播动画、遮罩淡出
@@ -194,7 +249,7 @@ function startGlitchStorm() {
   glitchStorm.value = true
   // 只锁滚动（无视觉跳变），不回顶：故障层是 fixed 全屏，直接盖在当前视口上闪烁；
   // 回顶推迟到马赛克首帧盖满屏幕后（见 onIntroReady）
-  lockScroll()
+  lockGlitchScroll()
   if (shouldSkipCluster()) {
     // 不支持 WebGPU / 移动端：无法播 3D 回归动画，故障闪烁后直接刷新走加载流程
     window.setTimeout(() => window.location.reload(), 1100)
@@ -251,6 +306,9 @@ onMounted(() => {
 
   // About 连点 3 次触发的全站故障回归流程
   window.addEventListener('glitch-storm', startGlitchStorm)
+  // Hero 入场滚动画守卫起止（碎片飞入 + 书法绘制归位）
+  window.addEventListener('hero-intro-start', onHeroIntroStart)
+  window.addEventListener('hero-intro-done', onHeroIntroDone)
 
   stopClickBurst = initClickBurst()
 })
@@ -258,6 +316,12 @@ onMounted(() => {
 onUnmounted(() => {
   stopClickBurst?.()
   stopClickBurst = undefined
+  window.removeEventListener('glitch-storm', startGlitchStorm)
+  window.removeEventListener('hero-intro-start', onHeroIntroStart)
+  window.removeEventListener('hero-intro-done', onHeroIntroDone)
+  window.clearTimeout(heroIntroFallbackTimer)
+  unlockIntroScroll()
+  releaseGlitchLock()
 })
 
 // 监听路由变化，刷新 AOS；intro 期间跳到博客则卸载转场
@@ -265,6 +329,9 @@ watch(route, () => {
   if (isBlogPath.value) {
     const introWasRunning = showIntro.value
     showIntro.value = false
+    // 切到博客时转场被卸载，不再等 done：释放回归锁；Hero 若已卸载其 unmount 会释放 intro 锁
+    releaseGlitchLock()
+    if (!heroIntroRunning) unlockIntroScroll()
     initAOS()
     // 加载/转场进行中直接改 hash 到博客：卸载转场会中断它的 ready 信号，
     // 主动走加载收尾，避免遮罩一直停在加载界面

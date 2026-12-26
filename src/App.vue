@@ -58,7 +58,7 @@
 <script setup lang="ts">
 /// <reference types="vite/client" />
 import '@/styles/globals.css'
-import { ref, onMounted, nextTick, computed, provide, watch } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, computed, provide, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Header from './components/Header.vue'
 import Hero from './components/Hero.vue'
@@ -75,8 +75,10 @@ import AOS from 'aos'
 import { useTheme } from './composables/useTheme'
 import { useScrollLock } from './composables/useScrollLock'
 import { shouldSkipCluster } from './utils/clusterGate'
+import { initClickBurst } from './utils/clickBurst'
 
 const { isDark, toggleTheme } = useTheme()
+let stopClickBurst: (() => void) | undefined
 const { lock: lockScroll, unlock: unlockScroll } = useScrollLock()
 const route = useRoute()
 const router = useRouter()
@@ -162,7 +164,11 @@ const onIntroReady = () => {
   window.dispatchEvent(new Event('cluster-ready'))
 }
 const onIntroReveal = () => revealContent()
-const onIntroFading = () => initAOS()
+const onIntroFading = () => {
+  initAOS()
+  // 通知 Hero：首屏卡片以碎片从四周飞入拼合（与马赛克溶解同步）
+  window.dispatchEvent(new Event('hero-fly-in'))
+}
 const onIntroDone = () => {
   showIntro.value = false
   introMode.value = 'intro'
@@ -245,6 +251,13 @@ onMounted(() => {
 
   // About 连点 3 次触发的全站故障回归流程
   window.addEventListener('glitch-storm', startGlitchStorm)
+
+  stopClickBurst = initClickBurst()
+})
+
+onUnmounted(() => {
+  stopClickBurst?.()
+  stopClickBurst = undefined
 })
 
 // 监听路由变化，刷新 AOS；intro 期间跳到博客则卸载转场

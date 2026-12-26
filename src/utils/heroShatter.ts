@@ -11,9 +11,9 @@
  * 保证拼回去时不漏缝。裂缝本身不画线，只作为碎片边界。
  */
 
-export type Pt = [number, number]
+type Pt = [number, number]
 
-export interface ShardDef {
+interface ShardDef {
   id: string
   /** 闭合多边形（归一化），相邻碎片共用同一批顶点 */
   outline: Pt[]
@@ -26,7 +26,7 @@ export interface ShardDef {
 }
 
 /** 滚动进度 p∈[0,1] 的时间轴分段 */
-export const TIMELINE = {
+const TIMELINE = {
   /** 进度越过它：碎片开始淡出，p=1 时必须完全消失 */
   fadeStart: 0.5,
 }
@@ -72,7 +72,7 @@ const BR = tuple([
 
 const rev = (a: Pt[]): Pt[] => [...a].reverse()
 
-export const SHARDS: ShardDef[] = [
+const SHARDS: ShardDef[] = [
   {
     id: 'tl',
     outline: [[0, 0], TL[3], TL[2], TL[1], TL[0]],
@@ -119,7 +119,7 @@ const f = (n: number) => n.toFixed(1)
 const toPath = (pts: Pt[], w: number, h: number) =>
   pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${f(p[0] * w)} ${f(p[1] * h)}`).join(' ')
 
-export interface ShardGeo {
+interface ShardGeo {
   id: string
   /** CSS clip-path: polygon(...) */
   clip: string
@@ -152,8 +152,8 @@ export function buildShards(w: number, h: number): ShardGeo[] {
   })
 }
 
-export const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
-export const easeOutQuad = (t: number) => 1 - (1 - t) * (1 - t)
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+const easeOutQuad = (t: number) => 1 - (1 - t) * (1 - t)
 export const smoothstep = (t: number) => t * t * (3 - 2 * t)
 
 /** 碎片分离进度：p=0 时为 0（与完整卡片逐像素一致），p=1 时到位 */

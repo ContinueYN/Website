@@ -16,8 +16,7 @@ import type { CSSProperties } from 'vue'
  *
  * 浅色「晨曦湖岸」Morning by the Lake
  *   · 浅粉与浅蓝交融的天空 + 大片大片相互遮掩的云（浅蓝 / 浅粉渐变）+ 纷飞的半透明叶片
- *   · 下方是平静的湖面 —— 指针像指尖按入水面：移动处压出一圈随指针
- *     移动的凹痕，按住拖动会留下渐渐愈合的划痕；浮光尘埃被指尖轻轻推开
+ *   · 下方是平静的湖面 —— 偶发雨滴涟漪、湖面粼光与缓缓上浮的浮光尘埃
  *
  * 深色「银河夜」Milky Way Night
  *   · 斜贯夜空的写实银河：低分辨率噪声场烘焙的蓝紫星云 + 暖金核球；半分辨率云粒纹理以星云亮度为遮罩叠回，
@@ -720,24 +719,6 @@ interface Ripple {
   maxR: number
   seed: number
 }
-/** 划痕：按住拖动留下的沟线，松手后开始愈合 */
-interface Scratch {
-  pts: Array<{ x: number; y: number }>
-  life: number
-  maxLife: number
-  done: boolean
-}
-/** 按压脉冲：按下/进入水面时的一个短促回拢圈 */
-interface PressPulse {
-  x: number
-  y: number
-  life: number
-  maxLife: number
-}
-
-const SCRATCH_MAX_PTS = 160
-const SCRATCH_LIFE = 1.0
-
 const MOTE_COLORS = ['#ffd27a', '#8ee8e0', '#f5b5c8', '#b7e9a8', '#a9c8f0']
 const CAUSTIC_COLORS = ['#fff1c4', '#bff0e8', '#ffd9a0', '#ffd3e6', '#cfe6ff']
 
@@ -747,8 +728,6 @@ let leaves: Leaf[] = []
 let caustics: Caustic[] = []
 let motes: Mote[] = []
 let ripples: Ripple[] = []
-let scratches: Scratch[] = []
-let pressPulses: PressPulse[] = []
 let ambientTimer = 0
 let lakeTop = 0.66 // 湖面起始高度（相对画布高）
 
@@ -930,8 +909,6 @@ function buildLight() {
   }
 
   ripples = []
-  scratches = []
-  pressPulses = []
   ambientTimer = rand(6, 10)
 
   caustics = []
@@ -963,72 +940,6 @@ function spawnRipple(x: number, y: number, strength = 1) {
     maxR: Math.min(cssW, cssH) * rand(0.2, 0.3) * scale,
     seed: rand(0, Math.PI * 2)
   })
-}
-
-/** 指尖凹痕（暗部）：水面被按下去的一小片阴影 */
-let dentSpr: HTMLCanvasElement | null = null
-function dentSprite(): HTMLCanvasElement {
-  if (dentSpr) return dentSpr
-  dentSpr = makeSprite(128, (x, n) => {
-    const c = n / 2
-    const g = x.createRadialGradient(c, c, 0, c, c, c)
-    g.addColorStop(0, 'rgba(37, 84, 96, 0.4)')
-    g.addColorStop(0.5, 'rgba(37, 84, 96, 0.2)')
-    g.addColorStop(1, 'rgba(37, 84, 96, 0)')
-    x.fillStyle = g
-    x.fillRect(0, 0, n, n)
-  })
-  return dentSpr
-}
-
-/** 凹痕反光（亮部）：被压开的水缘一圈细亮环 */
-let dimpleRim: HTMLCanvasElement | null = null
-function dimpleRimSprite(): HTMLCanvasElement {
-  if (dimpleRim) return dimpleRim
-  dimpleRim = makeSprite(128, (x, n) => {
-    const c = n / 2
-    x.strokeStyle = 'rgba(255, 236, 190, 0.26)'
-    x.lineWidth = 8
-    x.beginPath()
-    x.arc(c, c, n * 0.34, 0, Math.PI * 2)
-    x.stroke()
-    x.strokeStyle = 'rgba(255, 255, 255, 0.85)'
-    x.lineWidth = 2.4
-    x.beginPath()
-    x.arc(c, c, n * 0.34, 0, Math.PI * 2)
-    x.stroke()
-  })
-  return dimpleRim
-}
-
-function spawnPressPulse(x: number, y: number) {
-  if (pressPulses.length >= 4) pressPulses.shift()
-  pressPulses.push({ x, y, life: 0.34, maxLife: 0.34 })
-}
-
-function beginScratch(x: number, y: number) {
-  if (scratches.length >= 3) scratches.shift()
-  scratches.push({ pts: [{ x, y }], life: SCRATCH_LIFE, maxLife: SCRATCH_LIFE, done: false })
-}
-
-function appendScratchPoint(x: number, y: number) {
-  let cur = scratches[scratches.length - 1]
-  if (cur && !cur.done) {
-    const last = cur.pts[cur.pts.length - 1]!
-    if (Math.hypot(x - last.x, y - last.y) >= 6) {
-      if (cur.pts.length < SCRATCH_MAX_PTS) cur.pts.push({ x, y })
-      else cur.done = true
-    }
-  }
-  cur = scratches[scratches.length - 1]
-  if (!cur || cur.done) beginScratch(x, y)
-}
-
-function sealScratch() {
-  const cur = scratches[scratches.length - 1]
-  if (!cur || cur.done) return
-  if (cur.pts.length < 2) scratches.pop() // 只点了一下，不算划痕
-  else cur.done = true
 }
 
 function updateLight(dt: number) {
@@ -1087,51 +998,6 @@ function updateLight(dt: number) {
     rp.speed *= Math.max(0.25, 1 - 0.55 * dt)
     rp.alpha *= Math.max(0, 1 - 0.6 * dt)
     if (rp.r >= rp.maxR || rp.alpha < 0.014) ripples.splice(i, 1)
-  }
-
-  // 按压脉冲
-  for (let i = pressPulses.length - 1; i >= 0; i--) {
-    const p = pressPulses[i]
-    if (!p) continue
-    p.life -= dt
-    if (p.life <= 0) pressPulses.splice(i, 1)
-  }
-
-  // 划痕：松手后才开始愈合
-  for (let i = scratches.length - 1; i >= 0; i--) {
-    const sc = scratches[i]
-    if (!sc) continue
-    if (sc.done) {
-      sc.life -= dt
-      if (sc.life <= 0) scratches.splice(i, 1)
-    }
-  }
-
-  // 指尖推开浮尘与叶片（单点 O(n)，取代旧的波前推尘双重循环）
-  if (mouse.inWindow) {
-    const R = 64 * (pointerDown ? 1.5 : 1)
-    const strength = 30 * (pointerDown ? 2.2 : 1)
-    for (const m of motes) {
-      const dx = m.x - smoothX
-      const dy = m.y - smoothY
-      const d2 = dx * dx + dy * dy
-      if (d2 >= R * R) continue
-      const d = Math.sqrt(d2) || 1
-      const f = (1 - d / R) * strength * dt
-      m.vx += (dx / d) * f * m.depth
-      m.vy += (dy / d) * f * m.depth
-    }
-    const LR = R * 1.8
-    for (const lf of leaves) {
-      const dx = lf.x - smoothX
-      const dy = lf.y - smoothY
-      const d2 = dx * dx + dy * dy
-      if (d2 >= LR * LR) continue
-      const d = Math.sqrt(d2) || 1
-      const f = (1 - d / LR) * strength * dt * 6
-      lf.kx += (dx / d) * f
-      lf.ky += (dy / d) * f
-    }
   }
 
   // 偶发「雨滴」涟漪
@@ -1238,53 +1104,6 @@ function drawLight() {
   }
   x.globalAlpha = 1
 
-  // 7. 划开水面 · 暗部：指尖凹痕 + 划痕沟（压暗水面 = 按进去的感觉）
-  //    注意切回 source-over：前面的云/粼光/浮尘都叠在 lighter 模式上
-  x.globalCompositeOperation = 'source-over'
-  if (mouse.inWindow) {
-    const ds = 30 + smoothSpd * 0.035 + (pointerDown ? 18 : 0)
-    x.globalAlpha = 0.5 + (pointerDown ? 0.28 : 0)
-    x.drawImage(dentSprite(), smoothX - ds / 2, smoothY - ds / 2, ds, ds)
-  }
-  x.globalAlpha = 1
-  x.lineJoin = 'round'
-  x.lineCap = 'round'
-  for (const sc of scratches) {
-    if (sc.pts.length < 2) continue
-    const fade = sc.done ? clamp(sc.life / sc.maxLife, 0, 1) : 1
-    x.strokeStyle = `rgba(44, 94, 107, ${0.22 * fade})`
-    x.lineWidth = 4.5
-    x.beginPath()
-    x.moveTo(sc.pts[0]!.x, sc.pts[0]!.y)
-    for (let i = 1; i < sc.pts.length; i++) x.lineTo(sc.pts[i]!.x, sc.pts[i]!.y)
-    x.stroke()
-  }
-
-  // 8. 划开水面 · 亮部：划痕切光 + 凹痕反光 + 按压回拢圈
-  x.globalCompositeOperation = 'lighter'
-  for (const sc of scratches) {
-    if (sc.pts.length < 2) continue
-    const fade = sc.done ? clamp(sc.life / sc.maxLife, 0, 1) : 1
-    x.strokeStyle = `rgba(255, 247, 224, ${0.4 * fade})`
-    x.lineWidth = 1.6
-    x.beginPath()
-    x.moveTo(sc.pts[0]!.x, sc.pts[0]!.y)
-    for (let i = 1; i < sc.pts.length; i++) x.lineTo(sc.pts[i]!.x, sc.pts[i]!.y)
-    x.stroke()
-  }
-  if (mouse.inWindow) {
-    const rs = 34 + smoothSpd * 0.045 + (pointerDown ? 20 : 0)
-    x.globalAlpha = 0.55 + (pointerDown ? 0.3 : 0)
-    x.drawImage(dimpleRimSprite(), smoothX - rs / 2, smoothY - rs / 2, rs, rs)
-  }
-  for (const p of pressPulses) {
-    const f = clamp(p.life / p.maxLife, 0, 1)
-    const r = 6 + (1 - f) * 20
-    const size = r / 0.42
-    x.globalAlpha = 0.55 * f
-    x.drawImage(ring, p.x - size / 2, p.y - size / 2, size, size)
-  }
-  x.globalAlpha = 1
   x.globalCompositeOperation = 'source-over'
 }
 
@@ -1461,7 +1280,6 @@ function bandCoords(x: number, y: number, out: { t: number; d: number; w: number
   const cy = mt * mt * p.y0 + 2 * mt * t * p.y1 + t * t * p.y2
   const tx = 2 * (mt * (p.x1 - p.x0) + t * (p.x2 - p.x1))
   const ty = 2 * (mt * (p.y1 - p.y0) + t * (p.y2 - p.y1))
-  const tl = Math.hypot(tx, ty) || 1
   const vx = x - cx
   const vy = y - cy
   // 左法向：沿带前进方向逆时针转 90°
@@ -2500,61 +2318,17 @@ function drawDark() {
 const mouse = { x: -9999, y: -9999, inWindow: false }
 let smoothX = -9999
 let smoothY = -9999
-let prevSx = -9999
-let prevSy = -9999
-let smoothSpd = 0
-let lastMouseX = -9999
-let lastMouseY = -9999
-let pointerDown = false
-
-/** 指针在湖面上移动：首次进入给一个回拢圈；按住时追加划痕 */
-function interactMove(px: number, py: number) {
-  if (lastMouseX < -500) {
-    // 首次进入只对位 + 一个轻轻的回拢圈
-    spawnPressPulse(px, py)
-    return
-  }
-  if (!pointerDown) return
-  appendScratchPoint(px, py)
-}
-
-function pointerPressAt(px: number, py: number) {
-  pointerDown = true
-  if (props.isDark) return
-  spawnPressPulse(px, py)
-  beginScratch(px, py)
-}
-
-function pointerRelease() {
-  pointerDown = false
-  sealScratch()
-}
 
 function handleMouseMove(e: MouseEvent) {
   mouse.x = e.clientX
   mouse.y = e.clientY
   mouse.inWindow = true
-  if (!props.isDark) interactMove(e.clientX, e.clientY)
-  lastMouseX = e.clientX
-  lastMouseY = e.clientY
-}
-
-function handleMouseDown(e: MouseEvent) {
-  pointerPressAt(e.clientX, e.clientY)
-}
-
-function handleMouseUp() {
-  pointerRelease()
 }
 
 function handleMouseLeave() {
   mouse.x = -9999
   mouse.y = -9999
   mouse.inWindow = false
-  lastMouseX = -9999
-  lastMouseY = -9999
-  smoothSpd = 0
-  pointerRelease()
 }
 
 function handleTouchStart(e: TouchEvent) {
@@ -2563,9 +2337,6 @@ function handleTouchStart(e: TouchEvent) {
   mouse.x = t.clientX
   mouse.y = t.clientY
   mouse.inWindow = true
-  pointerPressAt(t.clientX, t.clientY)
-  lastMouseX = t.clientX
-  lastMouseY = t.clientY
 }
 
 function handleTouchMove(e: TouchEvent) {
@@ -2574,18 +2345,12 @@ function handleTouchMove(e: TouchEvent) {
   mouse.x = t.clientX
   mouse.y = t.clientY
   mouse.inWindow = true
-  if (!props.isDark) interactMove(t.clientX, t.clientY)
-  lastMouseX = t.clientX
-  lastMouseY = t.clientY
 }
 
 function handleTouchEnd() {
   mouse.x = -9999
   mouse.y = -9999
   mouse.inWindow = false
-  lastMouseX = -9999
-  lastMouseY = -9999
-  pointerRelease()
 }
 
 // ============================================================
@@ -2632,19 +2397,10 @@ function animate(ts: number) {
     if (smoothX < -500) {
       smoothX = mouse.x
       smoothY = mouse.y
-      prevSx = smoothX
-      prevSy = smoothY
     }
     const k = Math.min(1, 7 * dt)
     smoothX += (mouse.x - smoothX) * k
     smoothY += (mouse.y - smoothY) * k
-    // 平滑指针速度：驱动凹痕/水痕的大小（划得越快，水面开得越大）
-    const inst = Math.hypot(smoothX - prevSx, smoothY - prevSy) / Math.max(dt, 1e-3)
-    smoothSpd += (Math.min(inst, 2600) - smoothSpd) * Math.min(1, 8 * dt)
-    prevSx = smoothX
-    prevSy = smoothY
-  } else {
-    smoothSpd *= Math.max(0, 1 - 6 * dt)
   }
 
   if (!isSwitching.value) {
@@ -2698,8 +2454,6 @@ onMounted(() => {
 
   window.addEventListener('resize', handleResize)
   window.addEventListener('mousemove', handleMouseMove)
-  window.addEventListener('mousedown', handleMouseDown)
-  window.addEventListener('mouseup', handleMouseUp)
   window.addEventListener('mouseleave', handleMouseLeave)
   window.addEventListener('touchstart', handleTouchStart, { passive: true })
   window.addEventListener('touchmove', handleTouchMove, { passive: true })
@@ -2714,14 +2468,10 @@ onUnmounted(() => {
   pendingRevealToken = -1
   window.removeEventListener('resize', handleResize)
   window.removeEventListener('mousemove', handleMouseMove)
-  window.removeEventListener('mousedown', handleMouseDown)
-  window.removeEventListener('mouseup', handleMouseUp)
   window.removeEventListener('mouseleave', handleMouseLeave)
   window.removeEventListener('touchstart', handleTouchStart)
   window.removeEventListener('touchmove', handleTouchMove)
   window.removeEventListener('touchend', handleTouchEnd)
-  scratches = []
-  pressPulses = []
   leaves = []
 })
 </script>

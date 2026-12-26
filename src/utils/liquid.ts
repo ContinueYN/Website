@@ -739,7 +739,7 @@ export class Liquid {
   }
 
   private computeSurface(depth: number): number {
-    const { w, h, n, hgt, ys, yb } = this
+    const { n, hgt, ys, yb } = this
     const climb = this.o.wallClimb
     const shift = Math.max(1, Math.round(n * 0.05))
     let front = Infinity

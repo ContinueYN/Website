@@ -11,7 +11,7 @@
  *  - assembleGain 把噪声缩放收敛到 1 → 八十个碎面严丝合缝拼成完整球
  *  - 每个面的几何通过 a_base 属性塌缩为「标准半正方形三角」，再由实例矩阵
  *    插值到铺满视口的网格（40 格 × 2 = 80 菱形），形成盖满屏幕的彩色马赛克
- *  - onReveal 回调 → 宿主挂载内容，随后整层淡出露出网站
+ *  - onReveal 回调 → 宿主挂载内容，随后整层马赛克原位径向溶解为透明，露出下方网站
  *
  * 本模块含 three/webgpu，体积较大，由 ClusterIntro.vue 动态 import（App.vue 在
  * 加载完成时预热），避免拖慢首屏 window load。
@@ -21,7 +21,6 @@ import {
   pass,
   Fn,
   attribute,
-  positionLocal,
   float,
   mx_noise_float,
   vec3,
@@ -33,6 +32,9 @@ import {
   uniform,
   cameraPosition,
   distance,
+  vec4,
+  screenUV,
+  length,
 } from 'three/tsl'
 import { sobel } from 'three/addons/tsl/display/SobelOperatorNode.js'
 import { bayerDither } from 'three/addons/tsl/math/Bayer.js'
@@ -52,8 +54,13 @@ export interface ClusterIntroOptions {
 }
 
 export interface ClusterIntroHandle {
+  /** 开始退场：马赛克原位径向溶解为透明，露出下方页面 */
+  startDissolve: () => void
   dispose: () => void
 }
+
+/** 退场溶解时长（秒） */
+const DISSOLVE_DURATION = 1.2
 
 const SPIN_SPEED = -0.4
 /** 点击后碎片拼合成完整球 */
@@ -70,6 +77,8 @@ interface GridTarget {
   pos: any
   quat: any
   scale: number
+  /** 到屏幕中心的归一化距离（0=中心，1=最远角），决定径向铺开/收起的先后 */
+  d: number
 }
 
 type IntroState = 'spin' | 'assemble' | 'flatten' | 'return' | 'done'
@@ -120,14 +129,29 @@ export async function createClusterIntro(
   const renderPipeline = new THREE.RenderPipeline(renderer, scenePass)
 
   // ---------- 后处理：深度 Sobel 描边 + Bayer 抖动（逐字移植参考） ----------
+  /** 退场溶解进度：0=完整马赛克，1=完全溶解透明露出下方页面 */
+  const dissolve = uniform(0)
+  /** 溶解后半段马赛克颜色收敛目标：页面主题底色（浅色乳白 / 深色深空） */
+  const bgTint = uniform(new THREE.Vector3(0.98, 0.95, 0.89))
+  const tintColor = new THREE.Color()
   const scenePassColor = scenePass.getTextureNode()
   const scenePassDepth = scenePass.getTextureNode('depth')
   const scenePassSobel = sobel(scenePassDepth)
   const sobelPass = Fn(() => scenePassSobel.step(0.01))()
   const outputPass = Fn(() => {
     const result = scenePassColor.add(sobelPass)
-    result.assign(bayerDither(result))
-    return result
+    const rgb = bayerDither(result.rgb)
+    // 径向噪点溶解：order 越大越先化开（四周先、中心后），噪点打散边界避免整层几何收缩
+    const d = length(screenUV.sub(0.5)).mul(Math.SQRT2).clamp(0, 1)
+    const grain = mx_noise_float(screenUV.mul(9.0)).add(1).mul(0.5)
+    const order = d.mul(0.65).add(grain.mul(0.35)).clamp(0, 1)
+    const delay = float(1).sub(order).mul(0.55)
+    const local = dissolve.sub(delay).div(0.45).clamp(0, 1)
+    const vis = float(1).sub(local.smoothstep(0, 1))
+    // 快消失时颜色先向页面主题底色收敛，再整体透明，避免生硬叠加
+    const tinted = mix(rgb, bgTint, local.mul(0.85))
+    // 预乘 alpha 输出：画布透明处直接透出下方页面
+    return vec4(tinted.mul(vis), scenePassColor.a.clamp(0, 1).mul(vis))
   })()
   renderPipeline.outputNode = outputPass
 
@@ -439,10 +463,14 @@ export async function createClusterIntro(
             pos: new THREE.Vector3(cx, cy, 0),
             quat: h === 0 ? UP_QUAT : DOWN_QUAT,
             scale: cellSize,
+            d: 0,
           })
         }
       }
     }
+    let maxD = 0
+    for (const t of targets) maxD = Math.max(maxD, Math.hypot(t.pos.x, t.pos.y))
+    for (const t of targets) t.d = maxD > 0 ? Math.hypot(t.pos.x, t.pos.y) / maxD : 0
   }
 
   // ---------- 平铺：每帧把实例矩阵从「球心」插值到「网格」 ----------
@@ -452,15 +480,25 @@ export async function createClusterIntro(
   const tmpScale = new THREE.Vector3()
   const tmpMatrix = new THREE.Matrix4()
 
-  function applyFlatten(progress: number) {
+  /** 径向错峰占比：0.5 = 最内/最外碎片先动，另一半时长留给径向波传到边缘 */
+  const RADIAL_STAGGER = 0.5
+  const RADIAL_SPAN = 1 - RADIAL_STAGGER
+
+  /**
+   * reverse=false：进场铺满，中心先到位 → 径向向外铺开；
+   * reverse=true ：退场收起，四周先动 → 径向向中心收拢。
+   */
+  function applyFlatten(progress: number, reverse = false) {
     for (let n = 0; n < numFaces; n++) {
       // buildGridTargets() 保证 target 与 centroids 数量一致且已填充
       const target = targets[n]!
-      tmpPos.lerpVectors(centroids[n]!, target.pos, progress)
+      const delay = (reverse ? 1 - target.d : target.d) * RADIAL_STAGGER
+      const local = Math.min(1, Math.max(0, (progress - delay) / RADIAL_SPAN))
+      tmpPos.lerpVectors(centroids[n]!, target.pos, local)
       tmpQuatA.identity()
       tmpQuatB.copy(target.quat)
-      tmpQuatA.slerp(tmpQuatB, progress)
-      const s = 1 + (target.scale - 1) * progress
+      tmpQuatA.slerp(tmpQuatB, local)
+      const s = 1 + (target.scale - 1) * local
       tmpScale.set(s, s, 1)
       tmpMatrix.compose(tmpPos, tmpQuatA, tmpScale)
       facesMesh.setMatrixAt(n, tmpMatrix)
@@ -470,6 +508,7 @@ export async function createClusterIntro(
   // ---------- 状态机：spin → assemble → flatten → done ----------
   let state: IntroState = 'spin'
   let flattenProgress: { p: number } | null = null
+  let flattenReverse = false
   let assembleTimer = 0
 
   /** 点击后碎片先严丝合缝拼成完整球，定格一拍再平铺开 */
@@ -500,6 +539,7 @@ export async function createClusterIntro(
 
   function startFlatten() {
     state = 'flatten'
+    flattenReverse = false
     buildGridTargets()
     flattenProgress = { p: 0 }
     gsap.to(flattenProgress, {
@@ -518,6 +558,20 @@ export async function createClusterIntro(
     gsap.to(flattenMix, { value: 1, duration: FLATTEN_DURATION, ease: 'power2.inOut' })
   }
 
+  /** 铺满后原地溶解：颜色与 alpha 径向渐隐融入下方页面，不做任何几何回缩 */
+  function startDissolve() {
+    if (disposed.current) return
+    tintColor.set(document.documentElement.classList.contains('dark') ? '#121736' : '#f7f2e6')
+    bgTint.value.set(tintColor.r, tintColor.g, tintColor.b)
+    gsap.killTweensOf(dissolve)
+    gsap.to(dissolve, {
+      value: 1,
+      duration: DISSOLVE_DURATION,
+      ease: 'power1.inOut',
+      overwrite: true,
+    })
+  }
+
   // ---------- 回归模式：首帧即满屏马赛克，稍后反向拼回小球 ----------
   let returnTimer = 0
   if (opts.mode === 'return') {
@@ -529,13 +583,14 @@ export async function createClusterIntro(
     applyFlatten(1)
     // 先以完整马赛克亮相（宿主此时淡出故障闪烁层），随后反向拼球
     returnTimer = window.setTimeout(() => {
+      flattenReverse = true
       flattenProgress = { p: 1 }
       gsap.to(flattenProgress, {
         p: 0,
         duration: FLATTEN_DURATION,
         ease: 'power2.inOut',
         onUpdate: () => {
-          if (flattenProgress) applyFlatten(flattenProgress.p)
+          if (flattenProgress) applyFlatten(flattenProgress.p, true)
         },
         onComplete: () => {
           // 碎片恰好封合成完整球：定格一拍，随后裂开成自旋的碎片球
@@ -716,7 +771,7 @@ export async function createClusterIntro(
     // 否则马赛克仍按旧视口铺放，边缘会露出黑底
     if (state === 'flatten' || state === 'done') {
       buildGridTargets()
-      if (flattenProgress) applyFlatten(flattenProgress.p)
+      if (flattenProgress) applyFlatten(flattenProgress.p, flattenReverse)
     }
   })
   resizeObserver.observe(container)
@@ -734,6 +789,7 @@ export async function createClusterIntro(
     gsap.killTweensOf(radialGain)
     gsap.killTweensOf(assembleGain)
     gsap.killTweensOf(flattenMix)
+    gsap.killTweensOf(dissolve)
     gsap.killTweensOf(innerMesh.rotation)
     if (flattenProgress) gsap.killTweensOf(flattenProgress)
     renderer.setAnimationLoop(null)
@@ -745,5 +801,5 @@ export async function createClusterIntro(
     renderer.domElement.remove()
   }
 
-  return { dispose }
+  return { startDissolve, dispose }
 }

@@ -3,17 +3,9 @@
     <div class="container">
       <div class="contact-stage">
         <!-- 竖排大标题放到卡片左侧：CON 一列，TACT 从 N 的右下方接下去，连成一条 CONTACT 阶梯。
-             底部垫一块 Projects 同质感玻璃卡片，再从卡片的材质里把字形直接镂空挖掉 -->
+             字形本身由实时液体着色器填充，直接浮在页面背景上 -->
         <h2 class="side-title" aria-label="CONTACT">
-          <span class="title-card" :style="{ '--title-card-mask': cardMask }" aria-hidden="true">
-            <component
-              :is="titleCardComponent"
-              class="title-card-fill"
-              :class="{ 'is-live-glass': isLiveTitleGlass }"
-              v-bind="titleCardProps"
-            >
-              <span class="title-stars"></span>
-            </component>
+          <span class="title-card" aria-hidden="true">
             <span class="title-liquid" :style="{ '--title-liquid-mask': titleLiquidMask }">
               <canvas ref="titleLiquidRef" class="title-liquid-canvas"></canvas>
             </span>
@@ -166,13 +158,10 @@
 import {
   ref,
   reactive,
-  computed,
-  shallowRef,
   nextTick,
   onMounted,
   onBeforeUnmount,
   defineAsyncComponent,
-  type Component,
 } from 'vue'
 import { Liquid } from '@/utils/liquid'
 import { Shockwave } from '@/utils/shockwave'
@@ -186,48 +175,6 @@ const GlassActionButton = defineAsyncComponent(async () => {
   ])
   return mod.GlassActionButton
 })
-
-// 标题背景卡与 Projects 卡片共用实时液体玻璃组件：桌面端非减弱动效下异步升级，
-// 其余环境保留 CSS 玻璃外观；字母镂空蒙版直接作用在这层宿主上
-const titleCardComponent = shallowRef<Component | string>('div')
-const isLiveTitleGlass = computed(() => titleCardComponent.value !== 'div')
-const titleGlassOptics = {
-  bendDepth: 1,
-  bendCurve: 8,
-  dark: {
-    tint: 0.58,
-    tintColor: '#232238',
-    borderColor: '#c4b5fd',
-    borderAlpha: 0.34,
-    outlineColor: '#c4b5fd',
-    outlineAlpha: 0.1,
-  },
-}
-const titleCardProps = computed(() =>
-  titleCardComponent.value === 'div'
-    ? {}
-    : { live: true, tint: 0.52, blur: 5, optics: titleGlassOptics }
-)
-const titleGlassMedia =
-  typeof window !== 'undefined'
-    ? window.matchMedia('(min-width: 769px) and (prefers-reduced-motion: no-preference)')
-    : null
-let titleGlassPromise: Promise<Component> | null = null
-let titleGlassDisposed = false
-const syncTitleGlass = async () => {
-  if (!titleGlassMedia?.matches) {
-    titleCardComponent.value = 'div'
-    return
-  }
-  if (!titleGlassPromise) {
-    titleGlassPromise = Promise.all([
-      import('@techglint/liquid-glass-vue'),
-      import('@techglint/liquid-glass-vue/style.css'),
-    ]).then(([mod]) => mod.GlassCard)
-  }
-  const Card = await titleGlassPromise
-  if (!titleGlassDisposed && titleGlassMedia.matches) titleCardComponent.value = Card
-}
 
 interface ContactForm {
   name: string
@@ -243,8 +190,8 @@ type FieldKey = 'name' | 'email' | 'subject' | 'message'
 // SVG 作为图片加载时读不到页面 CSS 变量，字体栈必须与 globals 里的 --font-display 保持一致。
 const TITLE_MASK_FONT =
   "'Iowan Old Style','Palatino Linotype','Book Antiqua',Palatino,Charter,Georgia,'Noto Serif SC','Source Han Serif SC','Songti SC','STZhongsong','STSong','SimSun','Times New Roman',serif"
-// 卡片镂空蒙版：白色区域保留玻璃材质，字母处透明（直接从卡片里挖掉）。
-// 坐标与 CSS 中的 em 几何一一对应：缩放随 --title-fs 等比变化。
+// 字形蒙版几何：与 CSS 中 .title-card 的宽高比一一对应，缩放随 --title-fs 等比变化。
+// 每个字占 88 单位（字号 96），CON 一列、TACT 从 N 的右下方接续。
 const TITLE_CARD_MASK_W = 244.32
 const TITLE_CARD_MASK_H = 729.21
 const TITLE_COL_SCALE = 1.04158
@@ -262,19 +209,7 @@ const titleGlyphs = (word: string) =>
 const titleGlyphGroup = (word: string, x: number, y: number, fill: string) =>
   `<g transform='translate(${x} ${y}) scale(${TITLE_COL_SCALE})'>` +
   `<g fill='${fill}' stroke='${fill}' stroke-width='5' stroke-linejoin='round' font-family="${TITLE_MASK_FONT}" font-size='96' font-weight='700'>${titleGlyphs(word)}</g></g>`
-const cardMask = (() => {
-  const svg =
-    `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${TITLE_CARD_MASK_W} ${TITLE_CARD_MASK_H}'>` +
-    `<defs><mask id='cut' maskUnits='userSpaceOnUse' x='0' y='0' width='${TITLE_CARD_MASK_W}' height='${TITLE_CARD_MASK_H}'>` +
-    `<rect width='${TITLE_CARD_MASK_W}' height='${TITLE_CARD_MASK_H}' fill='#fff'/>` +
-    titleGlyphGroup('CON~', 34, 56, '#000') +
-    titleGlyphGroup('~TACT', 106.16, 218.96, '#000') +
-    `</mask></defs>` +
-    `<rect width='${TITLE_CARD_MASK_W}' height='${TITLE_CARD_MASK_H}' fill='#fff' mask='url(#cut)'/></svg>`
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
-})()
-
-// 与卡片镂空同几何的字形蒙版：把标题液体只注入被挖空的字形里
+// 标题液体蒙版：液体只注入字形区域
 const titleLiquidMask = (() => {
   const svg =
     `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${TITLE_CARD_MASK_W} ${TITLE_CARD_MASK_H}'>` +
@@ -737,8 +672,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  titleGlassDisposed = true
-  titleGlassMedia?.removeEventListener('change', syncTitleGlass)
   window.removeEventListener('resize', onResize)
   reducedMotion?.removeEventListener('change', applyReducedMotion)
   if (rafId) cancelAnimationFrame(rafId)
@@ -749,10 +682,6 @@ onBeforeUnmount(() => {
 
 onMounted(() => window.addEventListener('resize', onResize))
 onMounted(() => reducedMotion?.addEventListener('change', applyReducedMotion))
-onMounted(() => {
-  titleGlassMedia?.addEventListener('change', syncTitleGlass)
-  syncTitleGlass()
-})
 
 // ---- 交互：指针划过液面会推开水，输入时液面起涟漪，按发送按钮搅动液池 ----
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -1281,7 +1210,7 @@ const submitAction = async () => {
 }
 
 /* ============ 竖排大标题：CON / TACT 双列阶梯错落 ============ */
-/* 标题背后垫一层 Projects 同质感玻璃卡片，字母玻璃再用字形蒙版裁进各列字形内部。 */
+/* 竖排标题：字形由实时液体着色器直接填充，不垫背景卡片。 */
 .side-title {
   --title-fs: clamp(2.5rem, 4.8vw, 3.8rem);
   position: relative;
@@ -1296,232 +1225,12 @@ const submitAction = async () => {
   user-select: none;
 }
 
-/* 背景卡片：复刻 Projects/.card-content 的透光渐变、斜向镜面光带、边缘位移折射与内阴影。
-   玻璃材质铺在 .title-card-fill 上，再用蒙版把字母位置挖空，洞口直接露出页面背景 */
+/* 液体宿主：铺满字形蒙版区域，只用来裁剪液体画布，不绘制任何底板 */
 .title-card {
   position: absolute;
   inset: -0.44em -0.34em -0.4em -0.34em;
   z-index: 0;
-  border-radius: clamp(1.05rem, 3.6vw, 1.75rem);
   pointer-events: none;
-  isolation: isolate;
-  box-shadow:
-    0 30px 68px -22px rgba(31, 45, 61, 0.44),
-    0 10px 24px -12px rgba(31, 45, 61, 0.16);
-}
-
-.title-card-fill {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  isolation: isolate;
-  background:
-    radial-gradient(130% 115% at 12% 4%, rgba(255, 255, 255, 0.56) 0%, rgba(255, 255, 255, 0.16) 38%, rgba(255, 255, 255, 0) 64%),
-    linear-gradient(
-      118deg,
-      rgba(255, 255, 255, 0) 22%,
-      rgba(255, 255, 255, 0.24) 36%,
-      rgba(255, 255, 255, 0.04) 47%,
-      rgba(255, 255, 255, 0.14) 59%,
-      rgba(255, 255, 255, 0) 74%
-    ),
-    linear-gradient(
-      140deg,
-      rgba(252, 250, 255, 0.64) 0%,
-      rgba(246, 241, 250, 0.5) 48%,
-      rgba(255, 248, 252, 0.58) 100%
-    );
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  backdrop-filter: blur(22px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%) url(#lg-refract-card);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.9),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.28),
-    inset 0 0 32px rgba(255, 255, 255, 0.12);
-  -webkit-mask-image: var(--title-card-mask);
-  mask-image: var(--title-card-mask);
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-}
-
-.dark .title-card {
-  box-shadow:
-    0 32px 72px -22px rgba(0, 0, 0, 0.72),
-    0 10px 24px -12px rgba(0, 0, 0, 0.36);
-}
-
-.dark .title-card-fill {
-  background:
-    radial-gradient(130% 115% at 12% 4%, rgba(236, 232, 255, 0.16) 0%, rgba(236, 232, 255, 0.04) 38%, rgba(236, 232, 255, 0) 64%),
-    linear-gradient(
-      118deg,
-      rgba(255, 255, 255, 0) 22%,
-      rgba(226, 232, 240, 0.1) 36%,
-      rgba(255, 255, 255, 0.02) 47%,
-      rgba(203, 213, 225, 0.08) 59%,
-      rgba(255, 255, 255, 0) 74%
-    ),
-    linear-gradient(
-      140deg,
-      rgba(42, 40, 60, 0.84) 0%,
-      rgba(24, 23, 36, 0.88) 48%,
-      rgba(50, 46, 72, 0.84) 100%
-    );
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.36),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
-    inset 0 0 34px rgba(214, 206, 232, 0.1);
-}
-
-/* 实时玻璃宿主必须是纯色底：引擎要读取宿主背景色作为取样，渐变底会退回静态外观；
-   就绪后组件库接管透明底并绘制实时折射玻璃（与 Projects .card-content.is-live-glass 一致）。
-   染色：浅色取乳白微粉玻璃，与蓝色液体镂空字拉开对比；深色取烟灰紫炭玻璃（区别于 Projects 紫蓝星河） */
-.title-card-fill.is-live-glass {
-  --glass-tint: #f6f2f8;
-  background: rgba(246, 242, 248, 0.58);
-}
-
-.dark .title-card-fill.is-live-glass {
-  --glass-tint: #232238;
-  background: rgba(35, 34, 56, 0.66);
-}
-
-/* 玻璃切边高光：复刻 Projects/.card-content::after 的 1px 渐变亮环 */
-.title-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  border-radius: inherit;
-  padding: 1px;
-  pointer-events: none;
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.96) 0%,
-    rgba(255, 255, 255, 0.3) 26%,
-    rgba(255, 255, 255, 0) 48%,
-    rgba(255, 255, 255, 0.16) 68%,
-    rgba(255, 255, 255, 0.6) 100%
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  opacity: 0.88;
-}
-
-.dark .title-card::after {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.82) 0%,
-    rgba(255, 255, 255, 0.2) 26%,
-    rgba(255, 255, 255, 0) 48%,
-    rgba(196, 181, 253, 0.16) 68%,
-    rgba(196, 181, 253, 0.46) 100%
-  );
-}
-
-/* 卡内晕染：浅色为乳白微粉柔光（把舞台让给蓝色液体字），深色为低饱和烟灰紫柔光；
-   星点只在深色显示并压低饱和度，避免与 Projects 的紫蓝星河撞色 */
-.title-stars {
-  display: block;
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-  background-repeat: no-repeat;
-}
-
-.dark .title-stars {
-  filter: saturate(0.3);
-  background-image:
-    radial-gradient(2px 2px at 32% 32%, rgba(255, 255, 255, 0.85), transparent 65%),
-    radial-gradient(1.8px 1.8px at 64% 28%, rgba(196, 181, 253, 0.8), transparent 65%),
-    radial-gradient(1.8px 1.8px at 48% 62%, rgba(125, 211, 252, 0.75), transparent 65%),
-    radial-gradient(2px 2px at 74% 74%, rgba(255, 255, 255, 0.7), transparent 65%),
-    radial-gradient(1.6px 1.6px at 26% 74%, rgba(253, 230, 138, 0.7), transparent 65%);
-}
-
-.title-stars::before,
-.title-stars::after {
-  content: '';
-  position: absolute;
-  inset: -25%;
-  pointer-events: none;
-}
-
-.title-stars::before {
-  background:
-    radial-gradient(42% 36% at 18% 24%, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0) 70%),
-    radial-gradient(36% 42% at 84% 18%, rgba(255, 236, 244, 0.22) 0%, rgba(255, 236, 244, 0) 70%),
-    radial-gradient(48% 40% at 64% 86%, rgba(240, 232, 255, 0.18) 0%, rgba(240, 232, 255, 0) 72%),
-    radial-gradient(30% 30% at 8% 86%, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0) 70%);
-}
-
-.dark .title-stars::before {
-  background:
-    radial-gradient(40% 34% at 20% 26%, rgba(214, 206, 232, 0.12) 0%, rgba(214, 206, 232, 0) 68%),
-    radial-gradient(34% 40% at 82% 18%, rgba(203, 213, 225, 0.09) 0%, rgba(203, 213, 225, 0) 70%),
-    radial-gradient(46% 38% at 64% 84%, rgba(168, 162, 184, 0.08) 0%, rgba(168, 162, 184, 0) 70%),
-    radial-gradient(30% 30% at 8% 86%, rgba(12, 10, 20, 0.34) 0%, rgba(12, 10, 20, 0) 70%);
-  animation: titleNebulaFlow 20s ease-in-out infinite alternate;
-}
-
-.title-stars::after {
-  display: none;
-  background-image:
-    radial-gradient(1.8px 1.8px at 33% 24%, rgba(255, 255, 255, 0.95), transparent 60%),
-    radial-gradient(1.2px 1.2px at 24% 38%, rgba(191, 219, 254, 0.85), transparent 60%),
-    radial-gradient(1.4px 1.4px at 41% 52%, rgba(255, 255, 255, 0.75), transparent 60%),
-    radial-gradient(1px 1px at 36% 68%, rgba(233, 213, 255, 0.85), transparent 60%),
-    radial-gradient(1.6px 1.6px at 52% 28%, rgba(253, 230, 138, 0.8), transparent 60%),
-    radial-gradient(1.1px 1.1px at 58% 44%, rgba(255, 255, 255, 0.8), transparent 60%),
-    radial-gradient(1.3px 1.3px at 64% 62%, rgba(165, 243, 252, 0.85), transparent 60%),
-    radial-gradient(1px 1px at 49% 78%, rgba(255, 255, 255, 0.7), transparent 60%),
-    radial-gradient(1.7px 1.7px at 71% 34%, rgba(255, 255, 255, 0.9), transparent 60%),
-    radial-gradient(1.2px 1.2px at 76% 54%, rgba(233, 213, 255, 0.8), transparent 60%),
-    radial-gradient(1px 1px at 68% 76%, rgba(191, 219, 254, 0.75), transparent 60%),
-    radial-gradient(1.5px 1.5px at 30% 60%, rgba(255, 255, 255, 0.7), transparent 60%),
-    radial-gradient(1px 1px at 44% 36%, rgba(245, 208, 254, 0.8), transparent 60%),
-    radial-gradient(1.1px 1.1px at 56% 70%, rgba(255, 255, 255, 0.7), transparent 60%),
-    radial-gradient(1.4px 1.4px at 22% 50%, rgba(165, 243, 252, 0.7), transparent 60%),
-    radial-gradient(1px 1px at 80% 42%, rgba(255, 255, 255, 0.75), transparent 60%),
-    radial-gradient(1.3px 1.3px at 62% 30%, rgba(253, 230, 138, 0.7), transparent 60%),
-    radial-gradient(1px 1px at 38% 80%, rgba(255, 255, 255, 0.65), transparent 60%),
-    radial-gradient(1.2px 1.2px at 72% 68%, rgba(191, 219, 254, 0.75), transparent 60%),
-    radial-gradient(1.6px 1.6px at 46% 46%, rgba(255, 255, 255, 0.82), transparent 60%),
-    radial-gradient(1px 1px at 26% 28%, rgba(233, 213, 255, 0.7), transparent 60%),
-    radial-gradient(1.1px 1.1px at 82% 78%, rgba(255, 255, 255, 0.65), transparent 60%),
-    radial-gradient(1px 1px at 54% 58%, rgba(255, 255, 255, 0.6), transparent 60%);
-  background-repeat: no-repeat;
-}
-
-.dark .title-stars::after {
-  display: block;
-  animation:
-    titleStarDrift 32s ease-in-out infinite alternate,
-    titleStarTwinkle 5.2s ease-in-out infinite alternate;
-}
-
-@keyframes titleNebulaFlow {
-  0% { transform: translate3d(-3%, -2%, 0) rotate(-6deg) scale(1.08); }
-  50% { transform: translate3d(3%, 2%, 0) rotate(4deg) scale(1.16); }
-  100% { transform: translate3d(-1%, 3%, 0) rotate(10deg) scale(1.1); }
-}
-
-@keyframes titleStarDrift {
-  0% { transform: translate3d(-3%, -2%, 0); }
-  100% { transform: translate3d(3%, 2.5%, 0); }
-}
-
-@keyframes titleStarTwinkle {
-  0% { opacity: 0.55; }
-  100% { opacity: 1; }
 }
 
 .title-col {
@@ -1620,11 +1329,6 @@ const submitAction = async () => {
     transition: none !important;
   }
 
-  .title-stars,
-  .title-stars::before,
-  .title-stars::after {
-    animation: none;
-  }
 }
 </style>
 

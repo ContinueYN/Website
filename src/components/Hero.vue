@@ -256,8 +256,9 @@ function calligraphyLoop() {
 
 // ---------- 卡片碎裂（滚动驱动，可逆） ----------
 // 进度 p = scrollY / 终点，全部属性都是 p 的纯函数 → 上下滚天然可逆。
-// p=0      完整卡片
-// p>0      卡片换成碎片克隆，沿裂缝分离、旋转，p≥fadeStart 起淡出；
+// 视觉始终由「底板 + 碎片克隆」呈现（真实卡片只保留布局与交互命中），
+// p=0      碎片严丝合缝拼成完整卡片（唯一基础外观，无单独合体样式）
+// p>0      碎片沿裂缝分离、旋转，p≥fadeStart 起淡出；
 //          p=1 时整层隐藏（卡片滚出视野前完全消失）
 const cardRef = ref(null)
 const slotRef = ref(null)
@@ -270,8 +271,10 @@ let shatterP = 0
 let shatterLastT = 0
 let shatterEndPx = 1
 let shatterPhase = -1
+let shatterClockT = 0 // Hero 挂载时刻：克隆体里的持续 CSS 动画按此对齐相位
 let shatterGeos = []
 let shardEls = []
+let srcFades = [] // 真实卡片里的入场元素（克隆体逐帧同步其动画进度）
 let flyDirs = []
 let shatterRect = { left: 0, top: 0, w: 0, h: 0 }
 let cardObserver = null
@@ -353,25 +356,30 @@ function buildShatter() {
     const dl = Math.hypot(g.dx, g.dy) || 1
     return { x: g.dx / dl, y: g.dy / dl }
   })
+  const elapsed = Math.max(0, (performance.now() - shatterClockT) / 1000)
+  layer.style.setProperty('--spin-delay', `-${elapsed.toFixed(3)}s`)
+  srcFades = card.querySelectorAll('.fade-in-up')
   shardEls = shatterGeos.map((g, i) => {
     const wrap = document.createElement('div')
     wrap.className = 'shard'
     wrap.style.transformOrigin = `${g.cx.toFixed(1)}px ${g.cy.toFixed(1)}px`
     const clone = card.cloneNode(true)
     clone.classList.add('is-shard')
-    // 克隆体复制了真实卡片的内联 visibility（隐藏时重建会带过来），清掉让显隐完全跟随碎片层
+    // 克隆体复制了真实卡片的内联 visibility / opacity（重建时卡片已淡隐），清掉让克隆体正常显示
     clone.style.removeProperty('visibility')
+    clone.style.removeProperty('opacity')
     clone.style.clipPath = g.clip
     clone.style.webkitClipPath = g.clip
     clone.style.width = `${w}px`
     clone.style.height = `${h}px`
     dedupeIds(clone, i)
-    clone.querySelectorAll('.fade-in-up').forEach((el) => {
-      el.classList.add('is-visible')
-      el.style.animation = 'none'
-      el.style.opacity = '1'
-      el.style.transform = 'none'
-    })
+    // 持续型 CSS 动画（流光/波浪号/底座呼吸与轨道/气泡）用负延迟对齐原卡片相位，重建也不跳相
+    clone
+      .querySelectorAll('.welcome-text, .welcome-tilde, .swing-dock-aura, .swing-dock-field, .swing-dock-orbit')
+      .forEach((el) => {
+        el.style.animationDelay = `-${elapsed.toFixed(3)}s`
+      })
+    clone.querySelector('.swing-capsule')?.style.setProperty('--bubble-delay', `-${elapsed.toFixed(3)}s`)
     wrap.appendChild(clone)
     // 断面高光：只描裂缝边（不含卡片外缘），跟着碎片一起动
     const edges = svgEl('svg', {
@@ -394,9 +402,12 @@ function buildShatter() {
       docks: clone.querySelectorAll('.swing-dock'),
       avatar: clone.querySelector('.avatar'),
       paths: clone.querySelectorAll('.animated-svg path'),
+      fades: clone.querySelectorAll('.fade-in-up'),
       drawn: false,
     }
   })
+  // 视觉统一由碎片层（合并态即完整卡片）呈现：真实卡片仅保留布局与交互命中，不再参与绘制
+  card.style.opacity = '0'
 
   shatterPhase = -1
   if (flyActive) {
@@ -442,19 +453,8 @@ function scheduleRebuild() {
   rebuildTimer = window.setTimeout(syncShatterRect, 120)
 }
 
-// 换成碎片的瞬间，把真实卡片上还在跑的伪元素动画（虚线光环）定格到碎片上，避免跳变
-function freezePseudo() {
-  const card = cardRef.value
-  const layer = shatterRef.value
-  if (!card || !layer) return
-  const ring = card.querySelector('.avatar-wrapper')
-  if (ring) {
-    const t = getComputedStyle(ring, '::before').transform
-    if (t && t !== 'none') layer.style.setProperty('--spin', t)
-  }
-}
-
-// 碎片可见期间，把真实卡片里的动态内容同步进克隆体（声波画布 / 摆锤 / 书法进度）
+// 视觉永远由「底板 + 碎片克隆」呈现，逐帧把真实卡片里的动态内容同步进克隆体
+//（声波画布 / 摆锤 / 书法进度 / 入场与主题动画后的终态），p 只控制分离与淡出
 function syncShardContent() {
   const srcCanvas = waveCanvas.value
   const srcHost = swingHost.value
@@ -463,6 +463,11 @@ function syncShardContent() {
   const srcLines = [lineLRef.value, lineRRef.value]
   const srcDocks = [dockLRef.value, dockRRef.value]
   const playing = animationId !== null
+  const fadeStyles = []
+  for (const el of srcFades) {
+    const cs = getComputedStyle(el)
+    fadeStyles.push([cs.opacity, cs.transform])
+  }
   for (const s of shardEls) {
     if (s.ctx && srcCanvas && (playing || s.drawn)) {
       s.ctx.clearRect(0, 0, srcCanvas.width, srcCanvas.height)
@@ -471,6 +476,13 @@ function syncShardContent() {
     }
     if (srcHost && s.host) s.host.className = srcHost.className
     if (srcAvatar && s.avatar) s.avatar.className = srcAvatar.className
+    for (let i = 0; i < s.fades.length; i++) {
+      const st = fadeStyles[i]
+      const b = s.fades[i]
+      if (!st || !b) continue
+      if (b.style.opacity !== st[0]) b.style.opacity = st[0]
+      if (b.style.transform !== st[1]) b.style.transform = st[1]
+    }
     if (srcCap && s.cap) {
       s.cap.className = srcCap.className
       s.cap.style.transform = srcCap.style.transform
@@ -507,21 +519,16 @@ function syncShardContent() {
 }
 
 function applyShatter(p) {
-  const card = cardRef.value
   const layer = shatterRef.value
   const ghost = ghostRef.value
-  if (!shatterEnabled || !card || !layer || !ghost) return
+  if (!shatterEnabled || !layer || !ghost) return
 
-  const broken = p > 0
-  if (broken && shatterPhase !== 1) freezePseudo()
-  shatterPhase = broken ? 1 : 0
+  shatterPhase = p > 0 ? 1 : 0
 
   const sep = separation(p)
   const op = shardOpacity(p)
-  const gone = broken && op <= 0 // p=1：碎片必须完全消失
-  const show = broken && !gone
+  const show = op > 0 // p=1：碎片必须完全消失
 
-  card.style.visibility = broken ? 'hidden' : ''
   layer.style.visibility = show ? 'visible' : 'hidden'
   ghost.style.visibility = show ? 'visible' : 'hidden'
   if (!show) return
@@ -572,11 +579,9 @@ let flyActive = false
 let flyStartT = 0
 
 function applyFlyIn(q) {
-  const card = cardRef.value
   const layer = shatterRef.value
   const ghost = ghostRef.value
-  if (!card || !layer || !ghost || !shatterGeos.length) return
-  card.style.visibility = 'hidden'
+  if (!layer || !ghost || !shatterGeos.length) return
   layer.style.visibility = 'visible'
   ghost.style.visibility = 'visible'
 
@@ -607,7 +612,6 @@ function startHeroFlyIn() {
   if (!card || !slot) return
   syncShatterRect()
   if (!shardEls.length) return
-  freezePseudo()
   shatterP = 0
   flyActive = true
   flyStartT = performance.now()
@@ -809,6 +813,7 @@ const checkTheme = () => {
 
 onMounted(() => {
   checkTheme()
+  shatterClockT = performance.now()
   resizeCanvas()
   window.addEventListener('resize', resizeCanvas)
   window.addEventListener('resize', scheduleRebuild)
@@ -818,10 +823,9 @@ onMounted(() => {
   // 起笔时刻由 updateCalligraphy 检测遮罩卸载后决定
   initCalligraphyStrokes()
 
-  // 卡片碎裂：先建好碎片克隆与红线，再启动滚动循环；卡片尺寸变化时重建
+  // 卡片碎裂：先建好碎片克隆与红线；卡片尺寸变化时重建
   buildShatter()
   shatterLastT = performance.now()
-  shatterRafId = requestAnimationFrame(shatterLoop)
   window.addEventListener('hero-fly-in', startHeroFlyIn)
   if (window.ResizeObserver && cardRef.value) {
     cardObserver = new ResizeObserver(scheduleRebuild)
@@ -833,6 +837,8 @@ onMounted(() => {
   updateSwingGeometry()
   lastSwingT = performance.now()
   swingLoop()
+  // 碎片循环最后注册：每帧在书法与摆锤渲染后再同步克隆体，避免慢一帧
+  shatterRafId = requestAnimationFrame(shatterLoop)
   
   const observer = new IntersectionObserver((entries, obs) => {
     entries.forEach(entry => {
@@ -1690,6 +1696,8 @@ onBeforeUnmount(() => {
   border: 1.5px dashed var(--primary-color);
   opacity: 0.35;
   animation: art-spin 48s linear infinite;
+  /* 碎片克隆的负延迟由 .shatter-layer 上的 --spin-delay 注入，对齐原卡片旋转相位 */
+  animation-delay: var(--spin-delay, 0s);
   pointer-events: none;
 }
 
@@ -2055,6 +2063,7 @@ onBeforeUnmount(() => {
     radial-gradient(circle 1.5px at 68% 64%, rgba(255, 255, 255, 0.75) 98%, transparent) 11px 22px / 22px 44px repeat;
   opacity: calc(var(--vol, 1) * 0.8);
   animation: capsule-bubbles 2.6s linear infinite;
+  animation-delay: var(--bubble-delay, 0s);
 }
 
 @keyframes capsule-bubbles {
@@ -2408,20 +2417,11 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 
-/* 克隆体不重跑入场与循环动画：入场定格终态，光环取真实卡片换片瞬间的值 */
+/* 克隆体不重跑入场动画，逐帧由 syncShardContent 同步真实卡片的实时进度（此处为兜底终态） */
 .hero-card-slot :deep(.hero-content.is-shard .fade-in-up) {
   animation: none;
   opacity: 1;
   transform: none;
-}
-
-.hero-card-slot :deep(.hero-content.is-shard .avatar-wrapper::before) {
-  animation: none;
-  transform: var(--spin, none);
-}
-
-.hero-card-slot :deep(.hero-content.is-shard .wave-canvas) {
-  filter: none;
 }
 
 @media (max-width: 968px) {

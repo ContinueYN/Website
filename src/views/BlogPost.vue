@@ -1,6 +1,5 @@
 <template>
-  <div class="blog-post" :class="{ 'dark': isDark }">
-    <Header :isDark="isDark" @toggle-theme="toggleTheme" />
+  <div class="blog-post">
     <main>
       <!-- ==================== 文章头部 ==================== -->
       <section v-if="currentPost" class="post-hero" :class="toneFor(currentPost.category)">
@@ -133,7 +132,6 @@
         </div>
       </section>
     </main>
-    <Footer />
 
     <!-- 返回顶部 -->
     <transition name="totop">
@@ -148,17 +146,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, inject, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { Clock3 } from 'lucide-vue-next'
-import Header from '../components/Header.vue'
-import Footer from '../components/Footer.vue'
 import { useBlogPosts } from '../composables/useBlogPosts'
 
 const route = useRoute()
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const { isDark, toggleTheme } = inject<any>('theme')
 const { getPostById, getPrevPost, getNextPost } = useBlogPosts()
 
 const currentPostId = computed(() => Number(route.params.id))
@@ -888,11 +882,10 @@ onUnmounted(() => {
 
 @media (max-width: 768px) {
   .blog-post {
-    min-height: 100svh;
-    min-height: 100dvh;
+    min-height: var(--mobile-height);
   }
 
-  .post-hero { padding: 5.5rem 0 2.5rem; }
+  .post-hero { padding: 0.75rem 0 1.5rem; }
 
   .back-link {
     margin-bottom: 1.4rem;
@@ -914,7 +907,8 @@ onUnmounted(() => {
   .author-avatar { width: 44px; height: 44px; }
   .author-name { font-size: 0.95rem; }
 
-  .post-body-wrap { padding: 1rem 0 3rem; }
+  .to-top { bottom: var(--mobile-bottom); right: 1rem; }
+  .post-body-wrap { padding: 1rem 0; }
 
   .post-article {
     padding: 1.4rem 1.1rem;

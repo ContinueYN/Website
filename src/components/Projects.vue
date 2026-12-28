@@ -1,11 +1,12 @@
 <template>
   <section id="projects" class="projects">
+    <h1 v-if="isMobile" class="project-heading">项目集 <span>{{ projects.length }} 个项目</span></h1>
     <!-- 横向滚动容器（pin 视口）：两条跑马灯迁入内部，上下框住卡片行，
          整段横向滚动旅程中随 pin 一同钉在视口内 -->
     <div class="horizontal-scroll-section" ref="horizontalSectionRef">
       <div class="sticky-wrapper">
         <!-- 连续滚动文字 - 上：卡片行上方，向左 -->
-        <div class="scrolling-text-container marquee-top" aria-hidden="true">
+        <div v-if="!isMobile" class="scrolling-text-container marquee-top" aria-hidden="true">
           <div class="scrolling-text scrolling-left" ref="scrollingTextLeftRef">
             <span class="text-repeat">PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ </span>
             <span class="text-repeat">PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ </span>
@@ -18,7 +19,7 @@
             <div
               v-for="(project, index) in projects"
               :key="project.id"
-              class="project-card"
+              class="project-card" data-gleam
             >
               <component
                 :is="cardComponent"
@@ -113,7 +114,7 @@
         </div>
 
         <!-- 连续滚动文字 - 下：卡片行下方，向右 -->
-        <div class="scrolling-text-container marquee-bottom" aria-hidden="true">
+        <div v-if="!isMobile" class="scrolling-text-container marquee-bottom" aria-hidden="true">
           <div class="scrolling-text scrolling-right" ref="scrollingTextRightRef">
             <span class="text-repeat">PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ </span>
             <span class="text-repeat">PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ </span>
@@ -128,8 +129,10 @@
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import gsap from 'gsap'
 import ScrollTrigger from 'gsap/ScrollTrigger'
+import { mobileQuery } from '@/composables/useDevice'
 
-gsap.registerPlugin(ScrollTrigger)
+const isMobile = mobileQuery.matches
+if (!isMobile) gsap.registerPlugin(ScrollTrigger)
 
 const horizontalSectionRef = ref(null)
 const horizontalTrackRef = ref(null)
@@ -201,14 +204,7 @@ async function syncGlass() {
   if (!disposed && glassMedia.matches) cardComponent.value = GlassCard
 }
 
-const glassMedia =
-  typeof window !== 'undefined'
-    ? window.matchMedia('(min-width: 769px) and (prefers-reduced-motion: no-preference)')
-    : null
-
-function onGlassMediaChange() {
-  syncGlass()
-}
+const glassMedia = isMobile ? null : window.matchMedia('(prefers-reduced-motion: no-preference)')
 
 // 「More」抽屉：同一时间只展开一张卡的子抽屉，点外部或 Esc 收起
 const openMenuId = ref(null)
@@ -237,8 +233,7 @@ function onDocKeydown(e) {
 
 const repoPath = (url) => url.replace(/^https?:\/\/github\.com\//, '')
 
-// gsap.matchMedia 上下文：横向滚动仅桌面创建，断点切换时自动建/撤
-let mm = null
+let scrollContext = null
 
 const projects = ref([
   {
@@ -319,41 +314,37 @@ onMounted(() => {
   window.addEventListener('pointerdown', onDocPointerDown)
   window.addEventListener('keydown', onDocKeydown)
 
+  if (isMobile) return
+
   // 桌面端非减弱动效下，异步升级为实时液体玻璃卡片
-  glassMedia?.addEventListener('change', onGlassMediaChange)
+  glassMedia?.addEventListener('change', syncGlass)
   syncGlass()
 
-  // 连续滚动文字动画 - 向左
-  if (scrollingTextLeftRef.value) {
-    gsap.to(scrollingTextLeftRef.value, {
-      xPercent: -50,
-      ease: 'none',
-      duration: 20,
-      repeat: -1
-    })
-  }
-
-  // 连续滚动文字动画 - 向右
-  if (scrollingTextRightRef.value) {
-    gsap.fromTo(scrollingTextRightRef.value,
-      { xPercent: -50 },
-      {
-        xPercent: 0,
+  // 断点由布局统一处理；此处只负责桌面动画，卸载时一起撤销 pin 和行内样式。
+  scrollContext = gsap.context(() => {
+    // 连续滚动文字动画 - 向左
+    if (scrollingTextLeftRef.value) {
+      gsap.to(scrollingTextLeftRef.value, {
+        xPercent: -50,
         ease: 'none',
         duration: 20,
         repeat: -1
-      }
-    )
-  }
+      })
+    }
 
-  // 横向滚动：仅 ≥769px 创建（与 CSS 移动端 max-width:768px 互补）。
-  // 移动端不建触发器，避免无意义的 pin 包裹与假滚动；
-  // 距离必须在函数内实时测量：invalidateOnRefresh 重执行的正是这些函数，
-  // 若捕获挂载时的常量，跨断点 resize 后 pin 距离会停留在旧值
-  // （桌面→移动残留千余像素固定区，移动→桌面则横向滚动失灵）。
-  mm = gsap.matchMedia()
+    // 连续滚动文字动画 - 向右
+    if (scrollingTextRightRef.value) {
+      gsap.fromTo(scrollingTextRightRef.value,
+        { xPercent: -50 },
+        {
+          xPercent: 0,
+          ease: 'none',
+          duration: 20,
+          repeat: -1
+        }
+      )
+    }
 
-  mm.add('(min-width: 769px)', () => {
     const track = horizontalTrackRef.value
     const section = horizontalSectionRef.value
     if (!track || !section) return
@@ -382,13 +373,9 @@ onBeforeUnmount(() => {
   disposed = true
   window.removeEventListener('pointerdown', onDocPointerDown)
   window.removeEventListener('keydown', onDocKeydown)
-  glassMedia?.removeEventListener('change', onGlassMediaChange)
-  // 离开首页后停止无限滚动动画并解除 pin，否则 tween 会在后台持续运行。
-  // 只回收本组件的上下文；mm.revert 同时撤销 pin、触发器与行内样式
-  // （此前 ScrollTrigger.getAll().forEach(kill) 会误杀其他组件的触发器）
-  mm?.revert()
-  mm = null
-  gsap.killTweensOf([scrollingTextLeftRef.value, scrollingTextRightRef.value])
+  glassMedia?.removeEventListener('change', syncGlass)
+  scrollContext?.revert()
+  scrollContext = null
 })
 </script>
 
@@ -400,8 +387,7 @@ onBeforeUnmount(() => {
   /* 跑马灯纵向尺寸令牌：矮视口档位统一缩放用（默认值 ≈ 单条 122px） */
   --marquee-font-size: 3rem;
   --marquee-pad-y: 2rem;
-  /* 桌面悬浮导航 dock 的避让高度，仅 ≥769px 定义（见下方媒体查询） */
-  --nav-clearance: 0px;
+  --nav-clearance: 96px;
 }
 
 /* 连续滚动文字（位于 pin 视口内，上下框住卡片行） */
@@ -1472,13 +1458,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 桌面：dock 视觉底缘 ≈61px（0.9rem margin + ~46px bar），展开态 ~71px，取 96px 留余量 */
-@media (min-width: 769px) {
-  .projects {
-    --nav-clearance: 96px;
-  }
-}
-
 /* 矮视口降级：只压跑马灯、不动卡片尺寸，保证横向滚动观感不变。
    纵向预算 = 避让 96 + 跑马灯×2 + 卡片 500 + 呼吸量 */
 @media (min-width: 769px) and (max-height: 860px) {
@@ -1507,19 +1486,19 @@ onBeforeUnmount(() => {
 
 /* 响应式设计 */
 @media (max-width: 768px) {
-  .projects {
-    --marquee-font-size: 1.5rem;
-    --marquee-pad-y: 1rem;
+  .project-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin: 1.25rem var(--mobile-gutter) 1.5rem;
+    font-size: 2rem;
+    letter-spacing: .08em;
   }
-
-  .text-repeat {
-    letter-spacing: 0.2rem;
-  }
+  .project-heading span { font: 500 .85rem var(--font-body); color: var(--text-secondary); }
 
   .horizontal-scroll-section {
     height: auto;
-    padding: 3rem 0;
-    background:transparent;
+    overflow: visible;
   }
 
   .sticky-wrapper {
@@ -1536,29 +1515,28 @@ onBeforeUnmount(() => {
 
   .horizontal-track {
     flex-direction: column;
-    gap: 2rem;
-    padding: 0 1.5rem;
+    gap: 1.25rem;
+    padding: 0 var(--mobile-gutter);
     width: 100%;
-    transform: none !important;
   }
 
   .project-card {
+    border-radius: 24px;
     width: 100%;
     height: auto;
-    min-height: 400px;
   }
 
-  .card-content {
+  .card-content, .dark .card-content {
     height: auto;
     min-height: 400px;
-    padding: 1.55rem 1.5rem 1.4rem;
+    padding: 1.4rem var(--card-pad-x) var(--card-pad-b);
     border-radius: 24px;
-    --card-pad-x: 1.5rem;
+    --card-pad-x: clamp(1rem, 5vw, 1.5rem);
     --card-pad-b: 1.4rem;
-    --more-h: 2.45rem;
-    /* 移动端关闭 SVG 折射，退回轻量模糊 */
-    -webkit-backdrop-filter: blur(16px) saturate(170%);
-    backdrop-filter: blur(16px) saturate(170%);
+    --more-h: 44px;
+    background: var(--lens-fill);
+    border: 1px solid var(--lens-edge);
+    box-shadow: var(--lens-shadow);
   }
 
   .card-title {
@@ -1577,12 +1555,6 @@ onBeforeUnmount(() => {
     --trigger-inset: 0.8rem;
     left: 0.8rem;
     right: 0.8rem;
-  }
-
-  .more-panel {
-    /* 移动端同样退回纯模糊 */
-    -webkit-backdrop-filter: blur(18px) saturate(180%);
-    backdrop-filter: blur(18px) saturate(180%);
   }
 
   .drawer-body {

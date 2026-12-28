@@ -147,6 +147,13 @@ onMounted(() => {
       band: 0.16
     },
     {
+      name: 'pill',
+      href: buildDisplacementMap(256, 52, 5, 0.5, 0.23),
+      scale: 22,
+      radius: 0.5,
+      band: 0.23
+    },
+    {
       name: 'round',
       href: buildDisplacementMap(120, 120, 1, 0.5, 0.2),
       scale: 42,

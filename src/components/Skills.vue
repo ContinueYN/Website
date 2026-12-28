@@ -2,7 +2,7 @@
   <section id="skills" class="skills">
     <div ref="shellRef" class="skills-shell">
       <!-- 标题分列中轴白光两侧 -->
-      <div class="skills-head" aria-hidden="true">
+      <div class="skills-head" role="heading" aria-level="2" aria-label="我的技能">
         <span class="skills-word skills-word--left">MY</span>
         <span class="skills-word skills-word--right">SKILLS</span>
       </div>
@@ -12,7 +12,7 @@
         <div class="stage-interior">
           <!-- 三个不同风格的星球：故障 / 液态玻璃 / About 卡牌 -->
           <div
-            v-for="(planet, i) in planets"
+            v-for="(planet, i) in isMobile ? [] : planets"
             :key="planet.id"
             :ref="(el) => { if (el) planetEls[i] = el }"
             class="planet"
@@ -32,6 +32,7 @@
 
           <button
             type="button"
+            v-if="!isMobile"
             class="merge-trigger"
             :class="{ 'is-ready': mergeReady }"
             :aria-disabled="!mergeReady"
@@ -42,26 +43,21 @@
           <span class="merge-aura" aria-hidden="true"></span>
 
           <!-- 移动端专用入口：常驻可见的「启动技能终端」胶囊（桌面端隐藏，由整块舞台接管点击） -->
-          <button
-            type="button"
-            class="mobile-term-entry"
-            aria-label="启动技能终端"
-            @click.stop="onMergeClick"
-          >
+          <MobileGlassLink v-if="isMobile" class="mobile-term-entry" @click="onMergeClick">
             <span class="mte-dot" aria-hidden="true"></span>
             <span class="mte-text">启动技能终端</span>
             <span class="mte-arrow" aria-hidden="true">→</span>
-          </button>
+          </MobileGlassLink>
         </div>
 
         <!-- 左帷幕：保留原先的薄荷玻璃样式 -->
-        <div class="curtain-half curtain-left" aria-hidden="true">
+        <div v-if="!isMobile" class="curtain-half curtain-left" aria-hidden="true">
           <span class="curtain-fold curtain-fold--a"></span>
           <span class="curtain-fold curtain-fold--b"></span>
         </div>
 
         <!-- 右帷幕：Project 卡片同款 Liquid Glass -->
-        <div class="curtain-half curtain-right" aria-hidden="true">
+        <div v-if="!isMobile" class="curtain-half curtain-right" aria-hidden="true">
           <component
             :is="curtainComponent"
             class="curtain-glass"
@@ -73,16 +69,38 @@
         </div>
 
         <!-- 拉开幕布瞬间的中缝溢光 -->
-        <div class="open-flash" aria-hidden="true"></div>
+        <div v-if="!isMobile" class="open-flash" aria-hidden="true"></div>
       </div>
 
       <!-- 垂直白光分界线（参照光束图样） -->
-      <div class="beam" aria-hidden="true">
+      <div v-if="!isMobile" class="beam" aria-hidden="true">
         <span class="beam-halo"></span>
         <span class="beam-glow"></span>
         <span class="beam-core"></span>
         <span class="beam-flare"></span>
         <span class="beam-streak"></span>
+      </div>
+    </div>
+
+    <div v-if="isMobile" class="skill-list">
+      <div v-for="cat in skillCategories" :key="cat.id" class="skill-card" data-gleam>
+        <button
+          type="button"
+          class="skill-toggle"
+          :aria-expanded="!!expandedSkills[cat.id]"
+          :aria-controls="`skill-panel-${cat.id}`"
+          @click="expandedSkills[cat.id] = !expandedSkills[cat.id]"
+        >
+          <strong>{{ cat.name }}</strong>
+          <span class="skill-count">{{ cat.skills.length }} 项能力</span>
+          <ChevronDown :size="18" aria-hidden="true" />
+          <span class="skill-description">{{ cat.description }}</span>
+        </button>
+        <div :id="`skill-panel-${cat.id}`" class="skill-panel" :aria-hidden="!expandedSkills[cat.id]">
+          <div class="skill-panel-inner">
+            <ol><li v-for="skill in cat.skills" :key="skill">{{ skill }}</li></ol>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -187,13 +205,20 @@ import ballGlitch from '../assets/images/style-balls/ball-glitch.webp'
 import ballGlass from '../assets/images/style-balls/ball-liquid-glass.webp'
 import ballCard from '../assets/images/style-balls/ball-card-magic.webp'
 
+import { useRoute } from 'vue-router'
+import MobileGlassLink from './MobileGlassLink.vue'
+import { ChevronDown } from 'lucide-vue-next'
+import { mobileQuery } from '@/composables/useDevice'
+
+const isMobile = mobileQuery.matches
+const expandedSkills = ref({})
 const { lock: lockScroll, unlock: unlockScroll } = useScrollLock()
 
 const shellRef = ref(null)
 const stageRef = ref(null)
 const bhRef = ref(null)
 const isVisible = ref(false)
-const staticMode = ref(false)
+const staticMode = ref(isMobile)
 const mergeReady = ref(false)
 
 // 三颗不同材质的行星：初始相位错开，角速度略异，形成三体公转
@@ -238,21 +263,12 @@ function loadGlassCard() {
 
 async function syncGlass() {
   if (disposed) return
-  if (!glassMedia?.matches) {
+  if (!motionMedia?.matches) {
     curtainComponent.value = 'div'
     return
   }
   const GlassCard = await loadGlassCard()
-  if (!disposed && glassMedia.matches) curtainComponent.value = GlassCard
-}
-
-const glassMedia =
-  typeof window !== 'undefined'
-    ? window.matchMedia('(min-width: 769px) and (prefers-reduced-motion: no-preference)')
-    : null
-
-function onGlassMediaChange() {
-  syncGlass()
+  if (!disposed && motionMedia?.matches) curtainComponent.value = GlassCard
 }
 
 // ============ 终端状态 ============
@@ -759,6 +775,14 @@ let driver = null
 let lastInputAt = 0
 let nativeLocked = false
 
+// 通过桌面导航离开钉住的舞台时，先归还滚动控制权，让路由能定位到目标区块。
+const route = useRoute()
+watch(() => route.path, () => {
+  lastInputAt = -Infinity
+  stopAutoScroll()
+  if (driver?.locked) releaseLock(driver)
+})
+
 function scrollInstant(y) {
   window.scrollTo({ top: y, left: 0, behavior: 'instant' })
 }
@@ -995,7 +1019,7 @@ function renderScene(p) {
   // 三球先滑轮向中心完成融合，融合结束后才开始淡出
   const ballFade = 1 - easeInOut(clamp01((p - MERGE_END) / 0.07))
 
-  for (let i = 0; i < planets.length; i++) {
+  for (let i = 0; i < planetEls.length; i++) {
     const el = planetEls[i]
     if (!el) continue
     const pl = planets[i]
@@ -1072,8 +1096,8 @@ function tick(now) {
 }
 
 function syncMotionMode() {
-  const desktop = window.matchMedia('(min-width: 769px) and (prefers-reduced-motion: no-preference)').matches
-  if (desktop) {
+  syncGlass()
+  if (motionMedia?.matches) {
     staticMode.value = false
     blackHole?.setStatic(false)
     if (!driver) {
@@ -1128,15 +1152,17 @@ onMounted(() => {
     window.addEventListener('resize', onSceneResize)
   }
 
-  glassMedia?.addEventListener('change', onGlassMediaChange)
-  syncGlass()
+  window.addEventListener('keydown', onKeydown)
+  if (isMobile) {
+    syncMotionMode()
+    return
+  }
 
   // 桌面端：滚动锁住舞台位置，输入驱动动画；移动端 / 减弱动效：展示融合后的星体静帧
-  motionMedia = window.matchMedia('(min-width: 769px) and (prefers-reduced-motion: no-preference)')
+  motionMedia = window.matchMedia('(prefers-reduced-motion: no-preference)')
   motionMedia.addEventListener('change', syncMotionMode)
   syncMotionMode()
 
-  window.addEventListener('keydown', onKeydown)
   window.addEventListener('keydown', onScrollKey)
   window.addEventListener('wheel', onWheelCapture, { passive: false })
   window.addEventListener('mousedown', onMouseDown)
@@ -1161,7 +1187,6 @@ onBeforeUnmount(() => {
   ro = null
   motionMedia?.removeEventListener('change', syncMotionMode)
   motionMedia = null
-  glassMedia?.removeEventListener('change', onGlassMediaChange)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('keydown', onScrollKey)
   window.removeEventListener('wheel', onWheelCapture)
@@ -2394,6 +2419,7 @@ onBeforeUnmount(() => {
   caret-color: var(--ta);
   font-family: inherit;
   font-size: 0.95rem;
+  min-width: 0;
   width: min(46ch, 58vw);
   text-align: left;
 }
@@ -2469,11 +2495,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ============ 移动端终端入口（桌面端隐藏） ============ */
-.mobile-term-entry {
-  display: none;
-}
-
 @keyframes mte-pulse {
   0%, 100% {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 24%, transparent);
@@ -2488,11 +2509,61 @@ onBeforeUnmount(() => {
 /* ============ 响应式 ============ */
 @media (max-width: 768px) {
   .skills {
-    padding: 3.2rem 0 3.5rem;
+    padding: 1.5rem 0 0;
   }
 
+  .skill-list {
+    display: grid;
+    gap: .85rem;
+    margin: 1.5rem var(--mobile-gutter) 0;
+  }
+  .skill-card { border-radius: 26px; }
+  .skill-toggle strong { font-size: 1.05rem; }
+  .skill-toggle svg {
+    box-sizing: content-box;
+    padding: 5px;
+    border-radius: 50%;
+    background: var(--control-fill);
+    box-shadow: var(--lens-rim);
+    color: var(--mobile-accent);
+    transition: transform .32s ease;
+  }
+  .skill-toggle {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: .45rem;
+    width: 100%;
+    padding: 1.1rem 1.2rem;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .skill-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .skill-count { font-size: .78rem; color: var(--mobile-accent); }
+  .skill-description { grid-column: 1 / -1; font-size: .88rem; line-height: 1.65; color: var(--text-secondary); }
+  .skill-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows .38s cubic-bezier(.4, 0, .2, 1), opacity .28s ease;
+  }
+  .skill-panel[aria-hidden="false"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .skill-panel-inner { min-height: 0; overflow: hidden; }
+  .skill-list ol { margin: 0 1.2rem 1.1rem 2.2rem; font-size: .9rem; }
+  .skill-list li + li { margin-top: .8rem; }
+  .skill-list li::marker { color: var(--mobile-accent); }
+  .skill-list li { overflow-wrap: anywhere; }
+
   .skills-shell {
-    padding: 0 1.25rem;
+    padding: 0 var(--mobile-gutter);
   }
 
   .skills-head {
@@ -2518,30 +2589,10 @@ onBeforeUnmount(() => {
     position: absolute;
     left: 50%;
     bottom: 1.1rem;
-    transform: translateX(-50%);
+    translate: -50% 0;
     z-index: 9;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.68rem 1.1rem 0.68rem 0.95rem;
-    border-radius: 999px;
-    border: 1px solid var(--glass-border);
-    background: var(--glass-bg);
-    -webkit-backdrop-filter: blur(14px) saturate(1.5);
-    backdrop-filter: blur(14px) saturate(1.5);
-    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.4);
-    color: var(--text-primary);
-    font-family: inherit;
-    font-size: 0.86rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
     white-space: nowrap;
     cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  .mobile-term-entry:active {
-    transform: translateX(-50%) scale(0.96);
   }
 
   .mte-dot {
@@ -2559,10 +2610,6 @@ onBeforeUnmount(() => {
     line-height: 1;
   }
 
-  .dark .mobile-term-entry {
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  }
-
   .term-root {
     padding: 0.75rem;
   }
@@ -2571,7 +2618,14 @@ onBeforeUnmount(() => {
     width: 100%;
     height: 84vh;
     height: 84dvh;
-    border-radius: 10px;
+    border-radius: 26px;
+    box-shadow: inset 0 1px 1px #ffffff80, inset 0 -1px 2px #ffffff40, var(--t-win-shadow);
+  }
+
+  .term-close {
+    background: linear-gradient(145deg, #ffffff38, #ffffff09);
+    box-shadow: inset 0 1px 1px #ffffff80, 0 3px 8px #0002;
+    border-radius: 50%;
   }
 
   .term-header {
@@ -2603,6 +2657,8 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .skill-panel,
+  .skill-toggle svg,
   .curtain-stage,
   .curtain-half,
   .planet,

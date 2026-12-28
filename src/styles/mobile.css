@@ -1,0 +1,190 @@
+/* 只由窄屏布局使用。页内滚动交给 window，保持文章目录、AOS 与返回定位共用坐标。 */
+.mobile-layout {
+  --mobile-gutter: clamp(16px, 5vw, 28px);
+  --mobile-top: calc(64px + env(safe-area-inset-top, 0px));
+  --mobile-bottom: calc(94px + env(safe-area-inset-bottom, 0px));
+  --mobile-height: calc(100dvh - var(--mobile-top) - var(--mobile-bottom));
+  --mobile-accent: #075e59;
+  --text-secondary: #405a65;
+  --text-muted: #516878;
+  --glass-tint: #f8ffff;
+  --lens-tint: rgb(246 255 254 / 46%);
+  --lens-accent: rgb(50 206 186 / 15%);
+  --lens-edge: rgb(255 255 255 / 64%);
+  --lens-glint: rgb(255 255 255 / 95%);
+  --lens-depth: rgb(16 63 84 / 19%);
+  --lens-blur: blur(16px) saturate(165%);
+  --lens-spring: cubic-bezier(.22, 1.4, .36, 1);
+  /* 卡片中央保留平整的阅读面，边缘两侧反射环境光。 */
+  --lens-fill:
+    radial-gradient(110% 80% at 4% -14%, var(--lens-edge), transparent 64%),
+    radial-gradient(90% 78% at 100% 108%, var(--lens-accent), transparent 84%),
+    linear-gradient(122deg, transparent 18%, #ffffff0e 36%, transparent 52%), var(--lens-tint);
+  --lens-rim: inset 0 1px 1px var(--lens-glint), inset 1px 0 2px #ffffff36,
+    inset 0 -1px 2px var(--lens-edge), inset -1px 0 2px #ffffff26,
+    inset 0 0 10px #ffffff12;
+  --lens-shadow: var(--lens-rim), 0 16px 32px -12px var(--lens-depth), 0 3px 8px #142f490d;
+  /* 小控件曲率更高，光带更集中；嵌套在玻璃上的标签不重复采样背景。 */
+  --control-fill:
+    radial-gradient(90% 95% at 18% -16%, var(--lens-glint), transparent 72%),
+    radial-gradient(80% 100% at 96% 122%, var(--lens-edge), transparent 80%),
+    linear-gradient(137deg, #ffffff1f, var(--lens-accent)), var(--lens-tint);
+  --control-shadow: var(--lens-rim), 0 5px 12px -4px var(--lens-depth);
+  min-height: 100dvh;
+  padding-bottom: var(--mobile-bottom);
+  overflow-x: clip;
+}
+.dark .mobile-layout {
+  --mobile-accent: #efeaff;
+  --text-secondary: #cbd2ea;
+  --text-muted: #b2bcdd;
+  --glass-tint: #181638;
+  --lens-tint: rgb(20 23 53 / 55%);
+  --lens-accent: rgb(143 134 255 / 23%);
+  --lens-edge: rgb(208 216 255 / 23%);
+  --lens-glint: rgb(240 242 255 / 56%);
+  --lens-depth: rgb(4 5 32 / 50%);
+}
+
+/* 列表共用已有的 SVG 边缘折射贴图，不为每个条目创建 WebGL 画布。 */
+.mobile-layout .mobile-page :is(.skill-card, .post-card, .post-article, .nav-item a, .footer) {
+  background: var(--lens-fill);
+  border: 1px solid var(--lens-edge);
+  box-shadow: var(--lens-shadow);
+  -webkit-backdrop-filter: var(--lens-blur);
+  backdrop-filter: var(--lens-blur);
+  backdrop-filter: blur(12px) saturate(165%) url(#lg-refract-card);
+}
+.mobile-layout .mobile-page .post-article {
+  background: linear-gradient(var(--bg-card), var(--bg-card)), var(--lens-fill);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.mobile-layout .mobile-page :is(.hero-stats, .cat-btn, .to-top, .btn, .social-icon,
+    .back-link, .share-btn, .read-more, .drawer-github, .morph) {
+  color: var(--mobile-accent);
+  background: var(--control-fill);
+  border: 1px solid var(--lens-edge);
+  box-shadow: var(--control-shadow);
+  -webkit-backdrop-filter: var(--lens-blur);
+  backdrop-filter: var(--lens-blur);
+}
+.mobile-layout .mobile-page :is(.hero-stats, .cat-btn, .btn, .social-icon, .back-link, .read-more) {
+  border-radius: 999px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+.mobile-layout .mobile-page :is(.back-link, .read-more, .social-icon) {
+  display: inline-flex;
+  padding: .5rem 1rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.mobile-layout .mobile-page :is(.cat-btn.active, .morph.open) {
+  border-color: color-mix(in srgb, var(--primary-color) 62%, var(--lens-edge));
+  box-shadow: var(--control-shadow), 0 0 0 3px var(--lens-accent);
+}
+.mobile-layout .mobile-page .cat-scroller .cat-btn.active {
+  color: var(--mobile-accent);
+  background: linear-gradient(var(--lens-accent), var(--lens-accent)), var(--control-fill);
+  font-weight: 700;
+}
+.mobile-layout .mobile-page :is(.share-btn, .to-top) {
+  height: 44px;
+  width: 44px;
+  border-radius: 50%;
+  backdrop-filter: blur(8px) saturate(170%) url(#lg-refract-round);
+}
+.mobile-layout .mobile-page :is(.back-tag, .card-tag, .post-tag, .card-cat, .hero-cat) {
+  background: linear-gradient(145deg, #ffffff26, var(--lens-accent));
+  color: var(--mobile-accent);
+  border: 1px solid var(--lens-edge);
+  box-shadow: inset 0 1px 1px #ffffff40, inset 0 -1px 2px #ffffff1a;
+  border-radius: 999px;
+}
+.mobile-layout .mobile-page .footer {
+  padding: 1.8rem 0 1rem;
+  margin: 0 var(--mobile-gutter);
+  border-radius: 28px;
+  overflow: hidden;
+}
+.mobile-layout .footer-social { gap: .45rem; flex-wrap: wrap; }
+.mobile-layout .footer-social .social-icon { padding-inline: .7rem; font-size: .82rem; }
+
+.mobile-masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--mobile-top);
+  padding: env(safe-area-inset-top, 0px) var(--mobile-gutter) 0;
+}
+.mobile-masthead .desktop-hint {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--text-secondary);
+  font: 500 clamp(.75rem, 3.4vw, .88rem)/1.4 var(--font-body);
+  letter-spacing: .04em;
+}
+.desktop-hint svg { color: var(--mobile-accent); flex: none; }
+.mobile-page {
+  min-height: var(--mobile-height);
+  max-width: 38rem;
+  margin-inline: auto;
+}
+.mobile-page .about-actions { text-align: center; margin: 1.75rem 0 2rem; }
+.mobile-page .about-actions .mobile-glass-link { min-width: 12rem; }
+
+/* 高光独立于折射层，不覆盖按钮热点或占用卡片原本的变换。 */
+.mobile-layout :is(.skill-card, .cat-btn, .social-icon) { position: relative; }
+.mobile-layout [data-gleam]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(145px circle at var(--touch-x, 50%) var(--touch-y, 0%),
+    var(--lens-glint), transparent 100%);
+  box-shadow: inset 0 0 0 1px var(--lens-glint);
+  transition: opacity .42s ease-out;
+}
+.mobile-layout [data-gleam]:active::after { opacity: .38; transition-duration: .06s; }
+.mobile-layout :is(button, a, [data-gleam]) { -webkit-tap-highlight-color: transparent; }
+.mobile-layout :focus-visible { outline: 2px solid var(--mobile-accent); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-layout .mobile-page :is(.social-icon, .cat-btn, .share-btn, .back-link, .to-top,
+      .skill-card, .nav-item a, .drawer-github) {
+    transition: scale .36s var(--lens-spring), box-shadow .25s, color .2s;
+  }
+  .mobile-layout .mobile-page :is(.social-icon, .cat-btn, .share-btn, .back-link, .to-top,
+      .nav-item a, .drawer-github):active {
+    scale: .94;
+    transition-duration: .1s;
+  }
+  .mobile-layout .mobile-page .post-card {
+    transition: opacity .65s ease, transform .65s ease, scale .36s var(--lens-spring), box-shadow .25s;
+  }
+  .mobile-layout .mobile-page :is(.post-card:active, .skill-card:has(.skill-toggle:active)) {
+    scale: .983;
+    transition-duration: .1s;
+  }
+  .mobile-page { animation: mobile-in 260ms ease-out; }
+  @keyframes mobile-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-layout [data-gleam]::after { content: none; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .mobile-layout, .dark .mobile-layout {
+    --lens-tint: var(--bg-primary);
+    --lens-edge: var(--border-color);
+  }
+}

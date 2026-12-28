@@ -1,12 +1,27 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import Hero from '@/components/Hero.vue'
+import About from '@/components/About.vue'
+import Skills from '@/components/Skills.vue'
+import Projects from '@/components/Projects.vue'
+import Contact from '@/components/Contact.vue'
+import { mobileQuery } from '@/composables/useDevice'
+
+// 同一组链接：手机渲染对应组件，桌面定位到长页中的同名区块。
+export const sections = [
+  { id: 'home', component: Hero },
+  { id: 'about', component: About },
+  { id: 'skills', component: Skills },
+  { id: 'projects', component: Projects },
+  { id: 'contact', component: Contact }
+]
 
 const routes = [
-  {
-    path: '/',
-    name: 'Home',
-    // 首页由 App.vue 直接渲染，占位组件只用于保留 `/` 的路由匹配
-    component: { name: 'HomeRoute', render: () => null }
-  },
+  ...sections.map(({ id, component }) => ({
+    path: id === 'home' ? '/' : `/${id}`,
+    name: id === 'home' ? 'Home' : id,
+    component,
+    meta: { section: id }
+  })),
   {
     path: '/blog',
     name: 'Blog',
@@ -25,15 +40,29 @@ const routes = [
   }
 ]
 
+// 只记住常驻标签的浏览位置，不缓存仍会运行 WebGL / 计时器的组件。
+const tabPositions = new Map<string, number>()
 const router = createRouter({
   history: createWebHashHistory(),
   routes,
-  scrollBehavior(_to, _from, savedPosition) {
-    if (savedPosition) {
-      return savedPosition
-    } else {
-      return { top: 0 }
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return { ...savedPosition, behavior: 'instant' }
+    if (mobileQuery.matches) {
+      return { top: to.path === from.path ? 0 : tabPositions.get(to.path) ?? 0, behavior: 'instant' }
     }
+    if (to.meta.section) {
+      // 首次访问时区块可能仍在等待加载遮罩；由 DesktopLayout 挂载时定位。
+      if (!from.matched.length) return false
+      const smooth = from.meta.section && !matchMedia('(prefers-reduced-motion: reduce)').matches
+      return { el: `#${to.meta.section}`, behavior: smooth ? 'smooth' : 'instant' }
+    }
+    return { top: 0, behavior: 'instant' }
+  }
+})
+
+router.beforeEach((to, from) => {
+  if (mobileQuery.matches && from.path !== to.path && (from.meta.section || from.name === 'Blog')) {
+    tabPositions.set(from.path, window.scrollY)
   }
 })
 

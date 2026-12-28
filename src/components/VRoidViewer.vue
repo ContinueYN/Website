@@ -1563,13 +1563,4 @@ function removeDebugApi() {
   .sector { transform: none; }
   .wheel-layer.open .sector.hot { transform: scale(1.04); }
 }
-
-@media (max-width: 768px) {
-  .vroid-viewer { width: 220px; height: 260px; --ws: 0.80; }
-  .action-caption { font-size: 0.72rem; padding: 4px 11px; bottom: 6px; }
-}
-@media (max-width: 480px) {
-  .vroid-viewer { width: 180px; height: 220px; --ws: 0.66; }
-  .action-caption { bottom: 4px; }
-}
 </style>

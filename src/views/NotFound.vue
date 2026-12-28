@@ -1,6 +1,5 @@
 <template>
-  <div class="not-found" :class="{ 'dark': isDark }">
-    <Header :isDark="isDark" @toggle-theme="toggleTheme" />
+  <div class="not-found">
     <main>
       <section class="not-found-content">
         <div class="container">
@@ -11,18 +10,8 @@
         </div>
       </section>
     </main>
-    <Footer />
   </div>
 </template>
-
-<script setup>
-import Header from '../components/Header.vue'
-import Footer from '../components/Footer.vue'
-// 复用全局主题逻辑：直接读写 localStorage 会因序列化格式不一致导致主题判断失效
-import { useTheme } from '../composables/useTheme'
-
-const { isDark, toggleTheme } = useTheme()
-</script>
 
 <style scoped>
 .not-found {
@@ -61,8 +50,8 @@ const { isDark, toggleTheme } = useTheme()
 
 @media (max-width: 768px) {
   .not-found {
-    min-height: 100svh;
-    min-height: 100dvh;
+    min-height: var(--mobile-height);
+    background: transparent;
   }
 
   .not-found-content h1 {

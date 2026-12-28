@@ -8,6 +8,7 @@ import '@/styles/globals.css'
 import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
+import { mobileQuery } from './composables/useDevice'
 import { shouldSkipCluster } from './utils/clusterGate'
 
 // 导入 AOS 样式
@@ -18,7 +19,7 @@ import 'aos/dist/aos.css'
 {
   const hashPath = window.location.hash.replace(/^#/, '') || '/'
   const initialPath = router.resolve(hashPath).path
-  if (!initialPath.startsWith('/blog') && !shouldSkipCluster()) {
+  if (initialPath === '/' && !shouldSkipCluster()) {
     ;(window as unknown as { __awaitCluster?: boolean }).__awaitCluster = true
   }
 }
@@ -26,8 +27,11 @@ import 'aos/dist/aos.css'
 // 页脚 3D 模型：页面一打开就并行预取（低优先级 fetch，不影响 load 事件
 // 与首屏加载动画时长），滚到页脚时直接消费缓存
 import { preloadVrmModel, prefetchViewerChunk } from './utils/vrmPreload'
-preloadVrmModel()
-prefetchViewerChunk()
+// 移动端页脚使用静态插画，不预取模型或查看器。
+if (!mobileQuery.matches) {
+  preloadVrmModel()
+  prefetchViewerChunk()
+}
 
 // 主题初始化.
 function applyThemeClass(isDark: boolean) {

@@ -1,5 +1,5 @@
 <template>
-  <div id="app" :class="{ 'dark': isDark }">
+  <div :class="{ 'dark': isDark }">
     <!-- 艺术背景 - 所有页面都显示 -->
     <ArtBackground
       :particle-count="isDark ? 120 : 60"
@@ -25,32 +25,10 @@
     <!-- 全站故障闪烁层：回归流程的最外层，马赛克首帧就绪后淡出 -->
     <GlitchStorm v-if="glitchStorm" :leaving="glitchLeaving" />
 
-    <!-- 博客相关页面 -->
-    <template v-if="isBlogPath">
-      <router-view v-slot="{ Component }">
-        <transition name="fade" mode="out-in">
-          <component :is="Component" />
-        </transition>
-      </router-view>
-    </template>
-    
-    <!-- 首页内容 - 等待加载动画完成后才渲染，带淡入过渡 -->
-    <template v-else-if="showContent">
-      <div class="home-content" :class="{ 'content-ready': contentReady }">
-        <Header :isDark="isDark" @toggle-theme="toggleTheme" />
-        <main>
-          <Hero />
-          <About />
-          <Skills />
-          <Projects />
-          <Contact />
-        </main>
-        <Footer />
-      </div>
-    </template>
-
-    <!-- 加载中：显示空白（loadback 覆盖层正在播放动画） -->
-    <template v-else>
+    <template v-if="showContent">
+      <MobileLayout v-if="isMobile" :is-dark="isDark" @toggle-theme="toggleTheme" />
+      <DesktopLayout v-else :class="{ 'content-ready': contentReady }"
+        :is-dark="isDark" @toggle-theme="toggleTheme" />
     </template>
   </div>
 </template>
@@ -58,15 +36,11 @@
 <script setup lang="ts">
 /// <reference types="vite/client" />
 import '@/styles/globals.css'
-import { ref, onMounted, onUnmounted, nextTick, computed, provide, watch } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import Header from './components/Header.vue'
-import Hero from './components/Hero.vue'
-import About from './components/About.vue'
-import Skills from './components/Skills.vue'
-import Projects from './components/Projects.vue'
-import Contact from './components/Contact.vue'
-import Footer from './components/Footer.vue'
+import DesktopLayout from './layouts/DesktopLayout.vue'
+import MobileLayout from './layouts/MobileLayout.vue'
+import { useDevice } from './composables/useDevice'
 import ArtBackground from './components/ArtBackground.vue'
 import GlassDefs from './components/GlassDefs.vue'
 import ClusterIntro from './components/ClusterIntro.vue'
@@ -78,6 +52,7 @@ import { shouldSkipCluster } from './utils/clusterGate'
 import { initClickBurst } from './utils/clickBurst'
 
 const { isDark, toggleTheme } = useTheme()
+const { isMobile } = useDevice()
 let stopClickBurst: (() => void) | undefined
 const { lock: lockScroll, unlock: unlockScroll } = useScrollLock()
 const route = useRoute()
@@ -152,19 +127,10 @@ watch(showIntro, (v) => {
   else if (!heroIntroRunning) unlockIntroScroll()
 })
 
-// 计算是否是博客相关路径
-// 直接访问 /#/blog 时，Blog.vue 是异步路由组件，首次导航完成前 route.path 仍是 '/'
-// （matched 为空），会导致加载收尾误判为首页并进入 3D 转场；此时回退到 location.hash 判断
-const isBlogPath = computed(() => {
-  if (route.matched.length > 0) return route.path.startsWith('/blog')
-  const hashPath = window.location.hash.replace(/^#/, '') || '/'
-  return hashPath.startsWith('/blog')
-})
-
-// 提供主题状态和切换函数给所有子组件
-provide('theme', {
-  isDark,
-  toggleTheme
+// 首轮导航可能还在加载异步组件，不能把此时的默认路径误判为桌面首页。
+const isDesktopHome = computed(() => {
+  const path = route.matched.length ? route.path : router.resolve(location.hash.slice(1) || '/').path
+  return !isMobile.value && path === '/'
 })
 
 // 挂载主页内容（内容淡入；AOS 由 initAOS 单独触发，保证 intro 遮罩未揭时入场动画不被吞掉）
@@ -275,17 +241,16 @@ onMounted(() => {
   }
   // 等待加载动画完成后决定走哪条路
   const onLoadComplete = () => {
-    if (isBlogPath.value) {
-      // 博客路径不经 intro：直接让加载遮罩淡出
-      // 博客页面同样使用 data-aos 动画，必须初始化 AOS，否则元素停留在 opacity:0（空白）
-      initAOS()
-      // 路由组件尚未加载完成时，等首轮导航就绪再淡出，避免露出空白
-      if (route.matched.length > 0) notifyIntroReady()
-      else router.isReady().finally(notifyIntroReady)
+    if (!isDesktopHome.value) {
+      router.isReady().then(() => {
+        revealContent()
+        initAOS()
+        notifyIntroReady()
+      })
       return
     }
     if (shouldSkipCluster()) {
-      // 不支持 WebGPU / 移动端：跳过 3D 转场，直接显示内容（保持原行为）。
+      // 不支持 WebGPU 或减少动效：跳过 3D 转场，直接显示内容。
       // 内容先在遮罩后挂载好，让加载结束时的欢迎语录停留片刻再淡出遮罩，
       // 与桌面端 intro 首帧就绪前的停留观感对齐
       revealContent()
@@ -324,34 +289,20 @@ onUnmounted(() => {
   releaseGlitchLock()
 })
 
-// 监听路由变化，刷新 AOS；intro 期间跳到博客则卸载转场
-watch(route, () => {
-  if (isBlogPath.value) {
-    const introWasRunning = showIntro.value
-    showIntro.value = false
-    // 切到博客时转场被卸载，不再等 done：释放回归锁；Hero 若已卸载其 unmount 会释放 intro 锁
-    releaseGlitchLock()
-    if (!heroIntroRunning) unlockIntroScroll()
-    initAOS()
-    // 加载/转场进行中直接改 hash 到博客：卸载转场会中断它的 ready 信号，
-    // 主动走加载收尾，避免遮罩一直停在加载界面
-    if (introWasRunning) {
-      if (!(window as unknown as { __loadingComplete?: boolean }).__loadingComplete) {
-        window.dispatchEvent(new Event('cluster-failed'))
-      } else {
-        notifyIntroReady()
-      }
-    }
-  }
-  setTimeout(() => {
-    AOS.refresh()
-  }, 300)
+// 加载时切换到分区或切到窄屏，不再等待已卸载的 3D 转场发出 ready。
+watch(isDesktopHome, (home) => {
+  if (!home && showIntro.value) onIntroDone()
 })
+
+watch([showContent, isMobile, () => route.path], () => {
+  if (aosInited && showContent.value) AOS.refreshHard()
+}, { flush: 'post' })
 </script>
 
 <style>
 #app {
   min-height: 100vh;
+  min-height: 100dvh;
   position: relative;
   background: transparent;
   transition: background-color 0.3s ease;
@@ -366,27 +317,10 @@ watch(route, () => {
   opacity: 1;
 }
 
-/* 确保内容在背景之上；排除 header，避免覆盖 header 的 fixed 定位；
-   排除 cluster-intro（3D 开场转场需盖在内容之上） */
-#app > *:not(.particle-canvas):not(.header):not(.cluster-intro) {
+/* 仅提升页面布局，不能覆盖隐藏 SVG 定义和全屏特效的定位。 */
+.home-content,
+.mobile-layout {
   position: relative;
   z-index: 1;
-}
-
-/* 移动端地址栏收起/展开时避免首屏高度跳动 */
-@media (max-width: 768px) {
-  #app {
-    min-height: 100svh;
-    min-height: 100dvh;
-  }
-
-  /* 主页内容整体横向裁切，从根上杜绝移动端左右滚动：
-     - clip 不产生滚动容器，body 不会退化成滚动容器，fixed 导航栏仍相对视口固定（不被压缩/藏起）
-     - 导航栏 / 弹窗的包含块是视口，本规则不会裁掉它们
-     - hidden 作为旧浏览器（<iOS16）回退，clip 覆盖它 */
-  .home-content {
-    overflow-x: hidden;
-    overflow-x: clip;
-  }
 }
 </style>

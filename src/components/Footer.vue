@@ -4,14 +4,21 @@
       <div class="footer-content">
         <div class="footer-section">
           <h3 class="footer-logo">Portfolio</h3>
-          <div class="footer-description-wrapper" ref="viewerZone">
+          <img
+            v-if="isMobile"
+            class="footer-chibi"
+            src="@/assets/images/yuno-chibi.svg"
+            alt="叉腰的 Q 版猫耳少女"
+            width="440"
+            height="512"
+            loading="lazy"
+            decoding="async"
+          />
+          <div v-else class="footer-description-wrapper" ref="viewerZone">
             <VRoidViewer v-if="showViewer" />
           </div>
-          
         </div>
-        
-       
-        
+
         <div class="footer-section">
           <h3>联系信息</h3>
           <div class="contact-info">
@@ -20,9 +27,9 @@
             <p><MapPin :size="16" class="inline-icon" /> 中国，汕头市</p>
           </div>
           <div class="footer-social">
-            <a href="https://github.com/ContinueYN" class="social-icon">GitHub</a>
-            <a href="https://blog.csdn.net" class="social-icon">CSDN</a>
-            <a href="127.0.0.1" class="social-icon">Telegram</a>
+            <a href="https://github.com/ContinueYN" class="social-icon" data-gleam>GitHub</a>
+            <a href="https://blog.csdn.net" class="social-icon" data-gleam>CSDN</a>
+            <a href="127.0.0.1" class="social-icon" data-gleam>Telegram</a>
           </div>
           <br>
           <h3>友情链接</h3>
@@ -47,10 +54,10 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { Mail, Phone, MapPin } from 'lucide-vue-next'
+import { mobileQuery } from '@/composables/useDevice'
 
-// 懒挂载 3D 组件：进入视口附近时才初始化 WebGL 场景。
-// 模型二进制与组件 chunk 已在页面加载时预取（utils/vrmPreload.ts），
-// 滚到这里通常无需再等待下载
+// 只有桌面端渲染 viewerZone，接近视口时再初始化场景。
+const isMobile = mobileQuery.matches
 const VRoidViewer = defineAsyncComponent(() => import('./VRoidViewer.vue'))
 
 const viewerZone = ref(null)
@@ -134,16 +141,15 @@ function handleResize() {
 }
 
 onMounted(() => {
-  if (!viewerZone.value) return
-  viewerObserver = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
+  if (viewerZone.value) {
+    viewerObserver = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) {
         showViewer.value = true
-        viewerObserver?.disconnect()
+        viewerObserver.disconnect()
       }
-    })
-  }, { rootMargin: '400px 0px' })
-  viewerObserver.observe(viewerZone.value)
+    }, { rootMargin: '400px 0px' })
+    viewerObserver.observe(viewerZone.value)
+  }
 
   setupMarquee()
   friendLinksRef.value?.addEventListener('mouseenter', pauseMarquee)
@@ -344,51 +350,16 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 968px) {
-  .footer-content {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
 @media (max-width: 768px) {
+  .footer-chibi {
+    width: min(48vw, 176px);
+    height: auto;
+    filter: drop-shadow(0 8px 9px rgb(39 26 57 / 18%));
+  }
+
   .footer-content {
-    /* 移动端改为纵向弹性布局，每个区块显式水平居中，杜绝任何偏左/偏右 */
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2rem;
-    max-width: none;
-    width: 100%;
-  }
-
-  .footer-section {
-    text-align: center;
-    width: 100%;
-    align-items: center;
-  }
-
-  .footer-social {
-    justify-content: center;
-  }
-
-  .footer-description-wrapper {
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .contact-info {
-    align-items: center;
-  }
-
-  .friend-links {
-    margin-left: auto;
-    margin-right: auto;
-  }
-
-  .footer-bottom {
-    text-align: center;
-    width: 100%;
   }
 }
 </style>

@@ -2,11 +2,11 @@
   <section id="contact" class="contact">
     <div class="container">
       <!-- 移动端横排标题（桌面端由左侧液体竖排 CONTACT 承担） -->
-      <h2 class="mobile-contact-title" aria-hidden="true">CONTACT</h2>
+      <h1 v-if="isMobile" class="mobile-contact-title">联系我</h1>
       <div class="contact-stage">
         <!-- 竖排大标题放到卡片左侧：CON 一列，TACT 从 N 的右下方接下去，连成一条 CONTACT 阶梯。
              字形本身由实时液体着色器填充，直接浮在页面背景上 -->
-        <h2 class="side-title" aria-label="CONTACT">
+        <h2 v-if="!isMobile" class="side-title" aria-label="CONTACT">
           <span class="title-card" aria-hidden="true">
             <span class="title-liquid" :style="{ '--title-liquid-mask': titleLiquidMask }">
               <canvas ref="titleLiquidRef" class="title-liquid-canvas"></canvas>
@@ -19,7 +19,7 @@
         <!-- 圆钮表单卡：四个字段默认是圆形按钮，点击后延展成输入框 -->
         <form
           ref="cardRef"
-          class="contact-card"
+          class="contact-card" data-gleam
           :class="{ warping }"
           novalidate
           @submit.prevent="onFormSubmit"
@@ -168,6 +168,9 @@ import {
 import { Liquid } from '@/utils/liquid'
 import { Shockwave } from '@/utils/shockwave'
 
+import { mobileQuery } from '@/composables/useDevice'
+
+const isMobile = mobileQuery.matches
 // 液态玻璃按钮库有 190 kB（gzip 70 kB）且只服务页面最底部的一个按钮，
 // 所以按需加载：组件与它的样式表一起拆成独立 chunk，不进首屏关键路径。
 const GlassActionButton = defineAsyncComponent(async () => {
@@ -943,11 +946,6 @@ const submitAction = async () => {
   margin: 0 auto;
 }
 
-/* 移动端横排标题：桌面端隐藏，移动端显示（样式在下方媒体查询内） */
-.mobile-contact-title {
-  display: none;
-}
-
 /* ============ 表单卡片 ============ */
 .contact-card {
   position: relative;
@@ -1287,34 +1285,15 @@ const submitAction = async () => {
 /* ============ 响应式 ============ */
 @media (max-width: 768px) {
   .contact {
-    padding: 3rem 0 3.5rem;
+    padding: 1.25rem 0;
   }
 
-  /* 顶部横排 CONTACT：继承液态蓝/紫粉渐变，窄屏不再挤压表单 */
   .mobile-contact-title {
-    display: block;
-    margin: 0 0 1.05rem;
     text-align: center;
-    font-family: var(--font-display);
-    font-size: 2.05rem;
-    font-weight: 800;
-    letter-spacing: 0.24em;
-    text-indent: 0.24em;
-    line-height: 1.1;
-    background: linear-gradient(135deg, var(--liquid-dark) 0%, var(--liquid-main) 55%, var(--liquid-light) 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    color: transparent;
-    filter: drop-shadow(0 4px 14px color-mix(in srgb, var(--liquid-main) 32%, transparent));
-  }
-
-  .dark .mobile-contact-title {
-    background: linear-gradient(135deg, var(--liquid-main) 0%, var(--liquid-light) 52%, var(--liquid-main) 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    filter: drop-shadow(0 4px 14px rgba(216, 115, 230, 0.3));
+    margin-bottom: 1.5rem;
+    font-size: 2rem;
+    letter-spacing: .12em;
+    color: var(--text-primary);
   }
 
   .contact-stage {
@@ -1324,15 +1303,19 @@ const submitAction = async () => {
     max-width: 30rem;
   }
 
-  /* 竖排液体标题在手机上没有空间，隐藏后由上方横排标题代替 */
-  .side-title {
-    display: none;
-  }
-
   .contact-card {
     gap: 0.55rem;
     padding: 1.35rem 1.05rem 1.3rem;
     border-radius: 26px;
+    background: var(--lens-fill);
+    border-color: var(--lens-edge);
+    box-shadow: var(--lens-shadow);
+  }
+
+  .contact-card::before {
+    -webkit-backdrop-filter: var(--lens-blur);
+    backdrop-filter: var(--lens-blur);
+    backdrop-filter: blur(10px) saturate(165%) url(#lg-refract-card);
   }
 
   .card-caption {

@@ -27,63 +27,41 @@
             class="dock-link"
             :class="{ 'is-active': activeNav === 'home' }"
             data-nav="home"
-            @click="onHomeClick"
+            @click="onNavClick('home')"
           >首页</RouterLink>
-          <a
-            href="#about"
+          <RouterLink
+            to="/about"
             class="dock-link"
             :class="{ 'is-active': activeNav === 'about' }"
             data-nav="about"
-            @click.prevent="onNavClick('about', '#about')"
-          >关于</a>
-          <a
-            href="#skills"
+            @click="onNavClick('about')"
+          >关于</RouterLink>
+          <RouterLink
+            to="/skills"
             class="dock-link"
             :class="{ 'is-active': activeNav === 'skills' }"
             data-nav="skills"
-            @click.prevent="onNavClick('skills', '#skills')"
-          >技能</a>
+            @click="onNavClick('skills')"
+          >技能</RouterLink>
         </div>
 
-        <button
-          @click="onThemeClick"
-          @pointerdown="onThemePointerDown"
-          class="theme-toggle"
-          aria-label="切换主题"
-          :class="{ 'animating': isAnimating }"
-        >
-          <svg class="progress-ring" viewBox="0 0 100 100" aria-hidden="true">
-            <defs>
-              <linearGradient id="dockRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" class="ring-stop-a" />
-                <stop offset="55%" class="ring-stop-b" />
-                <stop offset="100%" class="ring-stop-c" />
-              </linearGradient>
-            </defs>
-            <circle class="ring-track" cx="50" cy="50" r="46" />
-            <circle class="ring-fill" cx="50" cy="50" r="46" :style="ringStyle" />
-          </svg>
-          <div class="theme-icon-image">
-            <img :src="currentIcon" :alt="isDark ? '切换到日间模式' : '切换到夜间模式'" class="theme-icon current" loading="lazy">
-            <img :src="isDark ? lightIcon : darkIcon" :alt="isDark ? '日间模式' : '夜间模式'" class="theme-icon next" loading="lazy">
-          </div>
-        </button>
+        <ThemeToggle :is-dark="isDark" @pointerdown="onThemePointerDown" @toggle-theme="onThemeClick" />
 
         <div class="dock-group right">
-          <a
-            href="#projects"
+          <RouterLink
+            to="/projects"
             class="dock-link"
             :class="{ 'is-active': activeNav === 'projects' }"
             data-nav="projects"
-            @click.prevent="onNavClick('projects', '#projects')"
-          >项目</a>
-          <a
-            href="#contact"
+            @click="onNavClick('projects')"
+          >项目</RouterLink>
+          <RouterLink
+            to="/contact"
             class="dock-link"
             :class="{ 'is-active': activeNav === 'contact' }"
             data-nav="contact"
-            @click.prevent="onNavClick('contact', '#contact')"
-          >联系</a>
+            @click="onNavClick('contact')"
+          >联系</RouterLink>
           <RouterLink
             to="/blog"
             class="dock-link"
@@ -109,29 +87,13 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 
-// 导入图片
-import lightIcon from '../assets/images/light.png'
-import darkIcon from '../assets/images/dark.png'
+import ThemeToggle from './ThemeToggle.vue'
 
 const route = useRoute()
-const router = useRouter()
 
-// 平滑滚动到指定元素；不在首页时先切回首页，等区块挂载后再滚动
-const scrollToSection = async (sectionId) => {
-  if (route.path !== '/') {
-    await router.push('/')
-    await nextTick()
-    requestAnimationFrame(() => {
-      document.querySelector(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-    return
-  }
-  document.querySelector(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-const props = defineProps({
+defineProps({
   isDark: Boolean
 })
 
@@ -139,15 +101,10 @@ const emit = defineEmits(['toggle-theme'])
 
 const dockOpen = ref(false)
 const poemContent = ref('')
-const isAnimating = ref(false)
-const scrollProgress = ref(0)
 const isScrolled = ref(false)
 
 // 是否支持 hover：决定交互模型（悬停展开 vs 点按展开）
 const canHover = ref(true)
-// 移动端（≤768px）：导航栏默认直接展开并常驻，不随指针离开/点击外部收起
-const isMobile = ref(false)
-let mobileMql = null
 let dockEl = null
 
 // ---------- 选中透镜：点击/滚动切换标签时滑到当前标签背后 ----------
@@ -204,7 +161,7 @@ const animateLens = (ms = 900) => {
 
 // 根据当前滚动位置推断所在区块，驱动透镜停在对应标签后
 const detectActiveFromScroll = () => {
-  if (route.path !== '/') {
+  if (!route.meta.section) {
     activeNav.value = route.path.startsWith('/blog') ? 'blog' : 'home'
     return
   }
@@ -222,25 +179,10 @@ const detectActiveFromScroll = () => {
 }
 
 // 计算当前显示的图标
-const currentIcon = computed(() => {
-  return props.isDark ? darkIcon : lightIcon
-})
-
-// 滚动进度圆环：绕主题圆钮一圈，dashoffset 随进度缩短
-const RING_C = 2 * Math.PI * 46
-const ringStyle = computed(() => ({
-  strokeDasharray: `${RING_C}`,
-  strokeDashoffset: `${RING_C * (1 - scrollProgress.value / 100)}`
-}))
-
 // ---------- dock 交互 ----------
 // 指针设备：圆钮点击 = 切主题，展开交给 hover / 键盘焦点；
 // 触屏设备：首次点按圆钮 = 展开，展开后再点 = 切主题，点外部 / 点链接 = 收起
 const onThemeClick = () => {
-  if (isMobile.value) {
-    handleThemeToggle()
-    return
-  }
   if (!canHover.value && !dockOpen.value) {
     dockOpen.value = true
     suppressThemeOnce = false
@@ -251,7 +193,7 @@ const onThemeClick = () => {
     suppressThemeOnce = false
     return
   }
-  handleThemeToggle()
+  emit('toggle-theme')
 }
 
 // 触屏首次点按圆钮：pointerdown → focusin（展开）→ click，
@@ -259,7 +201,6 @@ const onThemeClick = () => {
 let suppressThemeOnce = false
 
 const onThemePointerDown = (e) => {
-  if (isMobile.value) return
   if (!canHover.value && !dockOpen.value && e.pointerType === 'touch') {
     suppressThemeOnce = true
   }
@@ -270,57 +211,28 @@ const onDockPointerEnter = (e) => {
 }
 
 const onDockPointerLeave = (e) => {
-  if (isMobile.value || e.pointerType === 'touch') return
+  if (e.pointerType === 'touch') return
   dockOpen.value = false
 }
 
 const onDockFocusOut = (e) => {
-  if (isMobile.value) return
   if (!e.currentTarget.contains(e.relatedTarget)) dockOpen.value = false
 }
 
 // 点击标签：透镜滑过去，再跳转到对应区块或页面
-const onNavClick = async (key, sectionId) => {
+const onNavClick = (key) => {
   activeNav.value = key
-  spyLockUntil = performance.now() + 950
-  if (!sectionId) spyLockUntil = 0
-  if (sectionId) await scrollToSection(sectionId)
-  if (!canHover.value && !isMobile.value) dockOpen.value = false
+  spyLockUntil = key === 'blog' ? 0 : performance.now() + 950
+  if (!canHover.value) dockOpen.value = false
   nextTick(updateLens)
 }
 
-// 首页标签兼回顶职责：已在首页时点击平滑回顶，在其他页面走路由回首页
-const onHomeClick = (e) => {
-  activeNav.value = 'home'
-  spyLockUntil = performance.now() + 950
-  if (route.path === '/') {
-    e.preventDefault()
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-  if (!canHover.value && !isMobile.value) dockOpen.value = false
-  nextTick(updateLens)
-}
-
-// 触屏：点按 dock 之外收起（移动端常驻展开，不收起）
+// 触屏：点按 dock 之外收起
 const onDocPointerDown = (e) => {
-  if (isMobile.value) return
   if (dockOpen.value && dockEl && !dockEl.contains(e.target)) {
     dockOpen.value = false
     suppressThemeOnce = false
   }
-}
-
-// 修改主题切换处理函数
-const handleThemeToggle = () => {
-  if (isAnimating.value) return // 如果正在动画中，不执行
-
-  isAnimating.value = true
-  emit('toggle-theme')
-
-  // 动画持续时间与CSS中保持一致
-  setTimeout(() => {
-    isAnimating.value = false
-  }, 300) // 300ms与CSS transition时间匹配
 }
 
 // 加载诗词
@@ -356,11 +268,6 @@ const loadPoemSDK = () => {
 const onScroll = () => {
   isScrolled.value = window.scrollY > 10
 
-  // 计算滚动进度（圆环绕主题圆钮绘制）
-  const windowHeight = document.documentElement.scrollHeight - document.documentElement.clientHeight
-  const scrolled = (window.scrollY / windowHeight) * 100
-  scrollProgress.value = Math.min(100, Math.max(0, scrolled))
-
   detectActiveFromScroll()
 }
 
@@ -368,17 +275,6 @@ const onResize = () => {
   if (dockOpen.value) {
     updateLens()
     animateLens(300)
-  }
-}
-
-const onMobileChange = (e) => {
-  isMobile.value = e.matches
-  if (e.matches) {
-    dockOpen.value = true
-    suppressThemeOnce = false
-    nextTick(() => animateLens(900))
-  } else {
-    dockOpen.value = false
   }
 }
 
@@ -394,38 +290,26 @@ watch(activeNav, () => nextTick(updateLens))
 watch(
   () => route.path,
   () => {
-    detectActiveFromScroll()
-    nextTick(updateLens)
-  }
+    onScroll()
+    updateLens()
+  },
+  { flush: 'post' }
 )
 
 onMounted(() => {
   loadPoemSDK()
 
   canHover.value = window.matchMedia('(hover: hover)').matches
-  mobileMql = window.matchMedia('(max-width: 768px)')
-  isMobile.value = mobileMql.matches
-  if (mobileMql.addEventListener) mobileMql.addEventListener('change', onMobileChange)
-  else if (mobileMql.addListener) mobileMql.addListener(onMobileChange)
-  if (isMobile.value) {
-    dockOpen.value = true
-    suppressThemeOnce = false
-  }
   dockEl = document.querySelector('.nav-dock')
 
   window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('resize', onResize)
   document.addEventListener('pointerdown', onDocPointerDown)
   onScroll()
-  if (dockOpen.value) nextTick(() => animateLens(900))
 })
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(lensRaf)
-  if (mobileMql) {
-    if (mobileMql.removeEventListener) mobileMql.removeEventListener('change', onMobileChange)
-    else if (mobileMql.removeListener) mobileMql.removeListener(onMobileChange)
-  }
   window.removeEventListener('scroll', onScroll)
   window.removeEventListener('resize', onResize)
   document.removeEventListener('pointerdown', onDocPointerDown)
@@ -676,126 +560,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* ---------- 主题圆钮：收起态的主角 ---------- */
-.theme-toggle {
-  position: relative;
-  z-index: 2;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0.4rem;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: transform 0.3s ease;
-}
-
-.theme-toggle:hover {
-  transform: scale(1.1);
-}
-
-/* 滚动进度圆环：绕圆钮一圈，从 12 点方向顺时针增长；
-   底轨保持极淡，滚动时渐变弧线覆盖上来 */
-.progress-ring {
-  position: absolute;
-  inset: -6px;
-  width: calc(100% + 12px);
-  height: calc(100% + 12px);
-  transform: rotate(-90deg);
-  pointer-events: none;
-  overflow: visible;
-}
-
-.progress-ring circle {
-  fill: none;
-  stroke-width: 4;
-}
-
-.ring-track {
-  stroke: var(--primary-color);
-  opacity: 0.14;
-}
-
-.ring-fill {
-  stroke: url(#dockRingGrad);
-  stroke-linecap: round;
-  transition: stroke-dashoffset 0.15s linear;
-}
-
-.ring-stop-a { stop-color: #0e9f8e; }
-.ring-stop-b { stop-color: #22c3a6; }
-.ring-stop-c { stop-color: #f6b93b; }
-
-.dark .ring-stop-a { stop-color: #8b5cf6; }
-.dark .ring-stop-b { stop-color: #a78bfa; }
-.dark .ring-stop-c { stop-color: #fbbf24; }
-
-/* 主题切换按钮动画状态 */
-.theme-toggle.animating {
-  pointer-events: none;
-}
-
-.theme-toggle.animating .theme-icon.current {
-  transform: scale(0.7) !important;
-  opacity: 0 !important;
-}
-
-.theme-toggle.animating .theme-icon.next {
-  opacity: 1 !important;
-  transform: scale(1.5) !important;
-}
-
-/* 主题图标容器 */
-.theme-icon-image {
-  position: relative;
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* 主题图标样式 */
-.theme-icon {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  transition: all 0.3s ease;
-}
-
-/* 当前显示的图标 - 悬浮效果 */
-.theme-icon.current {
-  opacity: 1;
-  transform: scale(1) rotate(0deg);
-}
-
-.theme-toggle:hover .theme-icon.current {
-  transform: scale(1.2) rotate(15deg);
-  filter: brightness(0.4) contrast(1.2);
-}
-
-/* 下一个图标切换效果 */
-.theme-icon.next {
-  opacity: 0;
-  transform: scale(1);
-}
-
-/* 点击时的切换效果 */
-.theme-toggle:active .theme-icon.current {
-  opacity: 0;
-  transform: scale(0.7);
-}
-
-.theme-toggle:active .theme-icon.next {
-  opacity: 1;
-  transform: scale(1.5);
-}
-
 /* ---------- 诗句面板：从横条下方"滴落"的液态玻璃 ----------
    grid 0fr→1fr 撑开高度；卡片自带 margin-top 的空隙
    绝对定位悬在横条下方并水平居中：不参与 .nav-dock 的宽度计算，
@@ -882,79 +646,6 @@ onBeforeUnmount(() => {
 .dark .dock-panel-card {
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3),
               inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-/* ---------- 移动端：dock 常驻展开为一条紧凑的玻璃胶囊 ----------
-   6 个标签 + 居中主题圆钮排成单行，选中透镜照常在标签背后滑动；
-   诗句面板在手机上隐藏，避免占用首屏空间 */
-@media (max-width: 768px) {
-  .nav-dock {
-    margin-top: 0.5rem;
-    max-width: calc(100vw - 1rem);
-  }
-
-  .dock-bar {
-    flex-direction: row;
-    gap: 0.02rem;
-    padding: 0.28rem 0.32rem;
-    border-radius: 999px;
-  }
-
-  .nav-dock.open .dock-bar {
-    padding: 0.28rem 0.32rem;
-  }
-
-  /* 手机上没有 hover：标签直接清晰可读，不做模糊，紧凑排布 */
-  .dock-group {
-    flex-wrap: nowrap;
-    gap: 0.02rem;
-  }
-
-  .dock-link,
-  .nav-dock.open .dock-link,
-  .nav-dock.open .dock-group .dock-link {
-    max-width: 4rem;
-    padding: 0.6rem 0.42rem;
-    font-size: 0.82rem;
-    opacity: 1;
-    transform: none;
-    filter: none;
-    pointer-events: auto;
-  }
-
-  .nav-dock.open .dock-link.is-active {
-    font-weight: 600;
-    color: var(--primary-color);
-  }
-
-  .dock-bar .theme-toggle {
-    order: 0;
-    padding: 0.22rem;
-  }
-
-  .theme-icon-image {
-    width: 26px;
-    height: 26px;
-  }
-
-  .progress-ring {
-    inset: -4px;
-    width: calc(100% + 8px);
-    height: calc(100% + 8px);
-  }
-
-  .dock-panel {
-    display: none;
-  }
-}
-
-@media (max-width: 350px) {
-  .dock-link,
-  .nav-dock.open .dock-link,
-  .nav-dock.open .dock-group .dock-link {
-    padding: 0.55rem 0.28rem;
-    font-size: 0.75rem;
-  }
 }
 
 /* 减少动态：所有 dock 过渡就近乎瞬时完成 */

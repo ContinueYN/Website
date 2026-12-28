@@ -12,7 +12,10 @@ let scrollbarWidth = 0
 const getScrollbarWidth = () => window.innerWidth - document.documentElement.clientWidth
 
 export function useScrollLock() {
+  // 只释放本实例获取的锁，切换页面时不影响其他组件持有的锁。
+  let owned = 0
   const lock = () => {
+    owned++
     if (lockedCount === 0) {
       scrollbarWidth = getScrollbarWidth()
       if (scrollbarWidth > 0) {
@@ -24,7 +27,9 @@ export function useScrollLock() {
   }
 
   const unlock = () => {
-    lockedCount = Math.max(0, lockedCount - 1)
+    if (!owned) return
+    owned--
+    lockedCount--
     if (lockedCount === 0) {
       document.body.style.overflow = ''
       document.body.style.paddingRight = ''
@@ -32,12 +37,7 @@ export function useScrollLock() {
   }
 
   onBeforeUnmount(() => {
-    // 组件卸载时兜底解锁，避免残留锁状态
-    if (lockedCount > 0) {
-      lockedCount = 0
-      document.body.style.overflow = ''
-      document.body.style.paddingRight = ''
-    }
+    while (owned) unlock()
   })
 
   return { lock, unlock }

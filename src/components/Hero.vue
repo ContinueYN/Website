@@ -3,9 +3,12 @@
 
     <div class="container">
       <div class="hero-card-slot" ref="slotRef">
-      <div class="hero-content" ref="cardRef">
+      <div class="hero-content" data-gleam ref="cardRef">
+        <!-- 玻璃只负责底板，加载或降级都不重建头像、画布和摆钟。 -->
+        <component v-if="isMobile" :is="glass?.GlassCard ?? 'div'" aria-hidden="true"
+          class="hero-glass" v-bind="glass ? heroOptics : {}" />
         <div class="hero-text">
-          <h1 class="hero-title fade-in-up">
+          <h1 class="hero-title fade-in-up" aria-label="你好，我是余诺">
             <span class="hello-line">HELLO, I'M</span>
             <span class="calligraphy-line">
               <!-- 余字书法笔画轮廓（内联路径数据，JS 驱动描边绘制） -->
@@ -46,7 +49,7 @@
             <span class="welcome-mark" aria-hidden="true"></span>
             <span class="welcome-text">Welcome to <span class="welcome-accent">YN’s website</span><span class="welcome-tilde">~</span></span>
           </p>
-          
+          <MobileGlassLink v-if="isMobile" class="hero-link" to="/about">关于我 <ArrowRight :size="17" /></MobileGlassLink>
         </div>
 
         <div class="hero-visual">
@@ -152,12 +155,12 @@
         </div>
       </div>
       <!-- 碎裂层：玻璃底板（模糊+投影，随进度淡出）/ 碎片克隆 -->
-      <div class="card-ghost" ref="ghostRef" aria-hidden="true"></div>
-      <div class="shatter-layer" ref="shatterRef" aria-hidden="true"></div>
+      <div v-if="!isMobile" class="card-ghost" ref="ghostRef" aria-hidden="true"></div>
+      <div v-if="!isMobile" class="shatter-layer" ref="shatterRef" aria-hidden="true"></div>
       </div>
     </div>
     <!-- 开场书法飞行层：余诺从大字起笔，边描边绘制边平移缩回卡片内的真实字位 -->
-    <div class="calligraphy-overlay" ref="calliOverlayRef" aria-hidden="true"></div>
+    <div v-if="!isMobile" class="calligraphy-overlay" ref="calliOverlayRef" aria-hidden="true"></div>
     <!-- 入场动画滚动守卫：透明全屏层，拦下滚轮/触摸/滚动键，动画彻底结束才移除 -->
     <div
       v-if="introGuard"
@@ -172,9 +175,23 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
+import MobileGlassLink from './MobileGlassLink.vue'
+import { useMobileGlass } from '@/composables/useMobileGlass'
+import { ArrowRight } from 'lucide-vue-next'
 import backgroundMusic from '@/assets/audio/background-music-loop.m4a'
 import { buildShards, separation, shardOpacity, smoothstep } from '@/utils/heroShatter'
 
+import { mobileQuery } from '@/composables/useDevice'
+
+const isMobile = mobileQuery.matches
+const glass = isMobile ? useMobileGlass() : null
+const heroOptics = {
+  live: true, tint: .22, blur: 4,
+  optics: {
+    bendDepth: 1, bendCurve: 8,
+    dark: { tint: .48, borderColor: '#ddd6fe', borderAlpha: .44 }
+  }
+}
 const waveCanvas = ref(null)
 const avatarElement = ref(null)
 const yuSvg = ref(null)
@@ -219,7 +236,7 @@ function initCalligraphyStrokes() {
 
 function updateCalligraphy() {
   // 有飞入时起笔由 startCalligraphyFlight 与碎片飞入同帧对齐；
-  // 无转场路径（移动端等）遮罩从不出现，mounted 后即起笔
+  // 无转场路径遮罩从不出现，mounted 后即起笔
   if (drawStartT === 0 && !flight && !document.querySelector('.cluster-intro')) {
     introDuration = DRAW_DURATION
     drawStartT = performance.now()
@@ -819,6 +836,20 @@ onMounted(() => {
   shatterClockT = performance.now()
   resizeCanvas()
   window.addEventListener('resize', resizeCanvas)
+  // resizeCanvas 已按头像尺寸初始化几何，启动摆锤物理循环
+  lastSwingT = performance.now()
+  swingLoop()
+
+  themeObserver = new MutationObserver(() => {
+    checkTheme()
+  })
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['class']
+  })
+
+  // 手机首页不随页面滚动碎裂：不创建碎片 DOM，也不启动书法/碎裂的逐帧循环。
+  if (isMobile) return
   window.addEventListener('resize', scheduleRebuild)
 
   // 书法描边：先于碎片克隆初始化，让克隆体拿到相同的 dasharray/dashoffset 初始态；
@@ -836,10 +867,6 @@ onMounted(() => {
   }
   calligraphyLoop()
 
-  // 音量摆锤：按头像尺寸初始化几何，启动物理循环
-  updateSwingGeometry()
-  lastSwingT = performance.now()
-  swingLoop()
   // 碎片循环最后注册：每帧在书法与摆锤渲染后再同步克隆体，避免慢一帧
   shatterRafId = requestAnimationFrame(shatterLoop)
   
@@ -854,14 +881,6 @@ onMounted(() => {
 
   document.querySelectorAll('.fade-in-up').forEach(el => observer.observe(el))
   fadeObserver = observer
-
-  themeObserver = new MutationObserver(() => {
-    checkTheme()
-  })
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['class']
-  })
 })
 
 const toggleAudio = async () => {
@@ -1438,7 +1457,7 @@ onBeforeUnmount(() => {
 }
 
 /* 玻璃切边高光：1px 渐变亮环（遮罩挖空中间，只留边缘） */
-.hero-content::after {
+.hero-content::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -1485,7 +1504,7 @@ onBeforeUnmount(() => {
     0 10px 26px rgba(0, 0, 0, 0.36);
 }
 
-.dark .hero-content::after {
+.dark .hero-content::before {
   background: linear-gradient(
     135deg,
     rgba(255, 255, 255, 0.82) 0%,
@@ -2427,7 +2446,7 @@ onBeforeUnmount(() => {
   transform: none;
 }
 
-@media (max-width: 968px) {
+@media (min-width: 769px) and (max-width: 968px) {
   .hero-card-slot :deep(.card-ghost) {
     border-radius: 28px;
     -webkit-backdrop-filter: blur(14px) saturate(170%);
@@ -2440,7 +2459,7 @@ onBeforeUnmount(() => {
     text-align: center;
     padding: 2rem 1.5rem;
     border-radius: 28px;
-    /* 平板/移动端关闭 SVG 折射，退回轻量模糊，避免多实例滤镜拖慢帧率 */
+    /* 平板关闭 SVG 折射，退回轻量模糊，避免多实例滤镜拖慢帧率 */
     -webkit-backdrop-filter: blur(14px) saturate(170%);
     backdrop-filter: blur(14px) saturate(170%);
   }
@@ -2466,61 +2485,49 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 768px) {
-  /* 移动端地址栏收起/展开时避免首屏高度跳动 */
-  .hero {
-    min-height: 100svh;
-    min-height: 100dvh;
+  .hero { min-height: var(--mobile-height); padding: 0.75rem 0; }
+  .hero .container { min-width: 0; }
+  .hero-content, .dark .hero-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(36px, 6svh, 60px);
+    max-width: 26rem;
+    padding: clamp(42px, 7svh, 70px) 1rem 1.75rem;
+    border-radius: 36px;
+    text-align: center;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    isolation: auto;
   }
-
-  .hero-welcome {
-    gap: 0.6rem;
-    font-size: 1.02rem;
+  .hero-glass {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background: var(--lens-tint);
+    box-shadow: var(--lens-shadow);
+    -webkit-backdrop-filter: var(--lens-blur);
+    backdrop-filter: var(--lens-blur);
+    backdrop-filter: blur(8px) saturate(175%) url(#lg-refract-card);
   }
-
-  .welcome-mark {
-    width: 1.4rem;
+  .hero-glass:not([data-glass-host]) {
+    background: var(--lens-fill);
   }
-
-  .hero-title {
-    font-size: 2rem;
-  }
-
-  .yu, .nuo {
-    height: 100px;
-  }
-  
-  .hero-content {
-    gap: 3rem;
-    padding: 1.5rem 1rem;
-    border-radius: 24px;
-    -webkit-backdrop-filter: blur(12px) saturate(160%);
-    backdrop-filter: blur(12px) saturate(160%);
-  }
-
-  .hero-card-slot :deep(.card-ghost) {
-    border-radius: 24px;
-    -webkit-backdrop-filter: blur(12px) saturate(160%);
-    backdrop-filter: blur(12px) saturate(160%);
-  }
-
-  .wave-canvas {
-    width: 300px;
-    height: 300px;
-  }
-}
-
-@media (max-width: 480px) {
-  .hero-title {
-    font-size: 1.75rem;
-  }
-
-  .yu, .nuo {
-    height: 80px;
-  }
-
+  .hero-visual { grid-row: 1; }
   .avatar {
-    width: 200px;
-    height: 200px;
+    width: clamp(146px, min(51vw, 27svh), 228px);
+    height: auto;
+    aspect-ratio: 1;
   }
+  .wave-canvas { width: 170%; height: 170%; }
+  .hero-title { font-size: 1.45rem; align-items: center; margin-bottom: .5rem; gap: .75rem; }
+  .hero-welcome { justify-content: center; font-size: clamp(.9rem, 4vw, 1.1rem); }
+  .welcome-mark { display: none; }
+  .yu, .nuo { height: clamp(60px, min(22vw, 10svh), 92px); }
+  .animated-svg path { fill-opacity: 1; }
+  .fade-in-up { opacity: 1; transform: none; animation: none; }
+  .hero-link { margin-top: 1.35rem; }
 }
 </style>

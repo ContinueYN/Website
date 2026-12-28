@@ -3,6 +3,9 @@ import { ref, computed } from 'vue'
 // 导入博客文章数据
 import blogPostsData from '../data/blogPosts.json'
 
+// 返回文章列表时同步恢复筛选条件和该列表的滚动位置。
+const selectedCategory = ref('全部')
+
 export function useBlogPosts() {
   // 创建响应式博客文章列表，初始值为导入的 JSON 数据
   const blogPosts = ref(blogPostsData)
@@ -46,6 +49,7 @@ export function useBlogPosts() {
   // 返回所有博客相关的状态和方法，供组件使用
   return {
     blogPosts,
+    selectedCategory,
     uniqueCategories,
     getPostById,
     getPrevPost,

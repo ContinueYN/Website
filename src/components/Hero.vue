@@ -172,7 +172,7 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
-import backgroundMusic from '@/assets/audio/background-music.mp3'
+import backgroundMusic from '@/assets/audio/background-music-loop.m4a'
 import { buildShards, separation, shardOpacity, smoothstep } from '@/utils/heroShatter'
 
 const waveCanvas = ref(null)

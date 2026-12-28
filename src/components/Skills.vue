@@ -40,6 +40,18 @@
             @click="onMergeClick"
           ></button>
           <span class="merge-aura" aria-hidden="true"></span>
+
+          <!-- 移动端专用入口：常驻可见的「启动技能终端」胶囊（桌面端隐藏，由整块舞台接管点击） -->
+          <button
+            type="button"
+            class="mobile-term-entry"
+            aria-label="启动技能终端"
+            @click.stop="onMergeClick"
+          >
+            <span class="mte-dot" aria-hidden="true"></span>
+            <span class="mte-text">启动技能终端</span>
+            <span class="mte-arrow" aria-hidden="true">→</span>
+          </button>
         </div>
 
         <!-- 左帷幕：保留原先的薄荷玻璃样式 -->
@@ -2457,18 +2469,98 @@ onBeforeUnmount(() => {
   }
 }
 
+/* ============ 移动端终端入口（桌面端隐藏） ============ */
+.mobile-term-entry {
+  display: none;
+}
+
+@keyframes mte-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary-color) 24%, transparent);
+    opacity: 1;
+  }
+  50% {
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--primary-color) 6%, transparent);
+    opacity: 0.75;
+  }
+}
+
 /* ============ 响应式 ============ */
 @media (max-width: 768px) {
   .skills {
-    padding: 4rem 0;
+    padding: 3.2rem 0 3.5rem;
   }
 
   .skills-shell {
-    padding: 0 1.5rem;
+    padding: 0 1.25rem;
+  }
+
+  .skills-head {
+    font-size: 0.78rem;
+    margin-bottom: 1rem;
+  }
+
+  .skills-word--left {
+    padding-right: 1.1rem;
+  }
+
+  .skills-word--right {
+    padding-left: 1.1rem;
   }
 
   .curtain-stage {
-    height: clamp(280px, 78vw, 440px);
+    height: clamp(270px, 74vw, 360px);
+    border-radius: 24px;
+  }
+
+  /* 移动端：黑洞静帧下方常驻一枚玻璃胶囊作为终端入口 */
+  .mobile-term-entry {
+    position: absolute;
+    left: 50%;
+    bottom: 1.1rem;
+    transform: translateX(-50%);
+    z-index: 9;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.68rem 1.1rem 0.68rem 0.95rem;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(14px) saturate(1.5);
+    backdrop-filter: blur(14px) saturate(1.5);
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.86rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-term-entry:active {
+    transform: translateX(-50%) scale(0.96);
+  }
+
+  .mte-dot {
+    width: 0.45rem;
+    height: 0.45rem;
+    border-radius: 50%;
+    background: var(--primary-color);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary-color) 22%, transparent);
+    animation: mte-pulse 2s ease-in-out infinite;
+  }
+
+  .mte-arrow {
+    color: var(--primary-color);
+    font-size: 0.95rem;
+    line-height: 1;
+  }
+
+  .dark .mobile-term-entry {
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
 
   .term-root {
@@ -2518,6 +2610,7 @@ onBeforeUnmount(() => {
   .glass-stars::after,
   .merge-trigger,
   .merge-aura,
+  .mte-dot,
   .bh-flash,
   .term-window,
   .term-line,

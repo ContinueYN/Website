@@ -1,6 +1,8 @@
 <template>
   <section id="contact" class="contact">
     <div class="container">
+      <!-- 移动端横排标题（桌面端由左侧液体竖排 CONTACT 承担） -->
+      <h2 class="mobile-contact-title" aria-hidden="true">CONTACT</h2>
       <div class="contact-stage">
         <!-- 竖排大标题放到卡片左侧：CON 一列，TACT 从 N 的右下方接下去，连成一条 CONTACT 阶梯。
              字形本身由实时液体着色器填充，直接浮在页面背景上 -->
@@ -327,7 +329,7 @@ const setLevel = (key: FieldKey | null) => {
     // 消息栏展开时行高会增高，液面目标需加上增高量（行高过渡中即开始移动，曲线一致）
     if (key === 'message') {
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
-      const delta = window.matchMedia('(max-width: 768px)').matches ? 4.9 : 5.2
+      const delta = 5.2
       level += delta * rem
     }
   }
@@ -941,6 +943,11 @@ const submitAction = async () => {
   margin: 0 auto;
 }
 
+/* 移动端横排标题：桌面端隐藏，移动端显示（样式在下方媒体查询内） */
+.mobile-contact-title {
+  display: none;
+}
+
 /* ============ 表单卡片 ============ */
 .contact-card {
   position: relative;
@@ -1270,53 +1277,77 @@ const submitAction = async () => {
   display: block;
 }
 
+/* 深色模式：标题液体改为紫粉渐变（顶部浅粉高光 → 中段紫粉 → 底部深紫） */
+.dark .side-title {
+  --liquid-light: #ffd1e8;
+  --liquid-main: #d873e6;
+  --liquid-dark: #5e1f8f;
+}
+
 /* ============ 响应式 ============ */
 @media (max-width: 768px) {
   .contact {
-    padding: 3.5rem 0;
+    padding: 3rem 0 3.5rem;
+  }
+
+  /* 顶部横排 CONTACT：继承液态蓝/紫粉渐变，窄屏不再挤压表单 */
+  .mobile-contact-title {
+    display: block;
+    margin: 0 0 1.05rem;
+    text-align: center;
+    font-family: var(--font-display);
+    font-size: 2.05rem;
+    font-weight: 800;
+    letter-spacing: 0.24em;
+    text-indent: 0.24em;
+    line-height: 1.1;
+    background: linear-gradient(135deg, var(--liquid-dark) 0%, var(--liquid-main) 55%, var(--liquid-light) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    filter: drop-shadow(0 4px 14px color-mix(in srgb, var(--liquid-main) 32%, transparent));
+  }
+
+  .dark .mobile-contact-title {
+    background: linear-gradient(135deg, var(--liquid-main) 0%, var(--liquid-light) 52%, var(--liquid-main) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 4px 14px rgba(216, 115, 230, 0.3));
+  }
+
+  .contact-stage {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    max-width: 30rem;
+  }
+
+  /* 竖排液体标题在手机上没有空间，隐藏后由上方横排标题代替 */
+  .side-title {
+    display: none;
   }
 
   .contact-card {
-    gap: 0.7rem;
+    gap: 0.55rem;
+    padding: 1.35rem 1.05rem 1.3rem;
+    border-radius: 26px;
   }
 
-  .field-row {
-    height: 5.1rem;
+  .card-caption {
+    margin-bottom: 0.35rem;
+    font-size: 1.02rem;
+    letter-spacing: 0.05em;
   }
 
-  .field-row.row-open-msg {
-    height: 10rem;
-  }
-
-  .morph {
-    width: 4.6rem;
-    height: 4.6rem;
-  }
-
-  .morph.open {
-    height: 3.9rem;
-    margin-top: 1.05rem;
-  }
-
-  .morph.is-message.open {
-    height: 8.4rem;
-    border-radius: 1.4rem;
-  }
-
-  .morph-label {
-    font-size: 1.05rem;
-  }
-
-  .morph.open .morph-label {
-    top: -0.92rem;
-  }
-
+  /* 字段保留桌面端的圆形按钮形态，点击后延展为输入框 */
   .morph-input {
     font-size: 16px; /* 防 iOS 聚焦缩放 */
   }
 
-  .side-title {
-    --title-fs: 1.85rem;
+  .btn-slot {
+    margin-top: 0.2rem;
   }
 }
 

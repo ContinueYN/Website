@@ -618,14 +618,56 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
     min-height: 100dvh;
   }
 
-  .blog-hero { padding: 7.5rem 0 3.5rem; }
+  .blog-hero { padding: 5.75rem 0 2.75rem; }
+
+  .hero-eyebrow {
+    font-size: 0.78rem;
+    letter-spacing: 0.32em;
+    text-indent: 0.32em;
+    margin-bottom: 0.9rem;
+  }
+
+  .hero-title {
+    font-size: 2.6rem;
+    letter-spacing: 0.22em;
+    text-indent: 0.22em;
+    margin-bottom: 1rem;
+  }
+
+  .hero-subtitle {
+    font-size: 0.95rem;
+    margin-bottom: 1.8rem;
+  }
 
   .hero-stats { gap: 1.2rem; padding: 0.7rem 1.5rem; }
   .stat-num { font-size: 1.35rem; }
 
+  /* 分类改为单行横向滑动，避免按钮换行挤出两行 */
+  .blog-cats { padding: 0.8rem 0 0.4rem; }
+
+  .cat-scroller {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 0.5rem;
+    overflow-x: auto;
+    padding: 0.15rem 0.05rem 0.45rem;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .cat-scroller::-webkit-scrollbar { display: none; }
+
+  .cat-btn {
+    flex: 0 0 auto;
+    padding: 0.5rem 1.05rem;
+    font-size: 0.84rem;
+  }
+
+  .blog-list { padding: 1.8rem 0 3.5rem; }
+
   .blog-grid {
     grid-template-columns: 1fr;
-    gap: 1.4rem;
+    gap: 1.3rem;
   }
 
   .star { display: none; }

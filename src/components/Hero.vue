@@ -156,7 +156,7 @@
       <div class="shatter-layer" ref="shatterRef" aria-hidden="true"></div>
       </div>
     </div>
-    <!-- 开场书法飞行层：余诺从图中位置描边绘制，结束后平滑归位到卡片内 -->
+    <!-- 开场书法飞行层：余诺从大字起笔，边描边绘制边平移缩回卡片内的真实字位 -->
     <div class="calligraphy-overlay" ref="calliOverlayRef" aria-hidden="true"></div>
     <!-- 入场动画滚动守卫：透明全屏层，拦下滚轮/触摸/滚动键，动画彻底结束才移除 -->
     <div
@@ -634,12 +634,12 @@ function finishHeroFlyIn() {
 }
 // ---------- 开场碎片飞入结束 ----------
 
-// ---------- 开场书法轨迹飞行（余诺从图中位置描边，绘制完毕后平滑归位） ----------
+// ---------- 开场书法轨迹飞行（余诺以超大字号起笔，绘制与平移缩回同步完成） ----------
 // 飞入期间真实卡片和碎片克隆都隐藏书法字，由全屏覆盖层代演：
 // 诺在卡片上方偏左、余在卡片右下方（参考图位置）；与碎片出现同帧起笔，
-// 线性匀速缓慢描边（前 70% 描边、后 30% 填充）让绘制过程清晰可见，
-// 随后平滑归位，完成时刻与碎片飞入结束（FLY_DURATION 末帧）同帧对齐
-const FLIGHT_DRAW_SHARE = 0.7 // 飞入时长中用于绘制的比例（其余为归位）
+// 起笔时字号很大，描边绘制（前 70%）与填充（后 30%）全程同时向真实字位平移并
+// 缩回 1 倍大小，不再“先原地画完再归位”；完成时刻与碎片飞入结束同帧对齐
+const FLIGHT_DRAW_SHARE = 0.7 // 飞入时长中用于描边的比例（其余为填充）
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 
 function startCalligraphyFlight(t0) {
@@ -654,10 +654,11 @@ function startCalligraphyFlight(t0) {
   const vh = window.innerHeight
   const margin = 24
   overlay.textContent = ''
-  // 起点：相对卡片几何摆位（诺在上方偏左、余在右下），并夹在视口内
+  // 起点：相对卡片几何摆位（诺在上方偏左、余在右下），字号放大到 2 倍以上，
+  // 再夹在视口内，保证整个大字始终可见
   const specs = [
-    { src: nuo, rx: 0.27, ry: -0.36, scale: 1.12, rot: -7 },
-    { src: yu, rx: 0.82, ry: 0.82, scale: 1.16, rot: 6 },
+    { src: nuo, rx: 0.27, ry: -0.36, scale: 2.4, rot: -9 },
+    { src: yu, rx: 0.82, ry: 0.82, scale: 2.8, rot: 8 },
   ]
   const items = []
   specs.forEach((spec, i) => {
@@ -685,7 +686,8 @@ function startCalligraphyFlight(t0) {
   })
   if (!items.length) return
 
-  // 起笔与碎片出现同帧；绘制占飞入前 70%，剩余时间平滑归位
+  // 起笔与碎片出现同帧；描边占飞入前 70%，填充占后 30%，
+  // 平移与缩放贯穿整段飞入（见 updateCalligraphyFlight）
   const totalMs = FLY_DURATION * 1000
   const drawMs = totalMs * FLIGHT_DRAW_SHARE
   drawStartT = t0
@@ -710,8 +712,9 @@ function updateCalligraphyFlight(now) {
   const drawP = clamp01(progress / FILL_START)
   const fillP = clamp01((progress - FILL_START) / (1 - FILL_START))
   const totalMs = fl.endT - fl.startT
-  const returnMs = Math.max(120, totalMs - fl.drawMs)
-  const u = easeInOutCubic(clamp01((elapsed - fl.drawMs) / returnMs))
+  // 平移 + 缩回原大小：与绘制全程同时推进，慢起—中段加速—缓落归位，
+  // elapsed 到达 totalMs 时 u 严格为 1，与真实 svg 重合后交接
+  const u = easeInOutCubic(clamp01(elapsed / totalMs))
 
   for (const it of fl.items) {
     for (const p of it.paths) {

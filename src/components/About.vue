@@ -16,6 +16,7 @@
         @mouseenter="handleCardHover(index)"
         @mouseleave="handleCardLeave(index)"
         @click="drawCard(index)"
+        @pointerdown="onCardPointerDown($event, index)"
       >
         <div class="card-face card-front">
           <span
@@ -64,6 +65,7 @@
           </div>
         </div>
       </div>
+
     </div>
 
     <!-- 抽牌遮罩：落牌后压暗背景，点任意处（含飞行中的牌本身）原路放回 -->
@@ -182,7 +184,159 @@ const deckAngleOf = (el, fallbackIndex) => {
   return m ? parseFloat(m[1]) : 0
 }
 
+// 移动端（≤768px）：扇形展开改为堆叠牌堆，牌背内容直接展示；
+// 按住最上面的牌朝任意方向拖动即可让它滑出并沉到牌堆底（不触发桌面抽牌/悬停/顶牌点击）
+const isMobileView = () => window.matchMedia('(max-width: 768px)').matches
+
+const STACK_TOTAL = 5
+const STACK_OFFSET_Y = 14
+const STACK_SCALE_STEP = 0.02
+
+// 堆叠位置：nums 越大越靠上；下层牌略微缩小并下移，露出牌堆底部的层叠边
+const mobileStackTransform = (nums) => {
+  const depth = Math.max(0, STACK_TOTAL - 1 - nums)
+  return `translate(-50%, ${depth * STACK_OFFSET_Y}px) scale(${(1 - depth * STACK_SCALE_STEP).toFixed(3)})`
+}
+
+const applyMobileStack = (animate = false) => {
+  pokerEles.value.forEach((el) => {
+    if (!el || el.nums === undefined) return
+    el.style.transition = animate
+      ? 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1)'
+      : 'none'
+    el.style.transform = mobileStackTransform(el.nums)
+    el.style.zIndex = String(el.nums)
+  })
+}
+
+let dragState = null
+
+const resetDraggedCard = (el) => {
+  el.style.transition = 'transform 0.4s cubic-bezier(0.22, 1, 0.36, 1)'
+  el.style.transform = mobileStackTransform(el.nums)
+  el.style.zIndex = String(el.nums)
+}
+
+const cleanupDragListeners = () => {
+  window.removeEventListener('pointermove', onCardPointerMove)
+  window.removeEventListener('pointerup', onCardPointerUp)
+  window.removeEventListener('pointercancel', onCardPointerCancel)
+}
+
+const onCardPointerDown = (e, index) => {
+  if (!isMobileView() || dragState) return
+  const els = pokerEles.value
+  const el = els[index]
+  if (!el || el.nums === undefined) return
+  // 只有最上层那张牌可以被拖走
+  const top = Math.max(...els.map((x) => (x && x.nums !== undefined ? x.nums : -1)))
+  if (el.nums !== top) return
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  dragState = {
+    el,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    dx: 0,
+    dy: 0,
+    startTime: performance.now(),
+  }
+  el.style.transition = 'none'
+  el.style.zIndex = '999'
+  el.classList.add('is-dragging')
+  window.addEventListener('pointermove', onCardPointerMove, { passive: false })
+  window.addEventListener('pointerup', onCardPointerUp)
+  window.addEventListener('pointercancel', onCardPointerCancel)
+}
+
+const onCardPointerMove = (e) => {
+  if (!dragState || e.pointerId !== dragState.pointerId) return
+  const dx = e.clientX - dragState.startX
+  const dy = e.clientY - dragState.startY
+  dragState.dx = dx
+  dragState.dy = dy
+  const rot = clamp(dx * 0.035, -14, 14) + clamp(dy * 0.012, -4, 4)
+  dragState.el.style.transform =
+    `translate(-50%, ${dy}px) translateX(${dx}px) rotate(${rot}deg) scale(1.03)`
+  if (e.cancelable) e.preventDefault()
+}
+
+// 牌飞出去后：当前牌沉到堆底（nums = 0），其余牌整体上移一层
+const cycleTopCardToBottom = (el) => {
+  pokerEles.value.forEach((other) => {
+    if (!other || other === el || other.nums === undefined) return
+    if (other.nums < STACK_TOTAL - 1) {
+      other.nums += 1
+      other.style.transition = 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1)'
+      other.style.transform = mobileStackTransform(other.nums)
+      other.style.zIndex = String(other.nums)
+    }
+  })
+  el.nums = 0
+  el.style.transition = 'none'
+  el.style.transform = mobileStackTransform(0)
+  el.style.zIndex = '0'
+  el.classList.remove('is-dragging')
+}
+
+const flyCardToBottom = (el, dx, dy) => {
+  const dist = Math.hypot(dx, dy) || 1
+  const ux = dx / dist
+  const uy = dy / dist
+  // 沿拖动方向继续滑出足够远，离开视口
+  const reach = Math.max(window.innerWidth, window.innerHeight) * 0.55 + 120
+  const endX = dx + ux * reach
+  const endY = dy + uy * reach
+  const rot = clamp(endX * 0.03, -32, 32)
+  const from = el.style.transform
+  const to = `translate(-50%, ${endY}px) translateX(${endX}px) rotate(${rot}deg) scale(0.98)`
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const finish = () => {
+    cycleTopCardToBottom(el)
+  }
+  if (typeof el.animate === 'function' && !reduced) {
+    const anim = el.animate([{ transform: from }, { transform: to }], {
+      duration: 280,
+      easing: 'cubic-bezier(0.3, 0.7, 0.4, 1)',
+      fill: 'forwards',
+    })
+    anim.onfinish = () => {
+      anim.cancel()
+      finish()
+    }
+  } else {
+    finish()
+  }
+}
+
+const onCardPointerUp = (e) => {
+  if (!dragState || e.pointerId !== dragState.pointerId) return
+  const { el, dx, dy, startTime } = dragState
+  cleanupDragListeners()
+  dragState = null
+  const dist = Math.hypot(dx, dy)
+  const dt = Math.max(1, performance.now() - startTime)
+  const velocity = dist / dt
+  const shouldCycle = dist > 64 || (dist > 24 && velocity > 0.45)
+  if (shouldCycle) {
+    flyCardToBottom(el, dx, dy)
+  } else {
+    el.classList.remove('is-dragging')
+    resetDraggedCard(el)
+  }
+}
+
+const onCardPointerCancel = (e) => {
+  if (!dragState || e.pointerId !== dragState.pointerId) return
+  const el = dragState.el
+  cleanupDragListeners()
+  dragState = null
+  el.classList.remove('is-dragging')
+  resetDraggedCard(el)
+}
+
 const drawCard = (index) => {
+  if (isMobileView()) return
   if (flightTl) return
   const original = pokerEles.value[index]
   if (!original) return
@@ -490,6 +644,24 @@ const init = () => {
   })
   
   imgIndex.value = 5
+  if (isMobileView()) applyMobileStack(false)
+}
+
+// 跨过 768px 断点时在堆叠布局与桌面扇形布局间复位
+const onMobileViewChange = () => {
+  if (dragState) {
+    const el = dragState.el
+    cleanupDragListeners()
+    dragState = null
+    el.classList.remove('is-dragging')
+  }
+  pokerEles.value.forEach((el) => {
+    if (!el || el.nums === undefined) return
+    el.style.transition = 'none'
+    el.style.transform = isMobileView() ? mobileStackTransform(el.nums) : transformDatas[el.nums]
+    el.style.zIndex = String(el.nums)
+  })
+  if (isMobileView()) applyMobileStack(false)
 }
 
 const move = () => {
@@ -515,6 +687,7 @@ const move = () => {
 }
 
 const handleCardHover = (index) => {
+  if (isMobileView()) return
   // 鼠标移入：沿卡片自身朝向抽出一小段距离
   const el = pokerEles.value[index]
   if (el) {
@@ -525,6 +698,7 @@ const handleCardHover = (index) => {
 }
 
 const handleCardLeave = (index) => {
+  if (isMobileView()) return
   // 鼠标移出：卡片滑回原位
   const el = pokerEles.value[index]
   if (el && el.nums !== undefined) {
@@ -534,6 +708,7 @@ const handleCardLeave = (index) => {
 }
 
 const handleTopClick = () => {
+  if (isMobileView()) return
   move()
 }
 
@@ -584,13 +759,22 @@ const triggerFault = () => {
   }, 30)
 }
 
+const mobileMql = window.matchMedia('(max-width: 768px)')
+
 onMounted(() => {
   init()
   window.addEventListener('cluster-reset', onClusterReset)
+  mobileMql.addEventListener('change', onMobileViewChange)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('cluster-reset', onClusterReset)
+  mobileMql.removeEventListener('change', onMobileViewChange)
+  if (dragState) {
+    cleanupDragListeners()
+    dragState.el.classList.remove('is-dragging')
+    dragState = null
+  }
   cleanupFlight()
 })
 </script>
@@ -1107,106 +1291,192 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 768px) {
-  /* 移动端地址栏收起/展开时避免高度跳动 */
+  /* 移动端：扇形扑克牌改为堆叠牌堆，牌背内容完整展示；
+     按住最上面的牌向任意方向拖动，滑出后沉到牌堆底 */
   .about {
-    min-height: 100svh;
-    min-height: 100dvh;
+    min-height: auto;
+    padding: 2.25rem 0 2.5rem;
+    justify-content: flex-start;
+  }
+
+  .header-container {
+    margin-top: 0;
+    height: 2.6rem;
+    margin-bottom: 0.9rem;
   }
 
   .header {
-    font-size: 2.5rem;
+    font-size: 2.15rem;
+    letter-spacing: 0.32rem;
+    margin-bottom: 0;
   }
-  
+
   .container {
-    width: 90vw;
-    height: 50vw;
+    --stack-card-w: min(76vw, 300px);
+    --stack-card-h: clamp(386px, 104vw, 440px);
+    position: relative;
+    width: 100%;
+    max-width: 40rem;
+    height: calc(var(--stack-card-h) + 4.5rem);
+    margin-top: 0.5rem;
+    padding: 0 1.25rem;
+    display: block;
   }
-  
+
+  /* 所有牌叠在牌堆同一位置；具体位移/缩放/层级由 JS 内联样式驱动 */
   .poker,
   .poker_top {
-    width: 40vw;
-    height: 52vw;
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: var(--stack-card-w);
+    height: var(--stack-card-h);
+    margin: 0;
+    transform-origin: top center;
+    border-radius: 22px;
+    background: transparent;
+    box-shadow: none;
+    transition: none;
   }
-  
-  .poker .vertical-text span {
-    font-size: 15vw;
+
+  .poker {
+    cursor: grab;
+    touch-action: none; /* 允许任意方向拖牌，不被页面滚动截走 */
+    user-select: none;
+    -webkit-user-select: none;
+    will-change: transform;
+  }
+
+  /* 牌内文字区域同样禁止浏览器接管手势，保证在牌面任意位置都能拖动 */
+  .poker * {
+    touch-action: none;
+  }
+
+  .poker.is-dragging {
+    cursor: grabbing;
+  }
+
+  .poker:hover {
+    filter: none;
+    box-shadow: none;
+  }
+
+  /* 顶牌（书法条幅装饰）不参与移动端牌堆 */
+  .poker_top {
+    display: none;
+  }
+
+  .card-face {
+    position: absolute;
+    inset: 0;
+    border-radius: 22px;
+    backface-visibility: visible;
+    -webkit-backface-visibility: visible;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: transparent;
+  }
+
+  .poker .card-front {
+    display: none;
+  }
+
+  /* 堆叠时下层牌不能透出字迹：牌背改用接近不透明的实色玻璃底 */
+  .poker .card-back {
+    transform: none;
+    display: flex;
+    width: 100%;
+    height: 100%;
+    padding: 1.35rem 1.3rem 1.2rem;
+    border-radius: 22px;
+    border: 1px solid var(--glass-border);
+    background: linear-gradient(160deg, #f8fbfc 0%, #ecf4f7 100%);
+    box-shadow:
+      0 18px 46px rgba(15, 23, 42, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    overflow: hidden;
+  }
+
+  .dark .poker .card-back {
+    background: linear-gradient(160deg, #161c3e 0%, #222052 100%);
+    box-shadow:
+      0 18px 48px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
 
   .suit-corner {
-    top: 2.1vw;
-    font-size: 3.3vw;
-  }
-
-  .suit-corner--front {
-    left: 2.4vw;
+    top: 1.05rem;
+    font-size: 1.45rem;
   }
 
   .suit-corner--back {
-    right: 2.4vw;
-  }
-
-  .mount {
-    gap: 0.8rem;
-    padding: 0 0.6rem;
-  }
-
-  .strip {
-    height: 66%;
-  }
-
-  .strip-left {
-    transform: translateY(-1rem);
-  }
-
-  .strip-right {
-    transform: translateY(1rem);
-  }
-
-  /* 小屏时缩小印章，保证两条幅并排放得下 */
-  .seal {
-    width: 2.2rem;
-    height: 2.2rem;
-  }
-
-  /* 小屏牌面宽 40vw：牌背文字按牌宽等比缩放
-    （桌面 rem 值以 20rem 牌宽标定，比例一一对应：1rem ≈ 2vw） */
-  .card-back {
-    padding: 2.6vw 2.7vw 2.3vw;
+    right: 1.1rem;
   }
 
   .back-title {
-    font-size: 4.8vw;
-    margin-bottom: 0.3vw;
+    font-size: 1.75rem;
+    margin-bottom: 0.2rem;
+    letter-spacing: 0.18em;
+    text-indent: 0.18em;
   }
 
   .back-desc {
-    font-size: 1.8vw;
-    margin-bottom: 1vw;
+    font-size: 0.82rem;
+    line-height: 1.6;
+    letter-spacing: 0.06em;
+    margin-bottom: 0.6rem;
   }
 
   .back-tags {
-    gap: 0.64vw;
-    margin-bottom: 1.2vw;
+    gap: 0.35rem;
+    margin-bottom: 0.7rem;
   }
 
   .back-tag {
-    font-size: 1.32vw;
-    padding: 0.4vw 1.24vw;
+    font-size: 0.68rem;
+    padding: 0.22rem 0.65rem;
   }
 
   .back-divider {
-    width: 78%;
-    margin-bottom: 1.1vw;
+    width: 100%;
+    margin-bottom: 0.75rem;
   }
 
   .back-divider::after {
-    width: 1vw;
-    height: 1vw;
+    width: 5px;
+    height: 5px;
   }
 
   .back-details {
-    font-size: 1.78vw;
-    line-height: 1.78;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 0.1rem;
+    font-size: clamp(0.76rem, 3.55vw, 0.86rem);
+    line-height: 1.72;
+    text-align: justify;
+  }
+
+  .back-details::first-letter {
+    font-size: 2.2em;
+  }
+
+}
+
+/* 超窄屏（≤350px）：牌面更窄，收紧字号与行距，保证长牌文不溢出 */
+@media (max-width: 350px) {
+  .back-title {
+    font-size: 1.6rem;
+  }
+
+  .back-desc {
+    font-size: 0.78rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .back-details {
+    font-size: 0.72rem;
+    line-height: 1.62;
   }
 }
 </style>

@@ -479,7 +479,9 @@ export class Liquid {
   /** 读取主题色（优先 --liquid-*，缺失时退回全局 --primary-*） */
   refreshTheme() {
     if (typeof window === 'undefined') return
-    const cs = getComputedStyle(document.documentElement)
+    // 读取画布自身的计算样式：自定义属性沿祖先链继承，局部（如深色模式下的 Contact 标题）
+    // 覆盖 --liquid-* 也能生效，未覆盖的液体仍拿到 :root / .dark 的全局配色
+    const cs = getComputedStyle(this.canvas)
     const read = (name: string, fallback: RGB): RGB => {
       const v = cs.getPropertyValue(name).trim()
       return v ? hexToRgb(v, fallback) : fallback

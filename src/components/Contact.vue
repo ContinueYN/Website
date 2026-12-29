@@ -1,13 +1,24 @@
 <template>
-  <section id="contact" class="contact">
-    <div class="container">
+  <section ref="sectionRef" id="contact" class="contact">
+    <div ref="stage" class="container">
       <!-- 移动端横排标题（桌面端由左侧液体竖排 CONTACT 承担） -->
       <h1 v-if="isMobile" class="mobile-contact-title">联系我</h1>
+      <svg v-if="!isMobile" ref="threadsRef" class="weave" aria-hidden="true">
+        <path /><path />
+      </svg>
+      <canvas v-if="!isMobile" ref="flowRef" class="pouring" aria-hidden="true"></canvas>
       <div class="contact-stage">
         <!-- 竖排大标题放到卡片左侧：CON 一列，TACT 从 N 的右下方接下去，连成一条 CONTACT 阶梯。
              字形本身由实时液体着色器填充，直接浮在页面背景上 -->
         <h2 v-if="!isMobile" class="side-title" aria-label="CONTACT">
           <span class="title-card" aria-hidden="true">
+            <svg class="title-outline" :viewBox="`0 0 ${TITLE_CARD_MASK_W} ${TITLE_CARD_MASK_H}`">
+              <g v-for="col in columns" :key="col.word" :transform="`translate(${col.x} ${col.y}) scale(${TITLE_COL_SCALE})`">
+                <text v-for="(ch, i) in col.word" :key="i" x="50" :y="78 + i * 88"
+                  :transform="ch === '~' ? `rotate(45 50 ${46 + i * 88})` : undefined"
+                  :font-size="ch === '~' ? 108 : 96" :style="{ '--step': col.start + i }">{{ ch }}</text>
+              </g>
+            </svg>
             <span class="title-liquid" :style="{ '--title-liquid-mask': titleLiquidMask }">
               <canvas ref="titleLiquidRef" class="title-liquid-canvas"></canvas>
             </span>
@@ -165,6 +176,7 @@ import {
   onBeforeUnmount,
   defineAsyncComponent,
 } from 'vue'
+import { clearLayer, phase, stream, type Point } from '@/utils/farewell'
 import { Liquid } from '@/utils/liquid'
 import { Shockwave } from '@/utils/shockwave'
 
@@ -200,6 +212,10 @@ const TITLE_MASK_FONT =
 const TITLE_CARD_MASK_W = 244.32
 const TITLE_CARD_MASK_H = 729.21
 const TITLE_COL_SCALE = 1.04158
+const columns = [
+  { word: 'CON~', x: 34, y: 56, start: 0 },
+  { word: '~TACT', x: 106.16, y: 218.96, start: 3 },
+]
 const titleGlyphs = (word: string) =>
   [...word]
     .map((ch, i) => {
@@ -218,8 +234,7 @@ const titleGlyphGroup = (word: string, x: number, y: number, fill: string) =>
 const titleLiquidMask = (() => {
   const svg =
     `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${TITLE_CARD_MASK_W} ${TITLE_CARD_MASK_H}'>` +
-    titleGlyphGroup('CON~', 34, 56, '#fff') +
-    titleGlyphGroup('~TACT', 106.16, 218.96, '#fff') +
+    columns.map(col => titleGlyphGroup(col.word, col.x, col.y, '#fff')).join('') +
     `</svg>`
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
 })()
@@ -254,6 +269,10 @@ const btnReady = ref(false)
 
 // ============ 液体：卡内液池 + 每个胶囊里的小液面 ============
 // 真实水面模拟（见 utils/liquid.ts）：液面是一排带速度的水柱，扰动会传播、反射、衰减。
+const stage = ref<HTMLElement | null>(null)
+const flowRef = ref<HTMLCanvasElement | null>(null)
+const sectionRef = ref<HTMLElement | null>(null)
+const threadsRef = ref<SVGSVGElement | null>(null)
 const cardRef = ref<HTMLFormElement | null>(null)
 const poolRef = ref<HTMLCanvasElement | null>(null)
 const titleLiquidRef = ref<HTMLCanvasElement | null>(null)
@@ -309,6 +328,165 @@ const allLiquids = (): Liquid[] => [
   ...(Object.keys(pillLiquids) as FieldKey[]).map((k) => pillLiquids[k]!),
 ]
 
+// 两条线从跑马灯侧边的投影开始，前端先落到 C，尾端跟随笔尖绕过阶梯。
+function weave(p: number) {
+  const svg = threadsRef.value!
+  const opacity = phase(p, 0.248, 0.28) * (1 - phase(p, 0.62, 0.665))
+  svg.style.opacity = String(opacity)
+  if (!opacity) return
+  const title = titleLiquidRef.value!.getBoundingClientRect()
+  const cx = document.documentElement.clientWidth / 2
+  const cy = window.innerHeight / 2
+  const twist = phase(p, 0.28, 0.365)
+  const head = Math.max(0, Math.min(1, (p - 0.37) / 0.28))
+  const tail = phase(p, 0.46, 0.665)
+  const turns = 2.8 - 1.4 * phase(p, 0.35, 0.46)
+  for (const [j, path] of Array.from(svg.children).entries()) {
+    const side = j ? 1 : -1
+    let d = ''
+    for (let i = 0; i <= 96; i++) {
+      const t = i / 96
+      const u = head * (1 - t * (1 - tail))
+      const angle = (t * turns + p * 4) * 2 * Math.PI
+      const wave = Math.sin(angle) * side * twist * (1 - tail)
+      const stitch = phase(p + (1 - t) * 0.108, 0.40, 0.49)
+      const x0 = cx + (t - 0.5) * cx * 1.04
+      const y0 = cy + side * 5 + wave * 23
+      const x1 = title.left + title.width * (0.35 + 0.295 * phase(u, 0.31, 0.51) + 0.245 * wave)
+      const y1 = title.top + title.height * (0.145 + 0.715 * u) - t * 24 * (1 - tail)
+      const arc = Math.sin(t * Math.PI) * twist * (1 - stitch)
+      const x = x0 + (x1 - x0) * stitch + 34 * arc
+      const y = y0 + (y1 - y0) * stitch - cy * 0.37 * arc
+      d += `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`
+    }
+    path.setAttribute('d', d)
+  }
+}
+
+let reveal = 1
+function assemble(p: number, tide: number, offset: number, destination?: Point) {
+  const section = sectionRef.value!
+  const active = p > 0 && p < 1
+  section.classList.toggle('is-weaving', active)
+  section.classList.toggle('is-pinned', p > 0 && !reducedMotion?.matches)
+  section.style.visibility = p === 0 || tide >= 0.69 ? 'hidden' : ''
+  const inert = p < 1 || tide > 0
+  if (section.inert !== inert) section.inert = inert
+  stage.value!.style.top = offset ? `-${offset}px` : ''
+  if (tide !== lastTide || (tide > 0 && tide < 0.69)) drain(tide, destination)
+  const fill = phase(p, 0.70, 0.995)
+  if (fill !== reveal) {
+    reveal = fill
+    allLiquids().forEach(l => l.setReveal(fill))
+  }
+  if (!active) return
+  const card = cardRef.value!
+  weave(p)
+  section.style.setProperty('--draw', String((p - 0.37) / 0.035))
+  section.style.setProperty('--outline', String(1 - phase(p, 0.90, 0.99)))
+  // 四角合拢时就由整张玻璃接手，圆钮仍在前景独立飞行。
+  const shell = phase(p, 0.51, 0.555)
+  const fuse = phase(p, 0.615, 0.665)
+  section.style.setProperty('--shell', String(shell))
+  section.style.setProperty('--joined', String(fuse))
+  section.style.setProperty('--details', String(phase(p, 0.625, 0.70)))
+  if (fuse === 1) return
+  const { top, left, width, height } = card.getBoundingClientRect()
+  // 直接用四个真实圆钮的屏幕坐标，缩放视口或改变字号后仍能对齐。
+  const orbs = Array.from(card.querySelectorAll('.morph'), el => el.getBoundingClientRect())
+  return { top, left, width, height, orbs, shell, fuse, radius: parseFloat(getComputedStyle(card).borderTopLeftRadius) }
+}
+
+defineExpose({ assemble, stage })
+
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+let lastTide = 0
+
+// 倾倒只改变显示姿态，不移动表单行，也不改用户正在填写的内容。
+function drain(p: number, foot?: Point) {
+  const section = sectionRef.value!
+  const card = cardRef.value!
+  const canvas = flowRef.value!
+  const moving = !!foot && p > 0 && p < 0.69
+  section.classList.toggle('is-draining', moving)
+  lastTide = p
+  if (!moving) {
+    pool?.setPour(null)
+    if (canvas.width > 0) canvas.width = 0
+    return
+  }
+  const width = document.documentElement.clientWidth
+  const height = window.innerHeight
+  // 父容器不旋转，用它的右缘还原卡片中心，避免读取上一帧的旋转包围盒。
+  const stageRect = card.parentElement!.getBoundingClientRect()
+  const w = card.offsetWidth, h = card.offsetHeight
+  const cx = stageRect.right - w / 2, cy = stageRect.top + h / 2
+  const lift = phase(p, 0, 0.218)
+  const release = 0.536
+  const tilt = phase(Math.min(p, release), 0.131, 0.568)
+  const empty = phase(p, release, 0.625)
+  const angle = tilt * 1.56 - 0.048 * Math.sin(lift * Math.PI)
+  const sin = Math.sin(angle), cos = Math.cos(angle)
+  const radius = parseFloat(getComputedStyle(card).borderTopLeftRadius)
+  const lip = radius * (1 - Math.SQRT1_2)
+  const scale = mix(1, Math.min(0.6, height * 0.49 / h, width * 0.39 / w), lift) * (1 - 0.19 * tilt)
+  const rimX = ((lip - w / 2) * cos + (lip - h / 2) * sin) * scale
+  const rimY = ((lip - h / 2) * cos - (lip - w / 2) * sin) * scale
+  const x = mix(cx, foot.x + Math.min(146, width * 0.135) - rimX, lift)
+  const y = mix(cy, Math.max(height * 0.302, 76 + scale * (w * sin + h * cos) / 2), lift)
+  const css = section.style
+  css.setProperty('--cup', `translate(${x - cx + empty * 48}px, ${y - cy - empty * 38}px) rotate(${-angle - 0.18 * empty}rad) scale(${scale})`)
+  css.setProperty('--glass', String(1 - phase(p, 0.535, 0.625)))
+  css.setProperty('--contents', String(1 - phase(p, 0.111, 0.286)))
+  css.setProperty('--residue', String(1 - phase(p, 0.506, 0.547)))
+  css.setProperty('--title-alpha', String(1 - phase(p, 0.478, 0.526)))
+  css.setProperty('--title-lift', `translateY(${-lift * Math.min(0.1 * height, 90)}px) scale(${1 - lift * 0.22})`)
+
+  // 在卡片局部坐标中反向倾斜水面。触及左上圆角后，以杯口为支点排空。
+  const level = rowRefs.name!.offsetTop + card.clientTop - 10
+  const slope = Math.tan(Math.min(angle, 1.56))
+  const excess = (w / 2 - lip) * slope + lip - level
+  const flow = phase(excess, 0, 60) * (1 - phase(p, 0.449, 0.542))
+  const surface = Math.max(level - w / 2 * slope, lip * (1 - slope) - 16 * flow)
+  pool?.setPour({ surface, slope, lift, progress: p })
+  if (p <= 0.185) {
+    if (canvas.width) canvas.width = 0
+    css.removeProperty('--edge-0')
+    css.removeProperty('--edge-1')
+    return
+  }
+  const ctx = clearLayer(canvas, width, height)
+  if (!ctx) return
+  const night = document.documentElement.classList.contains('dark')
+  const source = { x: x + rimX + 14, y: y + rimY + 4 }
+  // 以实际液面高度求出第一缕水离开杯口的时刻（窄屏和展开表单时也一致）。
+  const contactAngle = Math.atan2(level - lip, w / 2 - lip)
+  const start = 0.131 + 0.437 * (0.5 - Math.sin(Math.asin(1 - 2 * contactAngle / 1.56) / 3))
+  stream(ctx, source, foot, p, start, release, Math.min(19, 35 * scale), night ? '#717aff' : '#419edf')
+  meltLetters(ctx, p, foot, night ? '#dc87f5' : '#388fcf')
+}
+
+// 直接裁去真实液态字形的下缘，错开两列的消融时刻。多股细流始终接在字形上。
+function meltLetters(ctx: CanvasRenderingContext2D, p: number, foot: Point, ink: string) {
+  const title = titleLiquidRef.value!.getBoundingClientRect()
+  for (let i = 0; i < 2; i++) {
+    const start = i ? 0.235 : 0.277
+    const end = i ? 0.481 : 0.532
+    const melt = phase(p, start, end)
+    const edge = i ? mix(0.904, 0.333, melt) : mix(0.554, 0.095, melt)
+    sectionRef.value!.style.setProperty(`--edge-${i}`, `${edge * 100}%`)
+    const center = title.left + title.width * (i ? 0.647 : 0.352)
+    for (let j = -1; j <= 1; j++) {
+      const seed = 3 * i + j + 2
+      const x = center + title.width * (j * 0.088 + 0.016 * Math.sin(p * 63 + seed))
+      const y = title.top + title.height * (edge - 0.052 + j * 0.008)
+      const to = { x: foot.x + (i ? 1 : -1) * (26 + j * 11), y: foot.y + j * 3 }
+      stream(ctx, { x, y }, to, p, start + (j + 1) * 0.009, end - 0.008 * Math.abs(j),
+        title.width * (j ? 0.034 : 0.064), ink, seed)
+    }
+  }
+}
+
 const redraw = () => {
   allLiquids().forEach((l) => l.draw())
   shock?.draw()
@@ -320,15 +498,15 @@ const setLevel = (key: FieldKey | null) => {
   const row = rowRefs[key ?? 'name']
   if (!card || !row || !pool) return
 
-  const cardTop = card.getBoundingClientRect().top
-  const rowRect = row.getBoundingClientRect()
+  // 使用未旋转的布局坐标，避免在倾倒过程中调整窗口导致水位跳变。
+  const rowTop = row.offsetTop + card.clientTop
 
   let level: number
   if (!key) {
     // 收起态：液面高过姓名球顶，姓名球浸没在液体里
-    level = rowRect.top - cardTop - 10
+    level = rowTop - 10
   } else {
-    level = rowRect.bottom - cardTop + 2
+    level = rowTop + row.offsetHeight + 2
     // 消息栏展开时行高会增高，液面目标需加上增高量（行高过渡中即开始移动，曲线一致）
     if (key === 'message') {
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
@@ -393,6 +571,7 @@ const initLiquids = () => {
     pillLiquids[f.key] = liquid
   }
 
+  allLiquids().forEach(l => l.setReveal(reveal))
   applyReducedMotion()
   setLevel(expanded.value)
   redraw()
@@ -580,7 +759,7 @@ const tick = (now: number) => {
   rafId = requestAnimationFrame(tick)
   const dt = (now - lastT) / 1000
   lastT = now
-  if (!inView) return
+  if (!inView || reveal === 0 || lastTide >= 0.69) return
   calmClock += dt
   const calmDraw = calmClock >= CALM_FRAME
   if (calmDraw) calmClock = 0
@@ -929,6 +1108,95 @@ const submitAction = async () => {
   background: transparent;
   position: relative;
   overflow: hidden;
+}
+
+/* 桌面转场固定内层，保留 #contact 在文档里的真实锚点。 */
+@media (min-width: 769px) and (prefers-reduced-motion: no-preference) {
+  .contact {
+    padding: 0;
+    min-height: 100vh;
+    overflow-anchor: none;
+  }
+  .contact > .container {
+    display: grid;
+    align-items: center;
+    min-height: 100vh;
+    padding-block: 3.5rem 2rem;
+  }
+  .contact-stage { width: 100%; }
+  .contact.is-pinned > .container {
+    position: fixed;
+    inset: 0 0 auto;
+  }
+}
+
+.weave, .title-outline, .pouring { display: none; }
+.is-weaving .weave {
+  display: block;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: var(--primary-color);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.weave path + path { stroke: var(--liquid-main); }
+.dark .weave path + path { stroke: #f2b2ed; }
+.is-weaving .title-outline {
+  position: absolute;
+  display: block;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-anchor: middle;
+  letter-spacing: normal;
+  fill: none;
+  stroke: var(--primary-color);
+  stroke-linejoin: round;
+  stroke-width: 3;
+  filter: drop-shadow(0 1px 2px var(--glass-bg));
+  opacity: var(--outline);
+}
+.title-outline text {
+  stroke-dasharray: calc(clamp(0, var(--draw) - var(--step), 1) * 520) 540;
+}
+.is-weaving .contact-card { opacity: var(--shell); }
+.is-weaving .field-row { opacity: var(--joined); }
+.is-weaving :is(.card-caption, .morph-label, .btn-slot) { opacity: var(--details); }
+
+.is-draining .pouring {
+  display: block;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+}
+.is-draining .title-card {
+  transform: var(--title-lift);
+  opacity: var(--title-alpha);
+  mask-image:
+    linear-gradient(black calc(var(--edge-0, 100%) - 4%), transparent var(--edge-0, 100%)),
+    linear-gradient(black calc(var(--edge-1, 100%) - 4%), transparent var(--edge-1, 100%));
+  mask-position: left, right;
+  mask-size: 50% 100%;
+  mask-repeat: no-repeat;
+}
+.is-draining .contact-card {
+  transform: var(--cup);
+  opacity: var(--glass);
+  will-change: transform;
+}
+.is-draining .card-liquid { opacity: var(--residue); }
+.is-draining :is(.card-caption, .field-row, .btn-slot, .card-shock) {
+  opacity: var(--contents);
 }
 
 /* ============ 舞台：卡片 + 竖排标题 ============ */

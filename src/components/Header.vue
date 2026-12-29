@@ -324,6 +324,7 @@ onBeforeUnmount(() => {
   width: 100%;
   background: transparent;
   z-index: 3000;
+  opacity: var(--loop-dock, 1);
   animation: appear 2s ease 0.1s 1 normal backwards;
   /* 顶栏大部分是透明留白，不拦截下方内容的点击；交互元素各自恢复 */
   pointer-events: none;

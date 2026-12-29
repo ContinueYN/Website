@@ -1,8 +1,7 @@
 <template>
   <section id="projects" class="projects">
     <h1 v-if="isMobile" class="project-heading">项目集 <span>{{ projects.length }} 个项目</span></h1>
-    <!-- 横向滚动容器（pin 视口）：两条跑马灯迁入内部，上下框住卡片行，
-         整段横向滚动旅程中随 pin 一同钉在视口内 -->
+    <!-- 上下跑马灯固定，只有卡片轨道横移 -->
     <div class="horizontal-scroll-section" ref="horizontalSectionRef">
       <div class="sticky-wrapper">
         <!-- 连续滚动文字 - 上：卡片行上方，向左 -->
@@ -128,11 +127,11 @@
 <script setup>
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import gsap from 'gsap'
-import ScrollTrigger from 'gsap/ScrollTrigger'
+import { smoothstep } from '@/utils/heroShatter'
+import { useScrollStage } from '@/composables/useStageScroll'
 import { mobileQuery } from '@/composables/useDevice'
 
 const isMobile = mobileQuery.matches
-if (!isMobile) gsap.registerPlugin(ScrollTrigger)
 
 const horizontalSectionRef = ref(null)
 const horizontalTrackRef = ref(null)
@@ -233,7 +232,8 @@ function onDocKeydown(e) {
 
 const repoPath = (url) => url.replace(/^https?:\/\/github\.com\//, '')
 
-let scrollContext = null
+let marquee = null
+let marqueeObserver = null
 
 const projects = ref([
   {
@@ -310,6 +310,192 @@ const projects = ref([
   }
 ])
 
+const phase = (p, start, end) => smoothstep(Math.max(0, Math.min(1, (p - start) / (end - start))))
+
+// 轨道直接作用于真实卡片。以 08 的最高点为出发点，每转过一个卡位放飞下一张。
+function orbitCards(p) {
+  const track = horizontalTrackRef.value
+  const cards = Array.from(track.children)
+  const rect = track.getBoundingClientRect()
+  const rise = rect.top + rect.height / 2 - window.innerHeight / 2
+  const rx = Math.min(window.innerWidth * 0.29, window.innerHeight * 0.43)
+  const ry = Math.min(window.innerHeight * 0.245, rx * 0.74)
+  const step = cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : 0
+  const interval = 0.24 / Math.max(1, cards.length - 2)
+  const speed = 2 * Math.PI / (cards.length * interval)
+
+  cards.forEach((card, i) => {
+    const order = cards.length - 1 - i
+    const birth = 0.19 + 0.09 * order / cards.length
+    const appear = phase(p, birth, birth + 0.115)
+    const launch = 0.44 + order * interval
+    const orbitEnd = i === 0 ? 0.825 : launch
+    const angle = -Math.PI / 2 + speed * (Math.min(p, orbitEnd) - launch)
+    const depth = Math.sin(angle)
+    const side = Math.cos(angle)
+    const radius = appear * (i === 0 ? 1 - phase(p, 0.675, 0.825) : 1)
+    const size = (0.26 + 0.06 * depth) * appear * Math.min(1.15, rx / 300)
+
+    // 其余牌从轨道顶点沿切线飞到右侧；01 不出轨，先收至黑洞中心再单独放大。
+    const flight = Math.max(0, Math.min(1, (p - launch) / 0.15))
+    const land = i === 0 ? phase(p, 0.835, 0.975) : smoothstep(flight)
+    const tangent = i === 0 ? 0 : rx * speed * 0.15 * flight * (1 - flight) ** 2
+    const x = rx * radius * side
+    const y = ry * radius * depth - 0.1 * x
+    const dx = (x - i * step) * (1 - land) + tangent
+    const dy = (y - rise) * (1 - land)
+    const scale = size + (1 - size) * land
+    const roll = (side * 24 + depth * 12 - 48 * (1 - appear)) * (1 - land)
+    const yaw = side * 36 * (1 - land)
+    card.style.transform = `translate3d(${dx}px, ${dy}px, 0) perspective(1000px) rotate(${roll}deg) rotateY(${yaw}deg) scale(${scale})`
+    card.style.opacity = String(phase(appear, 0, 0.35))
+    card.style.zIndex = String(Math.round(100 + 60 * depth + 150 * land))
+    card.classList.toggle('in-flight', land < 0.68)
+    card.style.setProperty('--landed', phase(land, 0.76, 1))
+  })
+}
+
+// 只倾转跑马灯的外框，内层 GSAP 保持原来的方向、速度和循环相位。
+function foldHeadlines(p) {
+  const fold = phase(p, 0, 0.266)
+  const tilt = phase(p, 0.075, 0.29)
+  const lines = [scrollingTextLeftRef.value.parentElement, scrollingTextRightRef.value.parentElement]
+  lines.forEach((line, i) => {
+    const dy = window.innerHeight / 2 + (i ? 5 : -5) - line.offsetTop - line.offsetHeight / 2
+    line.style.transform = `translateY(${dy * fold}px) perspective(900px) rotateX(${-90 * tilt}deg) scale(${1 - 0.48 * fold})`
+    line.style.opacity = String(1 - phase(p, 0.25, 0.289))
+  })
+}
+
+// 上下各四张，外侧拼表单四角；内侧左边两张走外弧，右边两张落在中间两行。
+const orbSlots = [-1, 0, 1, -1, -1, 3, 2, -1]
+function assembleCards(p, box) {
+  const track = horizontalTrackRef.value
+  const cards = Array.from(track.children)
+  const bounds = track.getBoundingClientRect()
+  const w = cards[0].offsetWidth
+  const h = cards[0].offsetHeight
+  const midX = document.documentElement.clientWidth / 2
+  const midY = window.innerHeight / 2
+  const pitch = Math.min(midX * 0.39, midY * 0.54, 235)
+  const size = pitch * 0.64 / w
+  const origins = cards.map(card => bounds.left + card.offsetLeft + w / 2)
+  const scale = 1 + (size - 1) * phase(p, 0, 0.245)
+  const material = phase(p, 0.21, 0.385)
+  track.style.setProperty('--skin', phase(p, 0.015, 0.11))
+  track.style.setProperty('--material', material)
+  // 拼合前抹去各片独立的高光和阴影，避免在内部十字缝重复渐变。
+  track.style.setProperty('--sheen', material * (1 - phase(p, 0.405, 0.505)))
+  cards.forEach((card, i) => {
+    const row = i < 4 ? 0 : 1
+    const side = row ? 1 : -1
+    const fan = i % 4 - 1.5
+    const col = fan > 0 ? 1 : 0
+    const orbIndex = orbSlots[i]
+    const orb = box.orbs[orbIndex]
+    const order = cards.length - 1 - i
+    const gather = phase(p, order * 0.006, 0.26 + order * 0.006)
+    const delay = orb ? orbIndex * 0.014 : (row * 2 + col) * 0.01
+    const land = orb ? phase(p, 0.36 + delay, 0.57 + delay) : phase(p, 0.30 + delay, 0.525 + delay)
+    const bend = Math.sin(land * Math.PI)
+    const fanX = midX + fan * pitch
+    const fanY = midY + side * pitch * (0.64 + 0.09 * Math.abs(fan))
+    const width = orb ? orb.width : box.width / 2
+    const height = orb ? orb.height : box.height / 2
+    const destX = orb ? orb.left + width / 2 : box.left + (col + 0.5) * width
+    const destY = orb ? orb.top + height / 2 : box.top + (row + 0.5) * height
+    const arc = orb ? (col ? -0.20 : 0.42) : 0.10
+    const x = (fanX - origins[i]) * gather + (destX - fanX) * land + (col ? 1 : -1) * pitch * 0.24 * bend
+    const y = (fanY - bounds.top - h / 2) * gather + (destY - fanY) * land + side * pitch * arc * bend
+    const tilt = fan * side * -7
+    const roll = tilt * gather * (1 - land) + (col ? 1 : -1) * bend * 14
+    // 圆球先收圆再落位；外壳只保留四个外角，内缝随拼合闭合。
+    const shape = orb ? phase(p, 0.315 + delay, 0.49 + delay) : land
+    const sx = scale + (width / w - size) * shape
+    const sy = scale + (height / h - size) * shape
+    const inner = 28 * scale * (1 - shape)
+    if (orb) {
+      const radius = inner + Math.min(width, height) / 2 * shape
+      card.style.borderRadius = `${radius / sx}px / ${radius / sy}px`
+    } else {
+      const corners = [!row && !col, !row && col, row && col, row && !col]
+      const radii = axis => corners.map(outer => `${(inner + (outer ? box.radius * land : 0)) / axis}px`).join(' ')
+      card.style.borderRadius = `${radii(sx)} / ${radii(sy)}`
+    }
+    card.classList.toggle('is-orb', !!orb)
+    card.style.opacity = String(1 - (orb ? box.fuse : box.shell))
+    card.style.transform = `translate3d(${x}px, ${y}px, 0) perspective(900px) rotate(${roll}deg) rotateY(${side * 35 * bend}deg) scale(${sx}, ${sy})`
+    card.style.zIndex = String(i + 1 + (orb ? cards.length : 0))
+  })
+}
+
+function arrive(p, assembly, box) {
+  const section = horizontalSectionRef.value
+  const waiting = p < 1 || assembly > 0
+  if (section.inert !== waiting) {
+    section.inert = waiting
+    if (waiting) closeMenu()
+  }
+  const paused = p < 1 || assembly >= 0.29
+  if (marquee && marquee.paused() !== paused) marquee.paused(paused)
+  const flying = p > 0.19 && p < 1
+  const joining = !!box
+  // 跳转导航可能一帧跨过两个轨道，先清掉上一段写入的卡片样式。
+  if ((!flying && section.classList.contains('is-orbiting')) ||
+      (!joining && section.classList.contains('is-assembling'))) {
+    section.classList.remove('is-orbiting', 'is-assembling', 'above-shell')
+    section.style.removeProperty('--marquee-offset')
+    const track = horizontalTrackRef.value
+    track.style.removeProperty('--skin')
+    track.style.removeProperty('--material')
+    track.style.removeProperty('--sheen')
+    for (const line of [scrollingTextLeftRef.value, scrollingTextRightRef.value]) {
+      line.parentElement.style.transform = ''
+      line.parentElement.style.opacity = ''
+    }
+    for (const card of track.children) {
+      card.classList.remove('in-flight', 'is-orb')
+      for (const prop of ['transform', 'opacity', 'z-index', '--landed', 'border-radius']) card.style.removeProperty(prop)
+    }
+    if (!waiting) followGlass?.(section)
+  }
+  if (flying) {
+    if (progress !== 0) slide(0)
+    section.classList.add('is-orbiting')
+    section.style.setProperty('--marquee-offset', `${(1 - phase(p, 0.785, 0.985)) * 100}%`)
+    orbitCards(p)
+  } else if (joining) {
+    section.classList.add('is-assembling')
+    section.classList.toggle('above-shell', box.shell > 0)
+    foldHeadlines(assembly)
+    assembleCards(assembly, box)
+  }
+}
+
+defineExpose({ arrive })
+
+function slide(value) {
+  const track = horizontalTrackRef.value
+  progress = value
+  track.style.setProperty('--position', String(progress * (projects.value.length - 1)))
+  followGlass?.(track)
+}
+
+// 以卡片中心间距计算行程，首尾在任意宽度的视口都能精确居中。
+let progress = 0
+useScrollStage({
+  horizontalSection: 'projects',
+  anchor: () => horizontalSectionRef.value.getBoundingClientRect().top + window.scrollY,
+  travel: () => {
+    const track = horizontalTrackRef.value
+    if (track.childElementCount < 2) return 0
+    return track.lastElementChild.offsetLeft - track.firstElementChild.offsetLeft
+  },
+  progress: () => progress,
+  ready: () => !horizontalSectionRef.value.inert,
+  render: slide,
+})
+
 onMounted(() => {
   window.addEventListener('pointerdown', onDocPointerDown)
   window.addEventListener('keydown', onDocKeydown)
@@ -320,53 +506,19 @@ onMounted(() => {
   glassMedia?.addEventListener('change', syncGlass)
   syncGlass()
 
-  // 断点由布局统一处理；此处只负责桌面动画，卸载时一起撤销 pin 和行内样式。
-  scrollContext = gsap.context(() => {
-    // 连续滚动文字动画 - 向左
-    if (scrollingTextLeftRef.value) {
-      gsap.to(scrollingTextLeftRef.value, {
-        xPercent: -50,
-        ease: 'none',
-        duration: 20,
-        repeat: -1
-      })
-    }
+  // 入场位移交给外框，落位后从暂停时的相位继续循环。
+  marquee = gsap.timeline({ repeat: -1, defaults: { ease: 'none', duration: 20 } })
+    .to(scrollingTextLeftRef.value, { xPercent: -50 }, 0)
+    .fromTo(scrollingTextRightRef.value, { xPercent: -50 }, { xPercent: 0 }, 0)
 
-    // 连续滚动文字动画 - 向右
-    if (scrollingTextRightRef.value) {
-      gsap.fromTo(scrollingTextRightRef.value,
-        { xPercent: -50 },
-        {
-          xPercent: 0,
-          ease: 'none',
-          duration: 20,
-          repeat: -1
-        }
-      )
-    }
-
-    const track = horizontalTrackRef.value
-    const section = horizontalSectionRef.value
-    if (!track || !section) return
-
-    // clientWidth 相对视口不含滚动条，保证末张卡片能滚到右缘贴齐；
-    // 超宽屏下 track 可能整个放得下，钳为 0 避免负的 pin 距离
-    const distance = () => Math.max(0, track.scrollWidth - track.parentElement.clientWidth)
-
-    gsap.to(track, {
-      x: () => -distance(),
-      ease: 'none',
-      scrollTrigger: {
-        trigger: section,
-        start: 'top top',
-        end: () => `+=${distance()}`,
-        scrub: 1,
-        pin: true,
-        anticipatePin: 1,
-        invalidateOnRefresh: true
-      }
-    })
+  // 循环距离是半条完整文本，速度仍按原来每 20 秒移动半屏计算。
+  const line = scrollingTextLeftRef.value
+  const section = horizontalSectionRef.value
+  marqueeObserver = new ResizeObserver(() => {
+    if (line.offsetWidth) marquee.timeScale(section.clientWidth / line.offsetWidth)
   })
+  marqueeObserver.observe(section)
+  marqueeObserver.observe(line)
 })
 
 onBeforeUnmount(() => {
@@ -374,8 +526,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', onDocPointerDown)
   window.removeEventListener('keydown', onDocKeydown)
   glassMedia?.removeEventListener('change', syncGlass)
-  scrollContext?.revert()
-  scrollContext = null
+  marqueeObserver?.disconnect()
+  marquee?.revert()
+  marquee = null
 })
 </script>
 
@@ -390,7 +543,7 @@ onBeforeUnmount(() => {
   --nav-clearance: 96px;
 }
 
-/* 连续滚动文字（位于 pin 视口内，上下框住卡片行） */
+/* 连续滚动文字（上下框住卡片行） */
 .scrolling-text-container {
   position: relative;
   width: 100%;
@@ -410,6 +563,7 @@ onBeforeUnmount(() => {
 
 .scrolling-text {
   display: flex;
+  width: max-content;
   white-space: nowrap;
   will-change: transform;
 }
@@ -467,17 +621,107 @@ onBeforeUnmount(() => {
 
 .horizontal-track {
   display: flex;
-  gap: 4rem;
-  padding: 0 10vw;
   width: max-content;
 }
 
 /* 项目卡片：静态玻璃面板，卡片本身不承载点击、悬停或倾斜交互 */
 .project-card {
-  width: 400px;
+  width: var(--card-width);
   height: 500px;
   flex-shrink: 0;
   position: relative;
+}
+
+@media (min-width: 769px) {
+  /* 大幅滚动时文档可能先到锚点，未从黑洞出发的卡片不能提前露出。 */
+  .horizontal-scroll-section[inert]:not(.is-orbiting):not(.is-assembling) .sticky-wrapper {
+    opacity: 0;
+  }
+
+  .is-assembling .sticky-wrapper,
+  .is-orbiting .sticky-wrapper {
+    position: fixed;
+    pointer-events: none;
+  }
+
+  .is-assembling .scrolling-text-container {
+    z-index: 1;
+    border-color: transparent;
+  }
+
+  .is-assembling.above-shell .sticky-wrapper {
+    z-index: 2;
+  }
+
+  /* 折射采样只适用于正放的牌；倾斜前把画布交给同色的静态玻璃。 */
+  .is-assembling .project-card {
+    background: color-mix(in srgb, var(--glass-bg) calc(var(--skin) * (1 - var(--material)) * 100%), transparent);
+    will-change: transform;
+  }
+
+  .is-assembling .card-content :deep(canvas) {
+    opacity: calc(1 - var(--skin));
+  }
+
+  .is-assembling .card-content {
+    opacity: calc(1 - var(--material));
+  }
+
+  .is-assembling .project-card:not(.is-orb) {
+    background: color-mix(in srgb, var(--glass-bg) calc(var(--skin) * 100%), transparent);
+  }
+
+  .is-assembling .project-card::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(125deg, color-mix(in srgb, var(--primary-light) 24%, transparent), transparent 65%);
+    box-shadow: var(--shadow-lg);
+    opacity: var(--sheen);
+  }
+
+  .is-assembling .project-card.is-orb::after {
+    opacity: var(--material);
+    background: radial-gradient(ellipse at 32% 22%, rgb(255 255 255 / 42%), transparent 45%), var(--bg-card);
+    box-shadow: 0 22px 52px rgb(0 0 0 / 18%), inset 0 -28px 64px rgb(0 0 0 / 10%);
+  }
+
+  .is-orbiting .marquee-top { transform: translateX(var(--marquee-offset)); }
+  .is-orbiting .marquee-bottom { transform: translateX(calc(-1 * var(--marquee-offset))); }
+
+  /* 折射按轴对齐的矩形采样；旋转中的卡片用底色，摆正时恢复实时玻璃。 */
+  .is-orbiting .in-flight :deep(canvas) {
+    display: none;
+  }
+
+  .is-orbiting .project-card :deep(canvas) {
+    opacity: var(--landed);
+  }
+
+  .is-orbiting .project-card {
+    will-change: transform, opacity;
+    border-radius: 28px;
+    background: rgb(245 250 255 / calc(0.72 * (1 - var(--landed))));
+    box-shadow: 0 0 0 3px rgb(133 173 210 / calc(0.8 * (1 - var(--landed))));
+  }
+
+  .dark .is-orbiting .project-card {
+    background: rgb(21 19 66 / calc(0.86 * (1 - var(--landed))));
+    box-shadow: 0 0 0 3px rgb(193 190 255 / calc(0.82 * (1 - var(--landed)))),
+                0 0 32px rgb(141 131 255 / calc(0.45 * (1 - var(--landed))));
+  }
+
+  .horizontal-track {
+    --card-width: 400px;
+    --gap: 4rem;
+    --step: calc(var(--card-width) + var(--gap));
+    flex: none;
+    gap: var(--gap);
+    margin-left: calc(50% - var(--card-width) / 2);
+    transform: translate3d(calc(-1 * var(--position, 0) * var(--step)), 0, 0);
+    will-change: transform;
+  }
 }
 
 .card-content {
@@ -1479,6 +1723,14 @@ onBeforeUnmount(() => {
 }
 
 @media (min-width: 769px) and (max-height: 720px) {
+  .projects {
+    --marquee-font-size: 1.1rem;
+    --marquee-pad-y: 0.35rem;
+    --nav-clearance: 80px;
+  }
+}
+
+@media (min-width: 769px) and (max-height: 655px) {
   .scrolling-text-container {
     display: none;
   }

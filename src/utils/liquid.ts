@@ -617,13 +617,28 @@ export class Liquid {
     this.plunge(0.72, k * 0.05)
   }
 
+  // 在原始水面模拟上叠加倾倒，不把滚动反复产生的能量写回弹簧。
+  private pour: { surface: number; slope: number; lift: number; progress: number } | null = null
+  setPour(state: Liquid['pour']) {
+    if (this.pour === state) return
+    this.pour = state
+    this.draw()
+  }
+
+  private surfaceY(x: number) {
+    if (!this.pour) return this.levelY
+    const { surface, slope, lift, progress } = this.pour
+    const ripple = 7 * Math.sin(7 * x - 42 * progress) + 3 * Math.sin(14 * x + 56 * progress)
+    return this.levelY + lift * (surface - this.levelY + ripple) + this.w * x * slope
+  }
+
   /** 液面在 x（0~1）处的 y（CSS 像素，相对容器顶部） */
   surfaceAt(x: number): number {
     const f = Math.max(0, Math.min(1, x)) * (this.n - 1)
     const i = Math.min(this.n - 2, Math.floor(f))
     const a = this.hgt[i]!
     const b = this.hgt[i + 1]!
-    return this.levelY + a + (b - a) * (f - i)
+    return this.surfaceY(x) + a + (b - a) * (f - i)
   }
 
   /** 交互余波是否还在：期间全速推进并逐帧重绘；平时只保留慢速常驻微动 */
@@ -740,16 +755,31 @@ export class Liquid {
     }
   }
 
+  // 转场只移动绘制基线，不覆盖表单交互的目标水位、速度或波形。
+  private reveal = 1
+  setReveal(progress: number) {
+    if (this.reveal === progress) return
+    this.reveal = progress
+    this.draw()
+  }
+
   private computeSurface(depth: number): number {
     const { n, hgt, ys, yb } = this
     const climb = this.o.wallClimb
     const shift = Math.max(1, Math.round(n * 0.05))
+    const fill = this.reveal
+    const base = this.h + depth + 8
+    // 标题常态的水面在画布上方，最后一小段再将其移出可视范围。
+    const top = Math.max(-8, this.levelY)
+    const level = base + (top - base) * fill + (this.levelY - top) * Math.max(0, fill * 10 - 9)
+    const surge = Math.min(this.h * 0.04, 12) * Math.sin(Math.PI * fill)
     let front = Infinity
     for (let i = 0; i < n; i++) {
       const e = Math.min(i, n - 1 - i)
       const c = climb * Math.exp(-e / 1.4)
-      const y = this.levelY + hgt[i]! - c
-      const b = this.levelY + hgt[Math.min(n - 1, i + shift)]! - c - depth
+      const surface = fill === 1 ? this.surfaceY(i / (n - 1)) : level + surge * Math.sin(i / n * 7 + fill * 14)
+      const y = surface + hgt[i]! - c
+      const b = surface + hgt[Math.min(n - 1, i + shift)]! - c - depth
       ys[i] = y
       yb[i] = depth > 0 ? b : y
       if (y < front) front = y

@@ -23,7 +23,7 @@
     </transition>
 
 
-    <!-- 动作转盘：五片半透明磨砂玻璃扇区 -->
+    <!-- 动作转盘：半透明磨砂玻璃扇区 -->
     <div class="wheel-layer" :class="{ open: wheelOpen }" :aria-hidden="!wheelOpen">
       <div ref="wheelEl" class="wheel" role="menu" aria-label="动作选择转盘">
         <div class="wheel-halo" aria-hidden="true"></div>
@@ -76,13 +76,30 @@
 </template>
 
 <script setup>
-import { ref, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { ArrowDown, Smile, RotateCw, Footprints, Heart, PawPrint } from 'lucide-vue-next'
+import { ArrowDown, Smile, RotateCw, Footprints, Heart, Hand, PawPrint } from 'lucide-vue-next'
 import { preloadVrmModel } from '../utils/vrmPreload'
 
 const container = ref(null)
+const props = defineProps({ farewell: Boolean, scan: { type: Number, default: 1 } })
+// 扫描线用屏幕空间坐标，蒙皮、表情和透明发梢都在同一条光带上实体化。
+const scanLine = new THREE.Vector2(1, 1)
+function installScan(shader) {
+  shader.uniforms.uScan = { value: scanLine }
+  shader.fragmentShader = `uniform vec2 uScan;\n` + shader.fragmentShader.replace(
+    '#include <colorspace_fragment>',
+    `#include <colorspace_fragment>
+    if (uScan.x < 1.0) {
+      float gap = uScan.x - gl_FragCoord.y / uScan.y;
+      if (gap < -0.008) discard;
+      float glow = 1.0 - smoothstep(0.0, 0.105, gap);
+      gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.56, 0.79, 1.0), glow);
+      gl_FragColor.rgb += vec3(0.55) * exp(-abs(gap) * 74.0);
+    }`,
+  )
+}
 const wheelEl = ref(null)
 const loading = ref(true)
 const error = ref(null)
@@ -132,6 +149,7 @@ const ACTIONS = [
   { id: 'spin', label: '转圈', caption: '转个圈圈～', icon: RotateCw },
   { id: 'kick', label: '踢腿', caption: '踢踢腿，活动一下～', icon: Footprints },
   { id: 'tilt', label: '卖萌', caption: '歪头看着你～', icon: Heart },
+  { id: 'wave', label: '挥手', caption: '下次见呀～', icon: Hand },
 ]
 
 function polar(r, deg) {
@@ -142,8 +160,9 @@ function polar(r, deg) {
 function buildWheelGeometry() {
   const SEG = 12
   ACTIONS.forEach((a, i) => {
-    const mid = -90 + i * 72
-    const span = 72 - WHEEL_GAP
+    const step = 360 / ACTIONS.length
+    const mid = -90 + i * step
+    const span = step - WHEEL_GAP
     const a0 = mid - span / 2
     const a1 = mid + span / 2
     a.mid = mid
@@ -189,6 +208,7 @@ let modelReady = false
 const rests = {}           // name -> { node, rest, B, conjB }
 const morphEyes = []       // { mesh, index }
 const morphMouth = []      // { mesh, index }
+const morphPalm = []       // { mesh, index }
 
 // 交互状态
 let isDragging = false
@@ -230,11 +250,11 @@ let captionTimer = 0
 function makeOut() {
   return {
     b: new Float32Array(NB * 3),
-    ex: { rootY: 0, yaw: 0, smile: 0, blink: 0, autoBlink: 0, suppress: 0, stretch: 0 },
+    ex: { rootY: 0, yaw: 0, smile: 0, blink: 0, autoBlink: 0, suppress: 0, stretch: 0, openPalm: 0 },
     reset() {
       this.b.fill(0)
       const e = this.ex
-      e.rootY = 0; e.yaw = 0; e.smile = 0; e.blink = 0; e.autoBlink = 0; e.suppress = 0; e.stretch = 0
+      e.rootY = 0; e.yaw = 0; e.smile = 0; e.blink = 0; e.autoBlink = 0; e.suppress = 0; e.stretch = 0; e.openPalm = 0
     },
     add(name, rx, ry, rz) {
       const i = BONE_INDEX[name]
@@ -261,6 +281,7 @@ function accumInto(acc, out, w) {
   ae.autoBlink += oe.autoBlink * w
   ae.suppress += oe.suppress * w
   ae.stretch += oe.stretch * w
+  ae.openPalm += oe.openPalm * w
 }
 
 // =====================================================================
@@ -388,13 +409,18 @@ function sampleIdle(t, dt, layer) {
   o.add('lowerArmL', -0.012 * br, 0, 0.02 * excite)
   o.add('lowerArmR', -0.012 * br, 0, -0.02 * excite)
 
-  // 尾巴：沿骨链相位滞后的波动，兴奋时更快更大
-  const tSpeed = 1 + excite * 0.35
-  const tAmp = m * (1 + excite * 0.9)
-  for (let k = 1; k <= 5; k++) {
-    const ph = t * 1.9 * tSpeed - k * 0.55
-    o.add('tail' + k, 0, Math.sin(ph) * (0.045 + k * 0.020) * tAmp, Math.sin(ph * 0.7 + 1.0) * 0.012 * k * m)
-  }
+  // 慢扫与抬尾错开，尾尖偶尔单独勾一下。展开转盘只改变幅度，不重置相位。
+  const phase = 1.55 * t + 1.05 * Math.sin(1.1 * t)
+  const sweep = Math.sin(phase)
+  const lift = Math.sin(1.26 * t + 0.5) * 0.68 + Math.sin(2.3 * t) * 0.32
+  const attention = excite + 0.45 * Math.abs(lookX)
+  const flick = pulse(t, nextFlick, 0.48) - 0.52 * pulse(t, nextFlick + 0.38, 0.53)
+  if (t > nextFlick + 0.94) nextFlick = t + 2.2 + Math.random() * 3.6
+  o.add('tail1', 0, 0.07 * sweep, 0.05 * lift)
+  o.add('tail2', 0, 0.24 * sweep - 0.1 * lookX, 0.18 * lift + 0.12 * attention)
+  o.add('tail3', 0, 0.13 * Math.sin(phase - 0.7), 0.16 * Math.sin(t * 1.26) + 0.1 * attention)
+  o.add('tail4', 0, 0, 0.20 * Math.sin(t * 1.84 - 1.3) + 0.24 * flick)
+  o.add('tail5', 0, 0, 0.26 * Math.sin(t * 1.84 - 2) + 0.54 * flick)
 
   // 头发 / 丝带 / 裙摆的次级摆动
   const lag = Math.sin(t * 1.1 - 1.0) * m
@@ -409,7 +435,7 @@ function sampleIdle(t, dt, layer) {
 }
 
 // =====================================================================
-// 五个动作（姿态角均经 Blender 姿态预览校准）
+// 动作采样
 // =====================================================================
 // 点头：身体前倾、低头致意两次（先深后浅），头发/丝带/裙摆垂落，尾巴轻摇
 function sampleBow(t, dt, layer) {
@@ -430,9 +456,8 @@ function sampleBow(t, dt, layer) {
   o.add('hairR', 0.10 * bow, 0, -0.05 * bow - 0.03 * sway)
   o.add('ribbon', 0.16 * bow, 0, 0.03 * sway)
   o.add('skirt', 0, 0.04 * sway, 0.02 * bow)
-  for (let k = 1; k <= 5; k++) {
-    o.add('tail' + k, 0, (0.05 + k * 0.025) * E * Math.sin(t * 3.2 - k * 0.55), 0)
-  }
+  o.add('tail2', 0, 0.12 * sway, 0.21 * bow)
+  o.add('tail4', 0, 0, -0.16 * bow)
   o.ex.smile = 0.55 * E
   o.ex.suppress = 0.8 * E
   o.ex.rootY = 0.004 * E * Math.sin(t * 2.2)
@@ -458,9 +483,8 @@ function sampleSmile(t, dt, layer) {
   o.add('lowerArmR', -25 * D * E, 0.25 * E, -0.10 * E)
   o.add('handL', 0, 0, 0.20 * E)
   o.add('handR', 0, 0, -0.20 * E)
-  for (let k = 1; k <= 5; k++) {
-    o.add('tail' + k, 0, 0.10 * E * Math.sin(t * 3.6 - k * 0.6), 0)
-  }
+  o.add('tail2', 0, 0.14 * sway, 0.18 * E)
+  o.add('tail4', 0, 0, 0.25 * E)
   o.ex.smile = 0.9 * E
   o.ex.blink = 0.28 * E
   o.ex.suppress = 0.95 * E
@@ -498,11 +522,8 @@ function sampleSpin(t, dt, layer) {
   o.add('skirt', 0, -0.30 * vel + 0.12 * antic, 0)
   o.add('hairL', 0, -0.36 * vel + 0.10 * antic, -0.16 * air - 0.08 * antic)
   o.add('hairR', 0, -0.36 * vel + 0.10 * antic, 0.16 * air + 0.08 * antic)
-  o.add('tail1', -0.12 * air, -0.55 * vel + 0.18 * antic, 0)
-  o.add('tail2', -0.08 * air, -0.36 * vel + 0.10 * antic, 0)
-  o.add('tail3', 0, -0.22 * vel, 0)
-  o.add('tail4', 0, -0.12 * vel, 0)
-  o.add('tail5', 0, -0.06 * vel, 0)
+  o.add('tail2', 0, 0.14 * antic, 0.16 * antic - 0.25 * air + 0.2 * land)
+  o.add('tail4', 0, 0, -0.34 * air)
   o.add('ribbon', -0.20 * air, -0.30 * vel, 0)
 
   o.ex.rootY = 0.055 * air - 0.036 * antic - 0.030 * land
@@ -546,9 +567,8 @@ function sampleKick(t, dt, layer) {
   o.add('hairL', 0.06 * kick, 0.05 * wag, -0.05 * kick + 0.04 * side)
   o.add('hairR', 0.06 * kick, 0.05 * wag, 0.05 * kick + 0.04 * side)
   o.add('ribbon', -0.10 * kick, 0, 0.06 * wag)
-  for (let k = 1; k <= 5; k++) {
-    o.add('tail' + k, -0.04 * kick, (0.10 + k * 0.045) * E * Math.sin(t * 6.4 - k * 0.6), 0)
-  }
+  o.add('tail2', 0, 0.22 * side, 0.23 * kick)
+  o.add('tail4', 0, 0, -0.32 * kick)
 
   o.ex.smile = 0.7 * E
   o.ex.suppress = 0.85 * E
@@ -583,9 +603,8 @@ function sampleTilt(t, dt, layer) {
   o.add('skirt', 0, 0.10 * sp, 0)
   o.add('hairL', 0, 0, 0.05 * sp)
   o.add('hairR', 0, 0, 0.05 * sp)
-  for (let k = 1; k <= 5; k++) {
-    o.add('tail' + k, 0, 0.08 * E * Math.sin(t * 4.2 - k * 0.6), 0)
-  }
+  o.add('tail3', 0, -0.16 * E, 0.16 * E)
+  o.add('tail5', 0, 0, 0.42 * E + 0.20 * sp)
 
   const bl = pulse(t, 0.62, 0.2) + pulse(t, 0.94, 0.22)
   o.ex.blink = Math.min(1, bl)
@@ -594,7 +613,30 @@ function sampleTilt(t, dt, layer) {
   o.ex.rootY = 0.008 * E * Math.abs(Math.sin(t * 2.2)) - 0.005 * E
 }
 
+// 左臂原姿势为叉腰。肩先向镜头前方抬起，肘部带动袖子，手腕稍晚跟上。
+function sampleWave(t, dt, layer) {
+  const o = layer.out
+  o.reset()
+  const lift = envInOut(t, 0.68, 2.54, 0.73)
+  const swing = envInOut(t - 0.46, 0.32, 1.77, 0.32)
+  const beat = (t - 0.62) * Math.PI * 3
+  const sway = Math.sin(beat) * swing
+  o.ex.openPalm = smooth01((lift - 0.12) / 0.73)
+  o.add('upperArmL', -150 * D * lift, 30 * D * lift, (37 * lift + 2 * sway) * D)
+  o.add('lowerArmL', 0, 0, (lift + 15 * sway) * D)
+  o.add('handL', 0, 0, 9 * D * Math.sin(beat - 0.55) * swing)
+  o.add('spine', 0, 0, D * (2 * lift - sway))
+  o.add('head', 0, -3 * D * lift, -7 * D * lift)
+  // 抬手时先提尾根，随后勾起尾尖，节奏比手腕慢。
+  o.add('tail2', 0, -0.24 * lift, 0.19 * lift)
+  o.add('tail3', 0, 0.14 * swing * Math.sin(beat * 0.5), 0.13 * lift)
+  o.add('tail5', 0, 0, 0.32 * lift + 0.32 * swing * Math.sin(beat * 0.5 - 1))
+  o.ex.smile = lift
+  o.ex.suppress = 0.8 * lift
+}
+
 const ACTION_DEFS = {
+  wave: { duration: 3.3, fadeIn: 0.16, fadeOut: 0.18, sample: sampleWave, spin: false, caption: '下次见呀～' },
   bow: { duration: 3.5, fadeIn: 0.30, fadeOut: 0.35, sample: sampleBow, spin: false, caption: '点点头，你好呀～' },
   smile: { duration: 3.4, fadeIn: 0.30, fadeOut: 0.40, sample: sampleSmile, spin: false, caption: '嘿嘿，心情不错～' },
   spin: { duration: 2.75, fadeIn: 0.12, fadeOut: 0.20, sample: sampleSpin, spin: true, caption: '转个圈圈～' },
@@ -605,7 +647,7 @@ const ACTION_DEFS = {
 // =====================================================================
 // 动作播放 / 转盘开关
 // =====================================================================
-function playAction(id) {
+function playAction(id, automatic = false) {
   const def = ACTION_DEFS[id]
   if (!def || !modelReady) return false
   for (const L of actionLayers) {
@@ -623,6 +665,7 @@ function playAction(id) {
   }
   const layer = {
     id,
+    automatic,
     out: makeOut(),
     sampleFn: def.sample,
     t: 0,
@@ -636,8 +679,9 @@ function playAction(id) {
   actionLayers.push(layer)
   activeLayer = layer
   activeId.value = id
-  caption.value = `${def.caption}`
   clearTimeout(captionTimer)
+  caption.value = automatic ? '' : def.caption
+  if (automatic) return true
   captionTimer = window.setTimeout(() => {
     if (caption.value === def.caption) caption.value = ''
   }, Math.max(900, def.duration * 1000 - 650))
@@ -792,6 +836,7 @@ onBeforeUnmount(() => {
   for (const k of Object.keys(rests)) delete rests[k]
   morphEyes.length = 0
   morphMouth.length = 0
+  morphPalm.length = 0
   actionLayers.length = 0
   activeLayer = null
 })
@@ -849,10 +894,11 @@ function setupResizeObserver() {
 
 function updateRendererSize() {
   if (!container.value || !renderer || !camera) return
-  const rect = container.value.getBoundingClientRect()
-  const w = Math.max(1, Math.round(rect.width))
-  const h = Math.max(1, Math.round(rect.height))
+  // 取实际画布尺寸，扫描线高度则使用设备像素。
+  const w = Math.max(1, container.value.clientWidth)
+  const h = Math.max(1, container.value.clientHeight)
   renderer.setSize(w, h)
+  scanLine.y = renderer.domElement.height
   camera.aspect = w / h
   if (camFit) fitCamera(camFit)
   camera.updateProjectionMatrix()
@@ -915,11 +961,13 @@ function handleModelLoaded(gltf) {
       const dict = obj.morphTargetDictionary
       if (dict) {
         if (dict.blink !== undefined) morphEyes.push({ mesh: obj, index: dict.blink })
+        if (dict.openPalm !== undefined) morphPalm.push({ mesh: obj, index: dict.openPalm })
         if (dict.smile !== undefined) morphMouth.push({ mesh: obj, index: dict.smile })
       }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
       mats.forEach((mat) => {
         if (!mat) return
+        mat.onBeforeCompile = installScan
         if ('roughness' in mat) mat.roughness = Math.max(mat.roughness, 0.82)
         if ('metalness' in mat) mat.metalness = 0
       })
@@ -984,7 +1032,19 @@ function handleModelLoaded(gltf) {
   renderer.render(scene, camera)
   loading.value = false
   setupDebugApi()
+  greetOnArrival()
 }
+
+function greetOnArrival() {
+  if (props.farewell) {
+    if (!activeLayer && !wheelOpen.value && !isDragging) playAction('wave', true)
+  } else if (activeLayer?.automatic) {
+    activeLayer.fading = true
+    activeLayer = null
+    activeId.value = ''
+  }
+}
+watch(() => props.farewell, greetOnArrival)
 
 function fitCamera(fit) {
   const halfHeight = (fit.top - fit.bottom) / 2
@@ -1101,6 +1161,57 @@ function updateLookTargets(dt) {
   wheelEnv += ((wheelOpen.value ? 1 : 0) - wheelEnv) * (dt > 0 ? 1 - Math.exp(-8 * dt) : 0)
 }
 
+// 尾根先向后绕过裙摆，第二节抵消俯仰，后续骨节在竖直面内弯曲。
+// restAngle 是各段静止时相对水平线的倾角；越靠近尾尖，响应越慢。
+const tailChain = [
+  { pitch: 0.62, yaw: 0.27, bend: -0.16, restAngle: -0.95, gravity: 0.07, speed: 18 },
+  { pitch: -0.62, yaw: 0.32, minYaw: -0.09, bend: -0.34, restAngle: -0.17, gravity: 0.20, speed: 14 },
+  { pitch: 0, yaw: 0.11, bend: -0.10, restAngle: 0.67, gravity: 0.17, speed: 11 },
+  { pitch: 0, yaw: 0, bend: 0.21, restAngle: 1.31, gravity: 0.10, speed: 9 },
+  { pitch: 0, yaw: 0, bend: 0.25, restAngle: 1.75, gravity: 0.05, speed: 8 },
+].map((joint, i) => ({
+  ...joint,
+  offset: BONE_INDEX['tail' + (i + 1)] * 3,
+  sweep: joint.yaw, curl: joint.bend, sweepV: 0, curlV: 0,
+}))
+let nextFlick = 3.8
+let lastTailYaw = null
+
+function updateTail(pose, dt, yaw) {
+  // 同时响应手动拖动和转圈；整圈结束时忽略 ±2π 的复位。
+  const initializing = lastTailYaw === null
+  const delta = initializing ? 0 : yaw - lastTailYaw
+  lastTailYaw = yaw
+  const turn = dt > 0 ? clamp(Math.atan2(Math.sin(delta), Math.cos(delta)) / dt, -6, 6) : 0
+  const steps = Math.ceil(dt * 120)
+  const h = steps ? dt / steps : 0
+  let bend = 0
+  for (const joint of tailChain) {
+    const { offset, speed } = joint
+    const drag = joint.yaw * turn * 0.10
+    // 转身和主动甩尾叠加时，避免近身一段向前折进裙摆。
+    const targetYaw = Math.max(joint.minYaw ?? -Infinity, joint.yaw + (pose[offset + 1] - drag) * MOTION)
+    const targetBend = joint.bend + pose[offset + 2] * MOTION
+    // 重力力矩随水平力臂变化；用阻尼弹簧追随主动姿态，首次渲染直接落位。
+    const angle = joint.restAngle + bend
+    if (initializing) {
+      joint.sweep = targetYaw
+      joint.curl = targetBend - joint.gravity * Math.cos(angle + targetBend)
+    }
+    for (let i = 0; i < steps; i++) {
+      const sag = joint.gravity * Math.cos(angle + joint.curl)
+      joint.sweepV += ((targetYaw - joint.sweep) * speed - 1.5 * joint.sweepV) * speed * h
+      joint.curlV += ((targetBend - sag - joint.curl) * speed - 1.4 * joint.curlV) * speed * h
+      joint.sweep += joint.sweepV * h
+      joint.curl += joint.curlV * h
+    }
+    bend += joint.curl
+    pose[offset] = joint.pitch
+    pose[offset + 1] = joint.sweep
+    pose[offset + 2] = joint.curl
+  }
+}
+
 function evaluateFrame(dt) {
   updateLookTargets(dt)
   updateActionLayers(dt)
@@ -1125,6 +1236,15 @@ function evaluateFrame(dt) {
   const rk = dt > 0 ? 1 - Math.exp(-6 * dt) : 1
   currentRotation += (targetRotation - currentRotation) * rk
 
+  // 光带扫过头顶后的小幅回弹，不改变人物脚底的位置。
+  if (props.scan < 1) {
+    const settle = pulse(props.scan, 0.78, 0.22)
+    acc.add('hairL', 0, 0, -0.065 * settle)
+    acc.add('hairR', 0, 0, 0.065 * settle)
+    acc.add('skirt', 0.035 * settle, 0, 0)
+    acc.add('tail3', 0, 0, 0.23 * settle)
+  }
+  updateTail(acc.b, dt, currentRotation + spinYaw)
   applyPose(acc)
   applyMorphs(acc)
   applyRoot(acc, spinYaw)
@@ -1152,6 +1272,10 @@ function applyPose(acc) {
 }
 
 function applyMorphs(acc) {
+  const openPalm = clamp(acc.ex.openPalm, 0, 1)
+  for (const m of morphPalm) {
+    if (m.mesh.morphTargetInfluences) m.mesh.morphTargetInfluences[m.index] = openPalm
+  }
   const smile = clamp(acc.ex.smile, 0, 1)
   const suppress = clamp(acc.ex.suppress, 0, 1)
   const blink = clamp(LID_REST + acc.ex.autoBlink * (1 - suppress) + acc.ex.blink, 0, 1)
@@ -1165,6 +1289,7 @@ function applyMorphs(acc) {
 
 function applyRoot(acc, spinYaw) {
   const s = 1 + clamp(acc.ex.stretch, -0.15, 0.15)
+  scanLine.x = props.scan
   modelRoot.position.y = acc.ex.rootY
   squashGroup.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s))
   spinGroup.rotation.y = currentRotation + spinYaw
@@ -1172,7 +1297,7 @@ function applyRoot(acc, spinYaw) {
   if (shadowMesh && shadowMat) {
     const lift = clamp(acc.ex.rootY / 0.16, 0, 1)
     shadowMesh.scale.setScalar(1 - lift * 0.30)
-    shadowMat.opacity = 0.36 * (1 - lift * 0.55)
+    shadowMat.opacity = 0.36 * (1 - lift * 0.55) * smooth01(props.scan * 5)
   }
 }
 
@@ -1184,6 +1309,7 @@ function animate(frameTime) {
   if (!renderer || !scene || !camera) return
   if (!isActive || (typeof document !== 'undefined' && document.hidden)) return
 
+  if (props.scan === 0 && scanLine.x === 0) return
   time += dt
   if (modelReady) evaluateFrame(dt)
   renderer.render(scene, camera)

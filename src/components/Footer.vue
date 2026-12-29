@@ -1,5 +1,5 @@
 <template>
-  <footer class="footer">
+  <footer ref="root" class="footer">
     <div class="container">
       <div class="footer-content">
         <div class="footer-section">
@@ -15,18 +15,19 @@
             decoding="async"
           />
           <div v-else class="footer-description-wrapper" ref="viewerZone">
-            <VRoidViewer v-if="showViewer" />
+            <canvas ref="portal" class="portal" aria-hidden="true"></canvas>
+            <VRoidViewer v-if="showViewer" :farewell="farewell" :scan="scan" />
           </div>
         </div>
 
         <div class="footer-section">
           <h3>联系信息</h3>
-          <div class="contact-info">
+          <div ref="contacts" class="contact-info">
             <p><Mail :size="16" class="inline-icon" /> 3258664928@qq.com</p>
             <p><Phone :size="16" class="inline-icon" /> +86 183 1686 5751</p>
             <p><MapPin :size="16" class="inline-icon" /> 中国，汕头市</p>
           </div>
-          <div class="footer-social">
+          <div ref="social" class="footer-social">
             <a href="https://github.com/ContinueYN" class="social-icon" data-gleam>GitHub</a>
             <a href="https://blog.csdn.net" class="social-icon" data-gleam>CSDN</a>
             <a href="127.0.0.1" class="social-icon" data-gleam>Telegram</a>
@@ -54,6 +55,7 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { Mail, Phone, MapPin } from 'lucide-vue-next'
+import { drawPortal, phase } from '@/utils/farewell'
 import { mobileQuery } from '@/composables/useDevice'
 
 // 只有桌面端渲染 viewerZone，接近视口时再初始化场景。
@@ -63,6 +65,48 @@ const VRoidViewer = defineAsyncComponent(() => import('./VRoidViewer.vue'))
 const viewerZone = ref(null)
 const showViewer = ref(false)
 let viewerObserver = null
+
+const root = ref(null)
+const contacts = ref(null)
+const social = ref(null)
+const portal = ref(null)
+const scan = ref(1)
+const farewell = ref(false)
+
+// 用实际页脚作终点，不复制模型、链接或联系信息。仅桌面首页驱动此方法。
+function arrive(p, animated) {
+  const el = root.value
+  const moving = animated && p > 0 && p < 1
+  el.classList.toggle('is-summoning', moving)
+  const inert = animated && p < 1
+  if (el.inert !== inert) el.inert = inert
+  el.style.visibility = animated && p === 0 ? 'hidden' : ''
+  scan.value = animated ? phase(p, 0.713, 0.914) : 1
+  if (p === 1) farewell.value = true
+  else if (p < 0.89) farewell.value = false
+  if (!moving) return
+  showViewer.value = true
+
+  const css = el.style
+  css.setProperty('--scan', String(scan.value))
+  css.setProperty('--pulse', String(Math.sin(Math.PI * scan.value)))
+  css.setProperty('--logo', String(phase(p, 0.889, 0.971)))
+  css.setProperty('--info', String(phase(p, 0.834, 0.912)))
+  css.setProperty('--friends', String(phase(p, 0.904, 0.982)))
+  css.setProperty('--credit', String(phase(p, 0.935, 1)))
+  css.setProperty('--line', String(phase(p, 0.93, 1)))
+  const rows = [...contacts.value.children, social.value]
+  rows.forEach((row, i) => {
+    row.style.setProperty('--show', String(phase(p, 0.85 + i * 0.017, 0.93 + i * 0.017)))
+  })
+  const actor = viewerZone.value.getBoundingClientRect()
+  // 固定在取景框内的脚底，不随扫描带移动。法阵、两股水流共用这个落点。
+  if (p > 0.35) drawPortal(portal.value, p, actor.height)
+  portal.value.style.visibility = p > 0.35 ? '' : 'hidden'
+  return { x: actor.left + actor.width / 2, y: actor.top + actor.height * 0.935 }
+}
+
+defineExpose({ arrive })
 
 // ===== 友情链接：无缝横向滚动 =====
 const friendLinksRef = ref(null)
@@ -147,7 +191,7 @@ onMounted(() => {
         showViewer.value = true
         viewerObserver.disconnect()
       }
-    }, { rootMargin: '400px 0px' })
+    }, { rootMargin: root.value.classList.contains('story-footer') ? '200% 0px' : '400px 0px' })
     viewerObserver.observe(viewerZone.value)
   }
 
@@ -190,7 +234,7 @@ onBeforeUnmount(() => {
 
 .footer-content {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1.5rem;
   margin-bottom: 2rem;
   align-items: start;
@@ -235,6 +279,8 @@ onBeforeUnmount(() => {
   margin-bottom: 1.5rem;
   justify-content: center;
 }
+
+.portal { display: none; }
 
 .footer-social {
   display: flex;
@@ -348,6 +394,74 @@ onBeforeUnmount(() => {
   to {
     opacity: 1;
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .story-footer, .story-footer .footer-section, .story-footer .footer-bottom {
+    animation: none;
+  }
+  .story-footer {
+    padding: 0;
+    min-height: 100vh;
+    border: none;
+    overflow-anchor: none;
+  }
+  .story-footer > .container {
+    display: grid;
+    align-content: center;
+    min-height: 100vh;
+    padding-block: 4rem 1rem;
+    overflow: clip;
+  }
+  .story-footer .footer-content { width: 100%; }
+  .story-footer .footer-description-wrapper { height: 320px; width: 100%; position: relative; }
+  .is-summoning > .container { position: fixed; inset: 0 0 auto; pointer-events: none; }
+  .is-summoning .portal {
+    display: block;
+    pointer-events: none;
+    position: absolute;
+    width: 490px;
+    height: calc(100% + 170px);
+    bottom: calc(6.5% - 86px);
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .is-summoning :deep(.vroid-viewer) { opacity: clamp(0, calc(var(--scan) * 40), 1); }
+  .is-summoning :deep(.loading-state) { visibility: hidden; }
+  .is-summoning .footer-description-wrapper::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    width: 72%;
+    height: 3px;
+    bottom: calc(100% * var(--scan) - 1.5px);
+    opacity: var(--pulse);
+    background: linear-gradient(90deg, transparent, #86ddff 22%, white 48% 52%, #dab7ff 78%, transparent);
+    filter: drop-shadow(0 0 4px #78caff) drop-shadow(0 0 9px #8d80ff);
+  }
+  .is-summoning .footer-logo {
+    opacity: var(--logo);
+    transform: translateY(calc((1 - var(--logo)) * 36px));
+  }
+  .is-summoning .footer-section + .footer-section h3:first-child { opacity: var(--info); }
+  .is-summoning .contact-info p, .is-summoning .footer-social {
+    opacity: var(--show);
+    clip-path: inset(0 calc((1 - var(--show)) * 100%) 0 0);
+    transition: none;
+  }
+  .is-summoning .footer-section h3:nth-of-type(2), .is-summoning .friend-links {
+    opacity: var(--friends);
+    transform: translateY(calc((1 - var(--friends)) * 24px));
+  }
+  .is-summoning .footer-bottom { border-color: color-mix(in srgb, var(--border-color) calc(100% * var(--line)), transparent); }
+  .is-summoning .footer-bottom p { opacity: var(--credit); }
+}
+@media (prefers-reduced-motion: no-preference) and (max-height: 620px) {
+  .story-footer > .container { padding-block: 3.5rem 0.5rem; }
+  .story-footer .footer-content, .story-footer .footer-description-wrapper { margin-bottom: 0; }
+  .story-footer .footer-description-wrapper,
+  .story-footer :deep(.vroid-viewer) { height: clamp(230px, 100vh - 190px, 320px); }
+  .story-footer .footer-bottom { padding-top: 0.75rem; }
 }
 
 @media (max-width: 768px) {

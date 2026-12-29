@@ -1,5 +1,5 @@
 <template>
-  <section id="home" class="hero" ref="heroRef">
+  <section :id="isMobile ? 'home' : undefined" class="hero" ref="heroRef">
 
     <div class="container">
       <div class="hero-card-slot" ref="slotRef">
@@ -154,7 +154,7 @@
           </div>
         </div>
       </div>
-      <!-- 碎裂层：玻璃底板（模糊+投影，随进度淡出）/ 碎片克隆 -->
+      <!-- 碎裂层：玻璃底板保留给 About 翻面，只有正面碎片飞散 -->
       <div v-if="!isMobile" class="card-ghost" ref="ghostRef" aria-hidden="true"></div>
       <div v-if="!isMobile" class="shatter-layer" ref="shatterRef" aria-hidden="true"></div>
       </div>
@@ -204,10 +204,8 @@ const isPlaying = ref(false)
 // ---------- 余诺书法描边动画 ----------
 // 书法笔画轮廓（内联路径数据，笔画轮廓闭合环）：两个字同时开始绘制；
 // 前 70% 进度描边勾勒轮廓，后 30% 进度 fill-opacity 由透明渐显为实心（填充）。
-// 进度目标直接跟随滚动值（窄区间映射），渲染以 ~0.5s 时间常数平滑趋近——
-// 下滚逆向（先褪实心再收笔）、上滚正向（先描边后填充）都是可感知的过渡过程。
+// 入场后字形留在碎片上，跟随正面一起离开和复原。
 const DRAW_DURATION = 2000
-const SCROLL_RANGE = 0.6 // 滚过 0.6 个视口高度内：完整 → 消失（文字滚出视野前收完）
 const FILL_START = 0.7 // 进度前 70% 描边、后 30% 填充实心
 const SMOOTH_TAU = 0.5
 let strokePaths = [] // [{ el, len }]
@@ -241,14 +239,12 @@ function updateCalligraphy() {
     introDuration = DRAW_DURATION
     drawStartT = performance.now()
   }
-  const introP =
+  const target =
     drawStartT === 0
       ? 0
       : easeOutCubic(clamp01((performance.now() - drawStartT) / introDuration))
-  const scrollP = 1 - clamp01(window.scrollY / (window.innerHeight * SCROLL_RANGE))
-  const target = Math.min(introP, scrollP)
 
-  // 指数平滑：目标即时跟随滚动值，过渡过程慢到能被感知
+  // 平滑开场书法描边，滚动时字形随碎片一起离开。
   const now = performance.now()
   const dt = Math.min(Math.max((now - lastFrameT) / 1000, 0), 0.05)
   lastFrameT = now
@@ -266,28 +262,24 @@ function updateCalligraphy() {
 
 function calligraphyLoop() {
   updateCalligraphy()
-  updateCalligraphyFlight(performance.now())
+  if (!scrollFlight) updateCalligraphyFlight(performance.now())
   drawRafId = requestAnimationFrame(calligraphyLoop)
 }
 // ---------- 书法描边动画结束 ----------
 
 // ---------- 卡片碎裂（滚动驱动，可逆） ----------
-// 进度 p = scrollY / 终点，全部属性都是 p 的纯函数 → 上下滚天然可逆。
+// 由 DesktopStory 的同一条时间轴驱动；开场飞入仍独立运行。
 // 视觉始终由「底板 + 碎片克隆」呈现（真实卡片只保留布局与交互命中），
 // p=0      碎片严丝合缝拼成完整卡片（唯一基础外观，无单独合体样式）
 // p>0      碎片沿裂缝分离、旋转，p≥fadeStart 起淡出；
-//          p=1 时整层隐藏（卡片滚出视野前完全消失）
+//          p=1 时只剩玻璃底板
 const cardRef = ref(null)
 const slotRef = ref(null)
 const ghostRef = ref(null)
 const shatterRef = ref(null)
 
-const SHATTER_TAU = 0.1 // 进度平滑时间常数（秒）：够小，快速滚动时碎片不会拖到卡片滚出视野之后
 let shatterRafId = 0
 let shatterP = 0
-let shatterLastT = 0
-let shatterEndPx = 1
-let shatterPhase = -1
 let shatterClockT = 0 // Hero 挂载时刻：克隆体里的持续 CSS 动画按此对齐相位
 let shatterGeos = []
 let shardEls = []
@@ -296,8 +288,7 @@ let flyDirs = []
 let shatterRect = { left: 0, top: 0, w: 0, h: 0 }
 let cardObserver = null
 let rebuildTimer = 0
-const shatterEnabled =
-  typeof window !== 'undefined' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const motion = window.matchMedia('(prefers-reduced-motion: no-preference)')
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const svgEl = (tag, attrs) => {
@@ -343,7 +334,7 @@ function buildShatter() {
   const slot = slotRef.value
   const layer = shatterRef.value
   const ghost = ghostRef.value
-  if (!shatterEnabled || !card || !slot || !layer || !ghost) return
+  if (!motion.matches || !card || !slot || !layer || !ghost) return
   const m = measureCardRect()
   if (!m) return
   const { left, top, w, h } = m
@@ -354,12 +345,6 @@ function buildShatter() {
     el.style.width = `${w}px`
     el.style.height = `${h}px`
   }
-
-  // 终点：卡片底边还留在视口内 15vh 时 p 必须到 1
-  shatterEndPx = Math.max(
-    1,
-    card.getBoundingClientRect().bottom + window.scrollY - window.innerHeight * 0.15,
-  )
 
   // ---- 碎片：每块 = 卡片克隆 + clip-path ----
   layer.textContent = ''
@@ -426,8 +411,9 @@ function buildShatter() {
   // 视觉统一由碎片层（合并态即完整卡片）呈现：真实卡片仅保留布局与交互命中，不再参与绘制
   card.style.opacity = '0'
 
-  shatterPhase = -1
-  if (flyActive) {
+  if (scrollFlight) {
+    applyFlyIn(scrollFlight.q)
+  } else if (flyActive) {
     // 飞入期间重建（如滚动条显隐导致尺寸变化）：立刻套用当前飞入帧，避免新克隆体闪一帧完整卡片
     applyFlyIn(clamp01((performance.now() - flyStartT) / (FLY_DURATION * 1000)))
   } else {
@@ -453,13 +439,6 @@ function syncShatterRect() {
       if (!el) continue
       el.style.left = `${m.left}px`
       el.style.top = `${m.top}px`
-    }
-    const card = cardRef.value
-    if (card) {
-      shatterEndPx = Math.max(
-        1,
-        card.getBoundingClientRect().bottom + window.scrollY - window.innerHeight * 0.15,
-      )
     }
   }
 }
@@ -537,28 +516,27 @@ function syncShardContent() {
 
 function applyShatter(p) {
   const layer = shatterRef.value
-  const ghost = ghostRef.value
-  if (!shatterEnabled || !layer || !ghost) return
-
-  shatterPhase = p > 0 ? 1 : 0
+  if (!motion.matches || !layer) return
 
   const sep = separation(p)
   const op = shardOpacity(p)
   const show = op > 0 // p=1：碎片必须完全消失
 
   layer.style.visibility = show ? 'visible' : 'hidden'
-  ghost.style.visibility = show ? 'visible' : 'hidden'
   if (!show) return
 
-  ghost.style.opacity = `${1 - smoothstep(clamp01(p / 0.4))}`
   // 断面高光随裂缝张开渐显（p=0 时不画，避免完整卡片上凭空出现线条）
   layer.style.setProperty('--edge', smoothstep(clamp01(p / 0.12)).toFixed(3))
   shardEls.forEach((s, i) => {
     const geo = shatterGeos[i]
-    s.wrap.style.transform = `translate3d(${(geo.dx * sep).toFixed(2)}px, ${(geo.dy * sep).toFixed(2)}px, 0) rotate(${(geo.rot * sep).toFixed(2)}deg)`
+    // 先沿裂缝分开，再向外、向镜头飞出，底板始终留在原处。
+    const drift = p * p
+    const x = geo.dx * (sep + 3.6 * drift)
+    const y = geo.dy * (sep + 2.8 * drift)
+    const z = (i % 2 ? 110 : 190) * drift
+    s.wrap.style.transform = `perspective(1100px) translate3d(${x}px, ${y}px, ${z}px) rotate(${geo.rot * (sep + drift)}deg) rotateY(${Math.sign(x) * 38 * drift}deg) rotateX(${Math.sign(y) * -26 * drift}deg)`
     s.wrap.style.opacity = `${op}`
   })
-  syncShardContent()
 }
 
 // ---------- 入场滚动守卫：动画彻底结束前禁止滚动 ----------
@@ -623,7 +601,7 @@ function applyFlyIn(q) {
 }
 
 function startHeroFlyIn() {
-  if (!shatterEnabled) return
+  if (!motion.matches) return
   const card = cardRef.value
   const slot = slotRef.value
   if (!card || !slot) return
@@ -644,7 +622,6 @@ function finishHeroFlyIn() {
   const ghost = ghostRef.value
   if (ghost) ghost.style.opacity = ''
   applyShatter(0)
-  shatterLastT = performance.now()
   // 与书法飞行同帧交接：有飞行时由它收尾并释放守卫，否则（回归流程）直接解锁
   if (flight) updateCalligraphyFlight(performance.now())
   else endHeroIntroLock()
@@ -707,8 +684,10 @@ function startCalligraphyFlight(t0) {
   // 平移与缩放贯穿整段飞入（见 updateCalligraphyFlight）
   const totalMs = FLY_DURATION * 1000
   const drawMs = totalMs * FLIGHT_DRAW_SHARE
-  drawStartT = t0
-  introDuration = drawMs
+  if (!scrollFlight) {
+    drawStartT = t0
+    introDuration = drawMs
+  }
   flight = {
     startT: t0,
     endT: t0 + totalMs,
@@ -766,10 +745,10 @@ function finishCalligraphyFlight() {
   shatterRef.value?.classList.remove('is-flight')
   // 交还真实 svg：把平滑显示进度瞬时对齐到当前滚动状态，避免归位后描边回跳
   drawStartT = drawStartT || performance.now()
-  displayP = Math.min(1, 1 - clamp01(window.scrollY / (window.innerHeight * SCROLL_RANGE)))
+  displayP = 1
   lastFrameT = performance.now()
   updateCalligraphy()
-  if (!flyActive) endHeroIntroLock()
+  if (!flyActive && !scrollFlight) endHeroIntroLock()
 }
 // ---------- 开场书法轨迹飞行结束 ----------
 
@@ -786,21 +765,46 @@ function shatterLoop() {
     }
     return
   }
-  const dt = Math.min(Math.max((now - shatterLastT) / 1000, 0), 0.1)
-  shatterLastT = now
-  // 极小滚动（触控板/缩放下的亚像素回弹）视作未离开顶部，避免仅因非零 scrollY 切到碎片态
-  let target = window.scrollY < 2 ? 0 : window.scrollY / shatterEndPx
-  if (!Number.isFinite(target)) target = 0
-  target = clamp01(target)
-  if (target >= 1) {
-    // 滚过终点立刻归零：平滑尾巴会拖到卡片滚出视野之后
-    shatterP = 1
-  } else {
-    shatterP += (target - shatterP) * (1 - Math.exp(-dt / SHATTER_TAU))
-    if (Math.abs(target - shatterP) < 0.0005) shatterP = target
+  if (motion.matches && shatterP < 1) syncShardContent()
+}
+
+function setShatter(p) {
+  if (flyActive || !motion.matches || shatterP === p) return
+  if (!shatterP) syncShatterRect()
+  shatterP = p
+  applyShatter(p)
+}
+
+// 循环使用首屏的同一套碎片和笔画，但由滚动取样，不启动首访的计时器和输入锁。
+let scrollFlight = null
+function replayIntro(q) {
+  if (q <= 0 || q >= 1) {
+    if (!scrollFlight) return
+    finishCalligraphyFlight()
+    scrollFlight = null
+    ghostRef.value.style.opacity = ''
+    applyShatter(shatterP)
+    return
   }
-  if (target > 0 && shatterPhase === 0) syncShatterRect()
-  applyShatter(shatterP)
+  const w = innerWidth, h = innerHeight
+  const refresh = !scrollFlight || scrollFlight.w !== w || scrollFlight.h !== h
+  scrollFlight = { q, w, h }
+  syncShatterRect()
+  if (refresh) startCalligraphyFlight(0)
+  applyFlyIn(q)
+  updateCalligraphyFlight(q * FLY_DURATION * 1000)
+}
+
+defineExpose({ cardRef, ghostRef, setShatter, replayIntro })
+
+function onMotionChange() {
+  if (motion.matches) {
+    buildShatter()
+  } else {
+    if (flyActive) finishHeroFlyIn()
+    cardRef.value.style.opacity = ''
+    shatterRef.value.style.visibility = 'hidden'
+  }
 }
 // ---------- 卡片碎裂结束 ----------
 let audioContext = null
@@ -851,6 +855,7 @@ onMounted(() => {
   // 手机首页不随页面滚动碎裂：不创建碎片 DOM，也不启动书法/碎裂的逐帧循环。
   if (isMobile) return
   window.addEventListener('resize', scheduleRebuild)
+  motion.addEventListener('change', onMotionChange)
 
   // 书法描边：先于碎片克隆初始化，让克隆体拿到相同的 dasharray/dashoffset 初始态；
   // mounted 同步置初始 offset（避免首帧闪现完整字形），再启动绘制循环；
@@ -859,7 +864,6 @@ onMounted(() => {
 
   // 卡片碎裂：先建好碎片克隆与红线；卡片尺寸变化时重建
   buildShatter()
-  shatterLastT = performance.now()
   window.addEventListener('hero-fly-in', startHeroFlyIn)
   if (window.ResizeObserver && cardRef.value) {
     cardObserver = new ResizeObserver(scheduleRebuild)
@@ -1345,6 +1349,7 @@ onBeforeUnmount(() => {
   
   window.removeEventListener('resize', resizeCanvas)
   window.removeEventListener('resize', scheduleRebuild)
+  motion.removeEventListener('change', onMotionChange)
   window.removeEventListener('hero-fly-in', startHeroFlyIn)
   endHeroIntroLock()
 
@@ -2333,7 +2338,7 @@ onBeforeUnmount(() => {
   position: relative;
 }
 
-/* 玻璃底板：与主卡片同步的模糊/折射、内外投影与内缘高光，碎片分离时整体淡出（碎片自身不再各做一次背景模糊） */
+/* 玻璃底板：与主卡片同步的模糊/折射、内外投影与内缘高光，独立于正面的碎片运动 */
 .hero-card-slot :deep(.card-ghost) {
   position: absolute;
   z-index: 2;
@@ -2359,6 +2364,23 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(16px) saturate(190%) url(#lg-refract-hero);
   pointer-events: none;
   visibility: hidden;
+}
+
+/* 转动期间停用按原矩形裁切的 SVG 折射，保留随背板旋转的毛玻璃。 */
+.hero-card-slot :deep(.card-ghost.is-turning) {
+  -webkit-backdrop-filter: blur(18px) saturate(190%);
+  backdrop-filter: blur(18px) saturate(190%);
+}
+
+/* 碎片离开后，斜面反光和内沿勾出透明背板的轮廓。 */
+.card-ghost::before {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  border-radius: inherit;
+  border: 1px solid color-mix(in srgb, var(--primary-light) 52%, transparent);
+  background: linear-gradient(125deg, transparent 24%, #fff3 44%, #fff1 50%, transparent 60%);
+  opacity: var(--sheen, 0);
 }
 
 .dark .hero-card-slot :deep(.card-ghost) {

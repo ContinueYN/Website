@@ -1,12 +1,13 @@
 <template>
-  <section id="about" class="about">
+  <section ref="scene" :id="isMobile ? 'about' : undefined" class="about">
     <div class="header-container" @click="triggerFault">
       <div class="header" :ref="(el) => setHeaderRef(el, 0)">About</div>
       <div class="header" :ref="(el) => setHeaderRef(el, 1)">About</div>
       <div class="header" :ref="(el) => setHeaderRef(el, 2)">About</div>
       <div class="header" :ref="(el) => setHeaderRef(el, 3)">About</div>
     </div>
-    <div class="container" :tabindex="isMobile ? 0 : undefined"
+    <span v-if="!isMobile" class="cut" aria-hidden="true"></span>
+    <div ref="deck" class="container" :tabindex="isMobile ? 0 : undefined"
       :aria-label="isMobile ? '关于我，使用方向键换牌' : undefined"
       :role="isMobile ? 'group' : undefined"
       @keydown.left="cycleWithKey(-1)" @keydown.right="cycleWithKey(1)">
@@ -53,6 +54,7 @@
       </div>
       <div
         v-if="!isMobile"
+        ref="topCard"
         class="poker_top"
         :class="`poker5`"
         @click="handleTopClick"
@@ -627,13 +629,77 @@ const cleanupFlight = () => {
   }
 }
 
-const transformDatas = [
-  "rotate(-10deg)",
-  "rotate(-6deg) translate(35%, -12%)",
-  "rotate(-2deg) translate(65%, -19%)",
-  "rotate(2deg) translate(95%, -26%)",
-  "rotate(6deg) translate(125%, -23%)"
+// 所有牌都以左下角为轴。进场和点击换牌共用同一组落点，以免接管时错位。
+const slots = [
+  [-10, 0, 0], [-6, 35, -12], [-2, 65, -19], [2, 95, -26], [6, 125, -23]
 ]
+const pose = ([angle, x, y]) => `rotate(${angle}deg) translate(${x}%, ${y}%)`
+const transformDatas = slots.map(pose)
+const scene = ref(null)
+const deck = ref(null)
+const topCard = ref(null)
+
+function poseCards(turn, tilt, progress) {
+  const lead = topCard.value
+  const rect = deck.value.getBoundingClientRect()
+  const dx = (document.documentElement.clientWidth - lead.offsetWidth) / 2 - rect.left
+  const dy = (window.innerHeight - lead.offsetHeight) / 2 - rect.top
+  // 翻面绕牌心，倾倒绕左下角。落点与静止时的 transform 完全一致。
+  const offset = `translate(${dx * (1 - tilt)}px, ${dy * (1 - tilt) - 18 * Math.sin(Math.PI * tilt)}px)`
+  const flip = `translate(50%, -50%) perspective(1200px) rotateY(${turn - 180}deg) translate(-50%, 50%)`
+  lead.style.setProperty('--deal', `${offset} ${pose(slots[4].map(v => v * tilt))} ${flip}`)
+
+  const top = slots[4]
+  for (const card of pokerEles.value) {
+    const index = card.nums
+    // 第五张是换牌时才出现的底牌，始终藏在主牌下面。
+    const t = clamp((progress - index * 0.105) / 0.685, 0, 1)
+    const k = t * t * (3 - 2 * t)
+    const position = slots[index].map((v, i) => top[i] + (v - top[i]) * k)
+    if (index < 4) position[2] += 5 * Math.sin(Math.PI * t)
+    card.style.setProperty('--deal', pose(position))
+    card.style.setProperty('--reveal', String(clamp(progress * 9, 0, 1)))
+  }
+}
+
+function dealCards(turn, tilt, progress, glitch) {
+  poseCards(turn, tilt, progress)
+  // 四层标题按滚动位置取样，不启动计时器；暂停、倒放时切片也能精确还原。
+  const frame = Math.floor(glitch * 14)
+  headerRefs.value.forEach((el, i) => {
+    const jitter = Math.sin(frame * 17 + i * 5) * (1 - glitch)
+    const band = 25 * i
+    el.style.setProperty('--slice', `inset(${band * (1 - glitch)}% 0 ${(75 - band) * (1 - glitch)}%)`)
+    el.style.setProperty('--offset', `${jitter * 30}px`)
+    el.style.setProperty('--signal', String(clamp(glitch * 3, 0, 1) * (1 - Math.abs(jitter))))
+    el.style.setProperty('--split', `${(1 - glitch) * 6}px`)
+  })
+}
+
+// 以未变形的标题中心对齐切口。滚动倒放时也不读取正在掉落的字形位置。
+function titleCenter() {
+  const title = headerRefs.value[0]
+  return title.offsetParent.offsetTop + title.offsetTop + title.offsetHeight / 2
+}
+
+function cutTitle(originY, sweep, split, fall) {
+  const style = scene.value.style
+  style.setProperty('--cut-y', `${originY}px`)
+  style.setProperty('--cut-x', `${(sweep - 1) * 100}%`)
+  style.setProperty('--cut-light', String(Math.sin(Math.PI * sweep)))
+  // 原标题的两层分别保留上、下半边。先错开，再加速下落。
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? -1 : 1
+    const t = clamp((fall - (i === 0 ? 0.12 : 0)) / 0.88, 0, 1)
+    const x = side * (5 * split + 108 * t)
+    const y = side * 15 * split + t * t * 300
+    const half = headerRefs.value[i].style
+    half.setProperty('--drop', `translate(${x}px, ${y}px) rotate(${side * 38 * t}deg)`)
+    half.setProperty('--fade', String(1 - t * t))
+  }
+}
+
+defineExpose({ scene, topCard, dealCards, poseCards, cutTitle, titleCenter })
 
 const init = () => {
   pokerEles.value = pokerRefs.value
@@ -641,9 +707,13 @@ const init = () => {
   pokerEles.value.forEach((obj, index) => {
     obj.nums = index
     if (isMobile) placeMobileCard(obj, false)
-    else if (!obj.style.zIndex) obj.style.zIndex = index
+    else {
+      obj.style.zIndex = index
+      obj.style.transform = transformDatas[index]
+    }
   })
   
+  if (topCard.value) topCard.value.style.transform = transformDatas[4]
   imgIndex.value = 5
 }
 
@@ -934,7 +1004,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  transition: 0.3s ease;
+  transition: background-color 0.3s ease, box-shadow 0.3s ease;
   cursor: pointer;
   z-index: 1000;
 }
@@ -1243,24 +1313,75 @@ onBeforeUnmount(() => {
   object-fit: contain;
 }
 
-.poker1 {
-  transform: rotate(-10deg);
+/* 矮屏给进度环和切开后的两半标题留出空间。 */
+@media (max-height: 799px) {
+  .is-pinned .header-container { top: calc(9rem - 18vh); }
+  .is-pinned .header { font-size: 8vh; }
+  .is-pinned .container { width: min(90vh, 83vw); height: 50vh; }
+  .is-pinned .poker,
+  .is-pinned .poker_top { width: min(40vh, 36vw); height: 52vh; }
 }
 
-.poker2 {
-  transform: rotate(-6deg) translate(35%, -12%);
+/* 过渡期间只覆盖显示姿态，不改写抽牌/换牌所记录的位置。 */
+.about:is(.is-arriving, .is-departing) .poker,
+.about:is(.is-arriving, .is-departing) .poker_top {
+  transition: none !important;
+  transform: var(--deal) !important;
 }
 
-.poker3 {
-  transform: rotate(-2deg) translate(65%, -19%);
+.about:is(.is-arriving, .is-departing) .poker {
+  opacity: var(--reveal, 0);
 }
 
-.poker4 {
-  transform: rotate(2deg) translate(95%, -26%);
+.about.is-arriving .header {
+  opacity: var(--signal, 0);
+  clip-path: var(--slice);
+  transform: translateX(var(--offset));
+  text-shadow: var(--split) 0 #ff0050, calc(-1 * var(--split)) 0 #00c8ff;
 }
 
-.poker5 {
-  transform: rotate(6deg) translate(125%, -23%);
+/* 横切光刃的亮点在最前端，后面留一段逐渐变细的光尾。 */
+.cut { display: none; }
+
+.is-departing .cut {
+  display: block;
+  position: absolute;
+  z-index: 110;
+  pointer-events: none;
+  top: var(--cut-y);
+  width: min(24rem, 80vw);
+  height: 2px;
+  opacity: var(--cut-light);
+  transform: translateX(var(--cut-x));
+  background: linear-gradient(90deg, transparent, var(--primary-color) 72%, white);
+  filter: drop-shadow(0 0 4px var(--primary-color));
+}
+
+.cut::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: -2px;
+  width: 1.2rem;
+  height: 6px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 10px 3px var(--primary-light);
+}
+
+.is-departing .header {
+  opacity: var(--fade, 0);
+  transform: var(--drop) !important;
+  clip-path: inset(0 0 50%) !important;
+}
+
+.is-departing .header:nth-child(2) {
+  clip-path: inset(50% 0 0) !important;
+}
+
+/* 末段已能抽牌，固定布局的层叠上下文也要能盖过导航。 */
+.about.is-pinned:has(.about-flight-card) {
+  z-index: 3500;
 }
 
 /* 抽牌遮罩：落牌后压暗页面，点击任意处原路放回（无关闭按钮） */

@@ -344,6 +344,9 @@ export function createBlackHole(container, options = {}) {
   }
 
   return {
+    setCollapse(value) {
+      if (bh) bh.collapse = value
+    },
     setActive,
     setStatic,
     resize,

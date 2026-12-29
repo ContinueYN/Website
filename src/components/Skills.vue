@@ -1,8 +1,8 @@
 <template>
-  <section id="skills" class="skills">
+  <section ref="sectionRef" id="skills" class="skills">
     <div ref="shellRef" class="skills-shell">
       <!-- 标题分列中轴白光两侧 -->
-      <div class="skills-head" role="heading" aria-level="2" aria-label="我的技能">
+      <div ref="headRef" class="skills-head" role="heading" aria-level="2" aria-label="我的技能">
         <span class="skills-word skills-word--left">MY</span>
         <span class="skills-word skills-word--right">SKILLS</span>
       </div>
@@ -205,7 +205,7 @@ import ballGlitch from '../assets/images/style-balls/ball-glitch.webp'
 import ballGlass from '../assets/images/style-balls/ball-liquid-glass.webp'
 import ballCard from '../assets/images/style-balls/ball-card-magic.webp'
 
-import { useRoute } from 'vue-router'
+import { useScrollStage } from '@/composables/useStageScroll'
 import MobileGlassLink from './MobileGlassLink.vue'
 import { ChevronDown } from 'lucide-vue-next'
 import { mobileQuery } from '@/composables/useDevice'
@@ -214,6 +214,8 @@ const isMobile = mobileQuery.matches
 const expandedSkills = ref({})
 const { lock: lockScroll, unlock: unlockScroll } = useScrollLock()
 
+const sectionRef = ref(null)
+const headRef = ref(null)
 const shellRef = ref(null)
 const stageRef = ref(null)
 const bhRef = ref(null)
@@ -761,227 +763,78 @@ const easeInCubic = (t) => t * t * t
 let blackHole = null
 let metrics = { w: 0, h: 0, R0: 0 }
 let curP = 0
-let raf = 0
-let lastNow = 0
 let stageVisible = false
 let io = null
 let ro = null
 let motionMedia = null
 
-// ============ 滚动输入拦截 ============
-// 不改动页面排版与总高度：滚到舞台居中时锁住滚动条，把滚轮/触摸/键盘输入
-// 转成 0→1 的动画进度；视觉动画真正结束后才松开滚动条，按原来的排版继续滚动
-let driver = null
-let lastInputAt = 0
-let nativeLocked = false
-
-// 通过桌面导航离开钉住的舞台时，先归还滚动控制权，让路由能定位到目标区块。
-const route = useRoute()
-watch(() => route.path, () => {
-  lastInputAt = -Infinity
-  stopAutoScroll()
-  if (driver?.locked) releaseLock(driver)
-})
-
-function scrollInstant(y) {
-  window.scrollTo({ top: y, left: 0, behavior: 'instant' })
-}
-
-// 锁住浏览器原生滚动：Windows 的平滑滚动惯性与中键自动滚动都在合成器线程运行，
-// 只靠 scroll 事件回拉会与原生滚动互相争夺滚动位置，产生可见抖动
-function setNativeLock(on) {
-  if (nativeLocked === on) return
-  nativeLocked = on
-  document.documentElement.style.overflow = on ? 'hidden' : ''
-}
-
-function forceScroll(y) {
-  if (!nativeLocked) {
-    scrollInstant(y)
-    return
-  }
-  document.documentElement.style.overflow = ''
-  scrollInstant(y)
-  document.documentElement.style.overflow = 'hidden'
-}
-
-function releaseLock(ctl) {
-  ctl.locked = false
-  if (Math.abs(window.scrollY - ctl.anchor) > 1) forceScroll(ctl.anchor)
-  setNativeLock(false)
-}
-
-// 舞台中心恰好位于视口正中时的原生滚动位置
+// 转场只固定外壳；锚点始终取文档流里的区块，避免翻牌时提前开幕。
 function getAnchor() {
+  return sectionRef.value.getBoundingClientRect().top + window.scrollY
+}
+
+// 先扭紧吸积盘，再让最后一张卡接替黑洞中心。反向滚动沿同一轨迹复原。
+let orbitProgress = 0
+function collapse(p) {
+  if (orbitProgress === p) return
+  orbitProgress = p
+  const section = sectionRef.value
+  section.classList.toggle('is-collapsing', p > 0 && p < 1)
+  section.classList.toggle('is-gone', p === 1)
+  if (p > 0 && curP !== 1) renderScene(1)
+  const squeeze = easeInOut(clamp01(p / 0.2))
+  const vanish = easeInOut(clamp01((p - 0.73) / 0.12))
+  const split = easeInCubic(clamp01((p - 0.68) / 0.15))
+  shellRef.value.style.setProperty('--split', `${split * 65}vw`)
+  bhRef.value.style.setProperty('--shrink', (1 - 0.43 * squeeze) * (1 - vanish))
+  bhRef.value.style.setProperty('--twist', `${squeeze * 130 + Math.max(0, p - 0.2) * 285 + vanish * 95}deg`)
+  blackHole?.setCollapse(squeeze)
+  updateBlackHole()
+}
+
+function enter({ active, orbit, title, spread, originY, card, turn, spin, grow, light }) {
+  const section = sectionRef.value
   const shell = shellRef.value
   const stage = stageRef.value
-  if (!shell || !stage) return 0
-  const top = shell.getBoundingClientRect().top + window.scrollY + stage.offsetTop
-  const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
-  return Math.max(0, Math.min(top + stage.offsetHeight / 2 - window.innerHeight / 2, max))
-}
+  section.classList.toggle('is-entering', active)
+  const inert = active || orbit > 0
+  if (section.inert !== inert) section.inert = inert
+  collapse(orbit)
+  if (!active) return
 
-function applyScrollDelta(dy) {
-  const ctl = driver
-  if (!ctl || terminalVisible.value || !dy) return false
-  const y = window.scrollY
-  const EPS = 2
-
-  // 已锁住：原生滚动已禁用，输入只推动/回退动画进度
-  if (ctl.locked) {
-    if (Math.abs(y - ctl.anchor) > 1) forceScroll(ctl.anchor)
-    ctl.target = clamp01(ctl.target + dy / ctl.travel)
-    return true
-  }
-
-  const anchor = getAnchor()
-  let delta = 0
-  if (dy > 0) {
-    if (y > anchor + EPS) return false
-    if (y < anchor - EPS && y + dy <= anchor) return false
-    if (ctl.target >= 1 - 1e-4) return false
-    delta = y < anchor - EPS ? y + dy - anchor : dy
+  // 拖动滚动条或导航直接跳回 About 时，清掉上一次的开幕进度。
+  if (curP !== 0 && !staticMode.value) renderScene(0)
+  shell.style.setProperty('--title', title)
+  shell.style.setProperty('--light', light)
+  shell.style.setProperty('--compact', 1 - spread)
+  if (title > 0 && spread < 1) {
+    const head = headRef.value.getBoundingClientRect()
+    const dy = originY - head.top - head.height / 2
+    shell.style.setProperty('--lift', `${dy * (1 - spread)}px`)
   } else {
-    if (y < anchor - EPS) return false
-    if (y > anchor + EPS && y + dy >= anchor) return false
-    if (ctl.target <= 1e-4) return false
-    delta = y > anchor + EPS ? y + dy - anchor : dy
+    shell.style.setProperty('--lift', '0px')
   }
 
-  ctl.anchor = anchor
-  ctl.travel = Math.max(1200, window.innerHeight * 1.6)
-  ctl.locked = true
-  ctl.target = clamp01(ctl.target + delta / ctl.travel)
-  scrollInstant(anchor)
-  setNativeLock(true)
-  return true
+  // 将真实帷幕缩至牌背大小，先转成竖牌，再绕与 About 主牌相同的 Y 轴翻面。
+  stage.classList.toggle('is-back', !!card)
+  if (!card) return
+  const sx = grow + (1 - grow) * card.offsetHeight / stage.offsetWidth
+  const sy = grow + (1 - grow) * card.offsetWidth / stage.offsetHeight
+  stage.style.setProperty('--pose', `perspective(1200px) rotateY(${turn}deg) rotate(${spin}deg) scale(${sx}, ${sy})`)
+  const radius = 24 - 4 * grow
+  stage.style.setProperty('--corner', `${radius / sx}px / ${radius / sy}px`)
 }
 
-// 中键自动滚动改由滚动控制器驱动，避免原生自动滚动与锁定冲突
-const autoScroll = { active: false, originY: 0, pointerY: 0 }
+defineExpose({ sectionRef, enter })
 
-function onAutoMove(e) {
-  autoScroll.pointerY = e.clientY
-}
-
-function stopAutoScroll() {
-  if (!autoScroll.active) return
-  autoScroll.active = false
-  window.removeEventListener('mousemove', onAutoMove)
-}
-
-function onMouseDown(e) {
-  if (e.button !== 1) {
-    stopAutoScroll()
-    return
-  }
-  if (!driver || terminalVisible.value) return
-  if (e.target?.closest?.('a, button, input, textarea, select')) return
-  e.preventDefault()
-  if (autoScroll.active) {
-    stopAutoScroll()
-    return
-  }
-  autoScroll.active = true
-  autoScroll.originY = e.clientY
-  autoScroll.pointerY = e.clientY
-  window.addEventListener('mousemove', onAutoMove, { passive: true })
-}
-
-const onAuxClick = (e) => {
-  if (e.button !== 1 || !driver || terminalVisible.value) return
-  if (e.target?.closest?.('a, button, input, textarea, select')) return
-  e.preventDefault()
-}
-
-const onWindowBlur = () => stopAutoScroll()
-
-const onWheelCapture = (e) => {
-  if (e.ctrlKey || e.defaultPrevented) return
-  let dy = e.deltaY
-  if (e.deltaMode === 1) dy *= 16
-  else if (e.deltaMode === 2) dy *= window.innerHeight
-  if (!dy) return
-  stopAutoScroll()
-  lastInputAt = performance.now()
-  if (applyScrollDelta(dy)) e.preventDefault()
-}
-
-// 兜底：原生滚动（平滑滚动惯性等）越过锚点时立即拉回并锁住，避免直接划走跳过动画
-function onScrollGuard() {
-  const ctl = driver
-  if (!ctl || terminalVisible.value) return
-  if (ctl.locked) {
-    if (Math.abs(window.scrollY - ctl.anchor) > 1) forceScroll(ctl.anchor)
-    return
-  }
-  if (performance.now() - lastInputAt > 320) return
-  const y = window.scrollY
-  const EPS = 2
-  const anchor = getAnchor()
-  const reach = window.innerHeight * 0.5
-  if (ctl.target < 1 - 1e-4) {
-    if (y > anchor + EPS && y < anchor + reach) {
-      ctl.anchor = anchor
-      ctl.travel = Math.max(1200, window.innerHeight * 1.6)
-      ctl.locked = true
-      scrollInstant(anchor)
-      setNativeLock(true)
-    }
-  } else if (ctl.target > 1e-4) {
-    if (y < anchor - EPS && y > anchor - reach) {
-      ctl.anchor = anchor
-      ctl.travel = Math.max(1200, window.innerHeight * 1.6)
-      ctl.locked = true
-      scrollInstant(anchor)
-      setNativeLock(true)
-    }
-  }
-}
-
-let touchLastY = null
-const onTouchStart = (e) => {
-  stopAutoScroll()
-  touchLastY = driver && !terminalVisible.value && e.touches.length === 1 ? e.touches[0].clientY : null
-}
-const onTouchMove = (e) => {
-  if (touchLastY === null || !driver || terminalVisible.value || e.touches.length !== 1) return
-  if (!e.cancelable) return
-  const clientY = e.touches[0].clientY
-  const dy = (touchLastY - clientY) * 1.2
-  touchLastY = clientY
-  if (!dy) return
-  lastInputAt = performance.now()
-  e.preventDefault()
-  if (applyScrollDelta(dy)) return
-  const max = document.documentElement.scrollHeight - window.innerHeight
-  scrollInstant(Math.max(0, Math.min(window.scrollY + dy, max)))
-}
-const onTouchEnd = () => {
-  touchLastY = null
-}
-
-const SCROLL_KEYS = { ArrowDown: 1, ArrowUp: -1, PageDown: 2, PageUp: -2, ' ': 2, Spacebar: 2 }
-const onScrollKey = (e) => {
-  stopAutoScroll()
-  if (!driver || terminalVisible.value || e.defaultPrevented) return
-  if (e.altKey || e.ctrlKey || e.metaKey) return
-  const el = e.target
-  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
-  const isSpace = e.key === ' ' || e.key === 'Spacebar'
-  if (isSpace && el?.closest?.('button, a, [role="button"]')) return
-  if (e.key === 'Home' || e.key === 'End') {
-    lastInputAt = performance.now()
-    if (applyScrollDelta(e.key === 'Home' ? -1e7 : 1e7)) e.preventDefault()
-    return
-  }
-  let dir = SCROLL_KEYS[e.key]
-  if (!dir) return
-  if (isSpace && e.shiftKey) dir = -2
-  const step = Math.abs(dir) === 1 ? 96 : window.innerHeight * 0.85
-  lastInputAt = performance.now()
-  if (applyScrollDelta(Math.sign(dir) * step)) e.preventDefault()
-}
+useScrollStage({
+  anchor: getAnchor,
+  travel: () => Math.max(1200, window.innerHeight * 1.6),
+  enabled: () => !staticMode.value && !terminalVisible.value,
+  ready: () => !sectionRef.value.inert,
+  progress: () => curP,
+  render: renderScene,
+})
 
 function measure() {
   const stage = stageRef.value
@@ -1054,45 +907,8 @@ function renderScene(p) {
 function updateBlackHole() {
   if (!blackHole) return
   blackHole.setActive(
-    !staticMode.value && stageVisible && !terminalVisible.value && curP > MERGE_END - 0.04
+    !staticMode.value && stageVisible && !terminalVisible.value && curP > MERGE_END - 0.04 && orbitProgress < 0.85
   )
-}
-
-function tick(now) {
-  raf = requestAnimationFrame(tick)
-  const dt = Math.min(0.05, (now - lastNow) / 1000 || 0)
-  lastNow = now
-  if (driver && curP !== driver.target) {
-    const k = 1 - Math.exp(-dt * 14)
-    let next = curP + (driver.target - curP) * k
-    if (Math.abs(driver.target - next) < 0.0008) next = driver.target
-    renderScene(next)
-    if (driver.locked) {
-      if (driver.target >= 1 && next >= 0.995) releaseLock(driver)
-      else if (driver.target <= 0 && next <= 0.005) releaseLock(driver)
-    }
-  }
-  if (autoScroll.active) {
-    if (!driver || terminalVisible.value || !stageRef.value) {
-      stopAutoScroll()
-    } else {
-      const offset = autoScroll.pointerY - autoScroll.originY
-      const dist = Math.abs(offset)
-      const dead = 16
-      if (dist > dead) {
-        const power = Math.min(1, (dist - dead) / 220)
-        const speed = Math.sign(offset) * power * power * 2600
-        const dy = speed * dt
-        if (dy) {
-          lastInputAt = performance.now()
-          if (!applyScrollDelta(dy)) {
-            const max = document.documentElement.scrollHeight - window.innerHeight
-            scrollInstant(Math.max(0, Math.min(window.scrollY + dy, max)))
-          }
-        }
-      }
-    }
-  }
 }
 
 function syncMotionMode() {
@@ -1100,17 +916,11 @@ function syncMotionMode() {
   if (motionMedia?.matches) {
     staticMode.value = false
     blackHole?.setStatic(false)
-    if (!driver) {
-      driver = { target: 0, locked: false, anchor: 0, travel: 1600 }
-      renderScene(0)
-    }
+    renderScene(0)
     updateBlackHole()
   } else {
+    collapse(0)
     staticMode.value = true
-    stopAutoScroll()
-    if (driver?.locked) releaseLock(driver)
-    setNativeLock(false)
-    driver = null
     blackHole?.setStatic(true)
     renderScene(1)
   }
@@ -1162,24 +972,10 @@ onMounted(() => {
   motionMedia = window.matchMedia('(prefers-reduced-motion: no-preference)')
   motionMedia.addEventListener('change', syncMotionMode)
   syncMotionMode()
-
-  window.addEventListener('keydown', onScrollKey)
-  window.addEventListener('wheel', onWheelCapture, { passive: false })
-  window.addEventListener('mousedown', onMouseDown)
-  window.addEventListener('auxclick', onAuxClick)
-  window.addEventListener('blur', onWindowBlur)
-  window.addEventListener('touchstart', onTouchStart, { passive: true })
-  window.addEventListener('touchmove', onTouchMove, { passive: false })
-  window.addEventListener('scroll', onScrollGuard, { passive: true })
-  window.addEventListener('touchend', onTouchEnd)
-  window.addEventListener('touchcancel', onTouchEnd)
-  lastNow = performance.now()
-  raf = requestAnimationFrame(tick)
 })
 
 onBeforeUnmount(() => {
   disposed = true
-  cancelAnimationFrame(raf)
   if (io) io.disconnect()
   io = null
   if (ro) ro.disconnect()
@@ -1188,20 +984,6 @@ onBeforeUnmount(() => {
   motionMedia?.removeEventListener('change', syncMotionMode)
   motionMedia = null
   window.removeEventListener('keydown', onKeydown)
-  window.removeEventListener('keydown', onScrollKey)
-  window.removeEventListener('wheel', onWheelCapture)
-  window.removeEventListener('mousedown', onMouseDown)
-  window.removeEventListener('auxclick', onAuxClick)
-  window.removeEventListener('blur', onWindowBlur)
-  window.removeEventListener('touchstart', onTouchStart)
-  window.removeEventListener('touchmove', onTouchMove)
-  window.removeEventListener('scroll', onScrollGuard)
-  window.removeEventListener('touchend', onTouchEnd)
-  window.removeEventListener('touchcancel', onTouchEnd)
-  stopAutoScroll()
-  if (driver?.locked) releaseLock(driver)
-  setNativeLock(false)
-  driver = null
   if (blackHole) {
     blackHole.destroy()
     blackHole = null
@@ -1285,10 +1067,102 @@ onBeforeUnmount(() => {
   transform: translateY(0);
 }
 
-/* 桌面 pin 模式下由脚本接管触摸滚动，舞台手势不再触发原生滚动 */
+/* 桌面端：转场结束时，外壳从固定定位交回居中布局，舞台位置不变。 */
 @media (min-width: 769px) and (prefers-reduced-motion: no-preference) {
-  .curtain-stage {
+  .skills {
+    display: flex;
+    align-items: center;
+    height: 100vh;
+    padding: 0;
+    overflow-anchor: none;
+  }
+
+  .skills-head {
+    position: absolute;
+    bottom: 100%;
+    left: 1rem;
+    right: 1rem;
+    width: auto;
+  }
+
+  .skills .beam {
+    top: -2.75rem;
+    bottom: -2.75rem;
+  }
+
+  .skills .curtain-stage {
+    transition: none;
     touch-action: none;
+    /* 给标题和进度环留出空间，矮屏也不重叠。 */
+    max-height: min(72vh, max(50vh, 100vh - 15rem));
+    opacity: 1;
+    transform: none;
+  }
+
+  .is-gone .skills-shell {
+    visibility: hidden;
+  }
+
+  .is-collapsing .skills-word--left { transform: translateX(calc(-1 * var(--split))); }
+  .is-collapsing .skills-word--right { transform: translateX(var(--split)); }
+  .is-collapsing .black-hole {
+    rotate: var(--twist);
+    scale: var(--shrink);
+  }
+
+  .is-collapsing .skills-shell,
+  .is-entering .skills-shell {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    pointer-events: none;
+  }
+
+  .is-entering .skills-head {
+    opacity: var(--title);
+  }
+
+  /* 两个词先在切口里合为一行，再以各自的内侧为轴分开。 */
+  .is-entering .skills-word {
+    transform-origin: right center;
+    transform: translateY(var(--lift)) scale(calc(1 - 0.18 * var(--compact)));
+  }
+
+  .is-entering .skills-word--right {
+    transform-origin: left center;
+    transform: translate(calc(-2.45rem * var(--compact)), var(--lift)) scale(calc(1 - 0.18 * var(--compact)));
+  }
+
+  /* 等待翻牌时不绘制不可见的实时玻璃，保留舞台尺寸供标题对齐。 */
+  .is-entering .curtain-stage:not(.is-back) {
+    content-visibility: hidden;
+    visibility: hidden;
+  }
+
+  .is-entering .curtain-stage.is-back {
+    transform: var(--pose);
+    border-radius: var(--corner);
+  }
+
+  /* 实时折射按屏幕矩形采样，随牌旋转会把牌本身再映入玻璃。
+     转动时保留同一块玻璃的磨砂底色，落位后伴随中缝亮起恢复折射。 */
+  .is-entering .curtain-right {
+    background: rgb(255 255 255 / calc(0.2 * (1 - var(--light))));
+    backdrop-filter: blur(calc(12px * (1 - var(--light)))) saturate(calc(1.5 - 0.5 * var(--light)));
+  }
+
+  .dark .is-entering .curtain-right {
+    background: rgb(25 21 69 / calc(0.64 * (1 - var(--light))));
+  }
+
+  .is-entering .curtain-glass :deep(canvas) {
+    opacity: var(--light);
+  }
+
+  .is-entering .beam {
+    transform: scaleY(var(--light));
+    opacity: var(--light);
   }
 }
 

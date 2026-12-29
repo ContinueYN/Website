@@ -286,6 +286,7 @@ uniform float uLensing;   // 0 = straight rays (debug), 1 = GR
 uniform float uExposure;
 uniform vec3 uDiskTint;   // theme palette tint applied to the accretion disk
 uniform vec3 uDiskTint2;  // secondary pastel tint (light glass mode)
+uniform float uCollapse; uniform float uHoleR;
 uniform float uGlass;     // 1 = translucent liquid-glass core with pastel vortex
 ${COMMON}
 ${SKY}
@@ -343,6 +344,14 @@ vec3 shadeDisk(vec3 hp, vec3 vel, float side, int crossing, out float alpha){
 
 void main(){
   vec2 uv = (gl_FragCoord.xy - .5*uRes) / uRes.y;
+  // Pull the existing disk into a spiral. Inner rays turn faster than the outer rim.
+  if (uCollapse > 0.) {
+    float radius = length(uv) / max(uHoleR, 1e-4);
+    float twist = 8.0 * uCollapse / (1.0 + 0.42 * radius * radius);
+    float cs = cos(twist), sn = sin(twist);
+    uv = mat2(cs, sn, -sn, cs) * uv;
+    uv *= 1.0 + 0.32 * uCollapse * smoothstep(1.0, 3.8, radius);
+  }
   // screen direction of the disk normal (world +y): dot with uv gives
   // the signed distance from the band axis, roll included
   vec2 n2 = vec2(uCamBasis[0].y, uCamBasis[1].y);
@@ -432,7 +441,7 @@ uniform sampler2D uScene; uniform sampler2D uBloom; uniform vec2 uRes;
 uniform float uBloomStrength; uniform float uTime; uniform float uGrain; uniform float uVignette;
 uniform vec3 uGlowTint; uniform vec3 uHighTint; uniform vec3 uShadowTint;
 uniform vec3 uDiskTint; uniform vec3 uDiskTint2;
-uniform float uGlass; uniform float uHoleR;
+uniform float uGlass; uniform float uHoleR; uniform float uCollapse;
 
 const float PI = 3.14159265;
 const float CA_MAX_PX = 1.5;        // max radial chroma offset at 1080p corners
@@ -616,6 +625,15 @@ void main(){
     alpha = mix(alpha, ga, coreMask);
   }
 
+  // Eclipse the glass core in both palettes; preserve the warped disk outside it.
+  if (uCollapse > 0.) {
+    float radius = length(p) / max(uHoleR * res.y, 1e-4);
+    float shadow = uCollapse * (1.0 - smoothstep(0.96, 1.03, radius));
+    float rim = uCollapse * exp(-abs(radius - 1.0) * 12.0);
+    c = mix(c, vec3(0.003, 0.005, 0.022), shadow) + rim * uGlowTint;
+    alpha = max(alpha, max(shadow, rim));
+  }
+
   // 5) natural cos^4 vignette, aspect aware
   float aspect = res.x / res.y;
   vec2 vq = (vUv - 0.5) * vec2(aspect, 1.0);
@@ -649,7 +667,7 @@ const DEFAULTS = {
   fov: 55, scale: 1.0, bloomLevels: 6,
   diskTint: [1, 1, 1], glowTint: [0.82, 0.86, 1.18],
   highTint: [0.97, 0.99, 1.05], shadowTint: [0.004, 0.009, 0.026],
-  diskTint2: [1, 0.78, 0.88], glass: 0,
+  diskTint2: [1, 0.78, 0.88], glass: 0, collapse: 0,
 };
 
 function compile(gl, type, src) {
@@ -735,6 +753,7 @@ class Renderer {
       uRes: [scene.w, scene.h], uTime: time, uCamPos: cam.pos, uCamBasis: basis, uFov: (cam.fov ?? p.fov) * Math.PI / 180,
       uSteps: p.steps, uDoppler: p.doppler, uLensing: p.lensing, uExposure: p.exposure,
       uDiskInner: p.diskInner, uDiskOuter: p.diskOuter, uDiskTemp: p.diskTemp, uDiskGain: p.diskGain,
+      uCollapse: p.collapse, uHoleR: holeR,
       uStarDensity: p.starDensity, uNebula: p.nebula, uDiskTint: p.diskTint, uDiskTint2: p.diskTint2, uGlass: p.glass,
     });
     let src = scene;
@@ -746,7 +765,7 @@ class Renderer {
       uScene: scene, uBloom: mips[0], uRes: [w, h], uBloomStrength: p.bloom, uTime: time,
       uGrain: p.grain, uVignette: p.vignette,
       uGlowTint: p.glowTint, uHighTint: p.highTint, uShadowTint: p.shadowTint,
-      uDiskTint: p.diskTint, uDiskTint2: p.diskTint2, uGlass: p.glass, uHoleR: holeR,
+      uDiskTint: p.diskTint, uDiskTint2: p.diskTint2, uGlass: p.glass, uHoleR: holeR, uCollapse: p.collapse,
     });
   }
 }
@@ -1093,7 +1112,8 @@ class EventHorizonElement extends HTMLElement {
     }
     this._lastDraw = now;
     try { this._draw(this._time); } catch (err) { this._failed(err); return; }
-    this._raf = requestAnimationFrame(this._onTick);
+    // Once compressed, spin the cached image with the orbit instead of tracing it again.
+    this._raf = this._params.collapse === 1 ? 0 : requestAnimationFrame(this._onTick);
   }
 
   // Quality tiers are owned by the page-level controller (it measures
@@ -1209,6 +1229,13 @@ class EventHorizonElement extends HTMLElement {
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
     this._camera.distance = clamp(this._camera.distance * Math.exp(dy * 0.0012), 4, 100);
     this._drawOnDemand();
+  }
+
+  // Scroll samples share the running renderer's frame budget, even on the low tier.
+  set collapse(value) {
+    if (value === this._params.collapse) return;
+    this._params.collapse = value;
+    this._updateLoop();
   }
 
   get params() { return { ...this._params }; }

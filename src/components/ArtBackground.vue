@@ -28,7 +28,7 @@ import type { CSSProperties } from 'vue'
  *   · 渐变 / 光晕 / 波环 / 流星尾迹 / 星晕 → 全部预烘焙为离屏贴图
  *   · 天空、山峦、村落、星野等静态层一次性绘制，每帧整层贴回
  *   · 银河噪声场按 performance 时间片分帧烘焙并按尺寸缓存；浅色模式下空闲预热，切主题不再同步卡主线程
- *   · DPR 上限 1.75；数量上限 + 距离节流；prefers-reduced-motion 自动降级（摇移/游移停止）
+ *   · DPR 上限 1.5；背景独立限帧；prefers-reduced-motion 自动降级为静态画面
  */
 
 interface Props {
@@ -65,9 +65,8 @@ let lastTs = 0
 
 const isSwitching = ref(false)
 
-const REDUCED = typeof window !== 'undefined' && window.matchMedia
-  ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  : false
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+let REDUCED = motionQuery.matches
 
 // ---------- 工具 ----------
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
@@ -87,9 +86,20 @@ function hexRgb(hex: string): [number, number, number] {
   ]
 }
 
+// 色板固定，闪烁只改变 alpha。仅缓存有限的 RGB 前缀，避免每帧为每颗星拆分颜色。
+const rgbaPrefixes = new Map<string, string>()
+function rgbaPrefix(hex: string): string {
+  let prefix = rgbaPrefixes.get(hex)
+  if (prefix === undefined) {
+    const [r, g, b] = hexRgb(hex)
+    prefix = `rgba(${r}, ${g}, ${b}, `
+    rgbaPrefixes.set(hex, prefix)
+  }
+  return prefix
+}
+
 function rgba(hex: string, a: number): string {
-  const [r, g, b] = hexRgb(hex)
-  return `rgba(${r}, ${g}, ${b}, ${a})`
+  return rgbaPrefix(hex) + a + ')'
 }
 
 
@@ -122,6 +132,21 @@ function glowSprite(color: string, size = 128): HTMLCanvasElement {
   })
   spriteCache.set(key, s)
   return s
+}
+
+// 光点的颜色和贴图在其生命周期中不变，逐帧只需更新位置与透明度。
+interface DotStyle {
+  glow: HTMLCanvasElement
+  fill: string
+}
+const dotStyles = new Map<string, DotStyle>()
+function dotStyle(color: string): DotStyle {
+  let style = dotStyles.get(color)
+  if (!style) {
+    style = { glow: glowSprite(color), fill: rgba(color, 1) }
+    dotStyles.set(color, style)
+  }
+  return style
 }
 
 /** 水波环：中心柔光 + 三层软波环（最外环即波前亮边） */
@@ -695,7 +720,7 @@ interface Caustic {
   vx: number
   vy: number
   phase: number
-  color: string
+  glow: HTMLCanvasElement
   alpha: number
 }
 interface Mote {
@@ -706,7 +731,7 @@ interface Mote {
   vy: number
   phase: number
   phaseSpeed: number
-  color: string
+  style: DotStyle
   alpha: number
   depth: number
 }
@@ -856,7 +881,7 @@ function buildLight() {
       vy: -rand(4, 12) * depth,
       phase: rand(0, Math.PI * 2),
       phaseSpeed: rand(0.4, 1.4),
-      color: pick(MOTE_COLORS),
+      style: dotStyle(pick(MOTE_COLORS)),
       alpha: rand(0.3, 0.66) * depth,
       depth
     })
@@ -920,7 +945,7 @@ function buildLight() {
       vx: rand(-14, 14),
       vy: rand(-8, 8),
       phase: rand(0, Math.PI * 2),
-      color: pick(CAUSTIC_COLORS),
+      glow: glowSprite(pick(CAUSTIC_COLORS)),
       alpha: rand(0.05, 0.09)
     })
   }
@@ -944,12 +969,14 @@ function spawnRipple(x: number, y: number, strength = 1) {
 
 function updateLight(dt: number) {
   // 浮尘：上浮 + 轻摆 + 被推后的阻尼回落
+  const dampX = Math.max(0, 1 - 2.6 * dt)
+  const dampY = Math.max(0, 1 - 2.0 * dt)
   for (const m of motes) {
     m.phase += m.phaseSpeed * dt
     m.x += (m.vx + Math.cos(m.phase) * 7 * m.depth) * dt
     m.y += m.vy * dt
-    m.vx *= Math.max(0, 1 - 2.6 * dt)
-    m.vy *= Math.max(0, 1 - 2.0 * dt)
+    m.vx *= dampX
+    m.vy *= dampY
     if (m.y < -26) { m.y = cssH * 0.85 + 26; m.x = rand(0, cssW) }
     if (m.x < -32) m.x = cssW + 32
     else if (m.x > cssW + 32) m.x = -32
@@ -966,14 +993,16 @@ function updateLight(dt: number) {
   }
 
   // 叶片：随风斜飘 + 轻摆（角度随风摆来回倾侧，不再持续自转）+ 缓慢翻转，被指针推开后阻尼回落
+  const leafDamping = Math.max(0, 1 - 1.6 * dt)
   for (const lf of leaves) {
     lf.sway += lf.swaySpeed * dt
     lf.flip += lf.flipSpeed * dt
-    lf.rot = lf.rotBase + Math.sin(lf.sway) * lf.rotAmp
-    lf.x += (lf.vx + lf.kx + Math.sin(lf.sway) * 22) * dt
+    const sway = Math.sin(lf.sway)
+    lf.rot = lf.rotBase + sway * lf.rotAmp
+    lf.x += (lf.vx + lf.kx + sway * 22) * dt
     lf.y += (lf.vy + lf.ky + Math.cos(lf.sway * 0.8) * 12) * dt
-    lf.kx *= Math.max(0, 1 - 1.6 * dt)
-    lf.ky *= Math.max(0, 1 - 1.6 * dt)
+    lf.kx *= leafDamping
+    lf.ky *= leafDamping
     const m = 70
     if (lf.x > cssW + m || lf.y > cssH + m) {
       // 从左侧或上缘重新飘入
@@ -1067,7 +1096,7 @@ function drawLight() {
     const pulse = 0.7 + 0.3 * Math.sin(c.phase)
     const s = c.r * 2
     x.globalAlpha = c.alpha * pulse
-    x.drawImage(glowSprite(c.color), c.x - s / 2, c.y - s / 2, s, s)
+    x.drawImage(c.glow, c.x - s / 2, c.y - s / 2, s, s)
   }
   x.globalAlpha = 1
 
@@ -1076,9 +1105,9 @@ function drawLight() {
     const pulse = 0.62 + 0.38 * Math.sin(m.phase * 1.6)
     const s = m.r * 9
     x.globalAlpha = m.alpha * pulse * 0.5
-    x.drawImage(glowSprite(m.color), m.x - s / 2, m.y - s / 2, s, s)
+    x.drawImage(m.style.glow, m.x - s / 2, m.y - s / 2, s, s)
     x.globalAlpha = m.alpha * pulse
-    x.fillStyle = rgba(m.color, 1)
+    x.fillStyle = m.style.fill
     x.beginPath()
     x.arc(m.x, m.y, Math.max(0.6, m.r * 0.5), 0, Math.PI * 2)
     x.fill()
@@ -1116,7 +1145,8 @@ interface Star {
   r: number
   phase: number
   period: number
-  color: string
+  prefix: string
+  halo: HTMLCanvasElement | null
   flare: boolean
   baseAlpha: number
 }
@@ -1139,7 +1169,7 @@ interface Spark {
   life: number
   maxLife: number
   r: number
-  color: string
+  style: DotStyle
 }
 
 const STAR_COLORS = ['#ffffff', '#e8ecff', '#c7d4ff', '#fde8c4', '#b9c8ff']
@@ -1164,7 +1194,7 @@ interface NebulaGlow {
   tSwing: number
   dnSwing: number
   r: number
-  color: string
+  glow: HTMLCanvasElement
   base: number
   speed: number
   phase: number
@@ -1177,7 +1207,7 @@ interface BandMote {
   dn: number
   speed: number
   size: number
-  color: string
+  style: DotStyle
   phase: number
   period: number
 }
@@ -1241,19 +1271,14 @@ function ensureBand() {
   if (bandCssW !== cssW || bandCssH !== cssH) setupBand()
 }
 
-/** 全屏范围内连续地求曲线上离 (x, y) 最近的点：粗采样选最近邻，再在邻域内三分细化 */
-function nearestBandT(x: number, y: number): number {
-  let best = 0
-  let bd = Infinity
-  for (let i = 0; i < BAND_SAMPLES; i++) {
-    const dx = x - bandSampleX[i]!
-    const dy = y - bandSampleY[i]!
-    const d2 = dx * dx + dy * dy
-    if (d2 < bd) {
-      bd = d2
-      best = i
-    }
-  }
+function sampleDistanceSq(x: number, y: number, i: number) {
+  const dx = x - bandSampleX[i]!
+  const dy = y - bandSampleY[i]!
+  return dx * dx + dy * dy
+}
+
+/** 在最近的粗采样点两侧，按原来的七轮三分法细化。 */
+function nearestBandT(x: number, y: number, best: number): number {
   const step = 1 / (BAND_SAMPLES - 1)
   let lo = Math.max(0, (best - 1) * step)
   let hi = Math.min(1, (best + 1) * step)
@@ -1272,9 +1297,9 @@ function nearestBandT(x: number, y: number): number {
 }
 
 /** 世界坐标 → 星带坐标（t 沿带位置、d 带符号垂直距离、w 该处半宽） */
-function bandCoords(x: number, y: number, out: { t: number; d: number; w: number }) {
+function bandCoords(x: number, y: number, best: number, out: { t: number; d: number; w: number }) {
   const p = bandPts
-  const t = nearestBandT(x, y)
+  const t = nearestBandT(x, y, best)
   const mt = 1 - t
   const cx = mt * mt * p.x0 + 2 * mt * t * p.x1 + t * t * p.x2
   const cy = mt * mt * p.y0 + 2 * mt * t * p.y1 + t * t * p.y2
@@ -1290,7 +1315,7 @@ function bandCoords(x: number, y: number, out: { t: number; d: number; w: number
 }
 
 /** 星带坐标 → 屏幕坐标（dn 为以该处半宽为单位的横向偏移） */
-function bandPointAt(t: number, dn: number, out: { x: number; y: number; ang: number; w: number }) {
+function bandPointAt(t: number, dn: number, out: { x: number; y: number; ang: number; w: number }, needAngle = false) {
   const p = bandPts
   const mt = 1 - t
   const cx = mt * mt * p.x0 + 2 * mt * t * p.x1 + t * t * p.x2
@@ -1301,7 +1326,7 @@ function bandPointAt(t: number, dn: number, out: { x: number; y: number; ang: nu
   const w = bandHalfWidth(t)
   out.x = cx + (-ty / tl) * dn * w
   out.y = cy + (tx / tl) * dn * w
-  out.ang = Math.atan2(ty, tx)
+  if (needAngle) out.ang = Math.atan2(ty, tx)
   out.w = w
 }
 
@@ -1313,18 +1338,26 @@ function noiseHash(ix: number, iy: number, seed: number): number {
   return (h >>> 0) * 2.3283064365386963e-10
 }
 
+function noiseWeight(f: number) {
+  return f * f * f * (f * (f * 6 - 15) + 10)
+}
+
+function blendNoise(a: number, b: number, c: number, d: number, ux: number, uy: number) {
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+}
+
 function valueNoise(x: number, y: number, seed: number): number {
   const ix = Math.floor(x)
   const iy = Math.floor(y)
   const fx = x - ix
   const fy = y - iy
-  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
-  const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
+  const ux = noiseWeight(fx)
+  const uy = noiseWeight(fy)
   const a = noiseHash(ix, iy, seed)
   const b = noiseHash(ix + 1, iy, seed)
   const c = noiseHash(ix, iy + 1, seed)
   const d = noiseHash(ix + 1, iy + 1, seed)
-  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+  return blendNoise(a, b, c, d, ux, uy)
 }
 
 function fbm(x: number, y: number, seed: number, octaves = 3): number {
@@ -1411,9 +1444,19 @@ function createMilkyBake(w: number, h: number): MilkyBake | null {
 function bakeMilkyRow(m: MilkyBake, py: number) {
   const { bw, k, gd, dd, bc } = m
   const wy = (py + 0.5) * k
+  // setupBand 的二次曲线对屏内像素的距离平方为凸函数，采样点 x 严格递增。
+  // 同一行向右扫描，最近点只会向右移动。等距时保留左边的点，和全遍历一致。
+  let best = 0
   for (let px = 0; px < bw; px++) {
     const wx = (px + 0.5) * k
-    bandCoords(wx, wy, bc)
+    let nearest = sampleDistanceSq(wx, wy, best)
+    while (best + 1 < BAND_SAMPLES) {
+      const next = sampleDistanceSq(wx, wy, best + 1)
+      if (next >= nearest) break
+      nearest = next
+      best++
+    }
+    bandCoords(wx, wy, best, bc)
     const dn = bc.d / bc.w
     if (dn > 3.4 || dn < -3.4) continue
     // 带外边缘渐隐，避免像素场在截止处留下硬边
@@ -1491,22 +1534,30 @@ function bakeMilkyRow(m: MilkyBake, py: number) {
     }
 
     // —— 暗尘层：把发光的星云剪出裂缝与剪影 ——
+    // 三组噪声的权重之和最多为 0.46 + 0.28 + 0.12 + 0.5。
+    // 用略宽的上界排除必定达不到原写入阈值的像素，边界附近仍按原式计算。
+    const dustEnv = (tight * 0.72 + mid * 0.46) * (0.4 + 0.6 * Math.exp(-0.5 * (dt / 0.32) * (dt / 0.32)))
+    if (1.37 * dustEnv * 0.92 * edge <= 0.01) continue
     // a) 暗云团：二维噪声阈值化后再用中尺度噪声打散，避免出现一整块死黑
     const dMass = fbm(U * 0.9 + 21.3 + warpA * 1.6, V * 0.9 + 4.6 + warpB * 1.6, 151, 3)
-    const dMassS = smoothstep(0.54, 0.71, dMass) * (0.35 + 0.65 * smoothstep(0.3, 0.72, valueNoise(U * 2.2 + 1.1, V * 2.2 + 6.3, 157)))
+    const massGate = smoothstep(0.54, 0.71, dMass)
+    const dMassS = massGate === 0 ? 0 : massGate * (0.35 + 0.65 * smoothstep(0.3, 0.72, valueNoise(U * 2.2 + 1.1, V * 2.2 + 6.3, 157)))
     // b) 暗尘细纹：各向同性的脊状等值线 → 蜿蜒成虫网般的暗纹（不再是顺带平行线）
-    const vN = fbm(U * 1.55 + 4.2 + warpA, V * 1.55 + 8.7 + warpB, 163, 3)
-    const vein1 = Math.pow(clamp(1 - Math.abs(vN * 2 - 1), 0, 1), 7)
-    const vN2 = fbm(U * 3.3 + 9.4 + warpB, V * 3.3 + 2.2 + warpA, 173, 2)
-    const vein2 = Math.pow(clamp(1 - Math.abs(vN2 * 2 - 1), 0, 1), 8)
     const veinGate = smoothstep(0.44, 0.66, fbm(U * 0.8 + 6.1, V * 0.8 + 1.4, 179, 2))
+    let vein1 = 0
+    let vein2 = 0
+    if (veinGate !== 0) {
+      const vN = fbm(U * 1.55 + 4.2 + warpA, V * 1.55 + 8.7 + warpB, 163, 3)
+      vein1 = Math.pow(clamp(1 - Math.abs(vN * 2 - 1), 0, 1), 7)
+      const vN2 = fbm(U * 3.3 + 9.4 + warpB, V * 3.3 + 2.2 + warpA, 173, 2)
+      vein2 = Math.pow(clamp(1 - Math.abs(vN2 * 2 - 1), 0, 1), 8)
+    }
     // c) 主裂谷：蜿蜒穿过银心的宽暗带（被噪声打断，不是一条干净的直线）
     const rOff = 0.2 * Math.sin(t * 9.5 + 0.8) + (valueNoise(t * 3.6 + 3.3, 0.5, 181) - 0.5) * 1.6
     const rWid = 0.16 + 0.2 * valueNoise(t * 5.2 + 1.7, 2.2, 191)
     const rq = (dn - rOff) / rWid
     const rift = Math.exp(-0.5 * rq * rq) * (0.45 + 0.55 * smoothstep(0.3, 0.72, valueNoise(U * 1.4 + 7.7, V * 1.4 + 3.3, 193)))
     // 暗尘集中在带内，银心附近更重
-    const dustEnv = (tight * 0.72 + mid * 0.46) * (0.4 + 0.6 * Math.exp(-0.5 * (dt / 0.32) * (dt / 0.32)))
     const dustA = clamp((dMassS * 0.46 + vein1 * 0.28 * veinGate + vein2 * 0.12 * veinGate + rift * 0.5) * dustEnv * 0.92 * edge, 0, 0.8)
     if (dustA > 0.01) {
       const warmDust = smoothstep(0.3, 0.85, coreBulge)
@@ -1547,6 +1598,42 @@ function paintBandVeil(x: CanvasRenderingContext2D, w: number, h: number) {
   x.restore()
 }
 
+// 云粒在规则网格上采样。固定横坐标对应的晶格和权重，纵向只保留相邻两行噪声。
+function grainPlane(width: number, sx: number, seed: number, xAt: (x: number) => number) {
+  const cells = new Uint32Array(width)
+  const weights = new Float64Array(width)
+  for (let i = 0; i < width; i++) {
+    const x = xAt(i / sx)
+    const ix = Math.floor(x)
+    cells[i] = ix
+    weights[i] = noiseWeight(x - ix)
+  }
+  const size = cells[width - 1]! + 2
+  let top = new Float64Array(size), bottom = new Float64Array(size)
+  let row = NaN
+  let uy = 0
+  function fill(line: Float64Array, y: number) {
+    for (let i = 0; i < size; i++) line[i] = noiseHash(i, y, seed)
+  }
+  return {
+    scan(y: number) {
+      const iy = Math.floor(y)
+      uy = noiseWeight(y - iy)
+      if (iy === row) return
+      const swap = top
+      top = bottom
+      bottom = swap
+      if (iy !== row + 1) fill(top, iy)
+      fill(bottom, iy + 1)
+      row = iy
+    },
+    at(i: number) {
+      const k = cells[i]!
+      return blendNoise(top[k]!, top[k + 1]!, bottom[k]!, bottom[k + 1]!, weights[i]!, uy)
+    },
+  }
+}
+
 interface GrainBake {
   gw: number
   gh: number
@@ -1555,8 +1642,10 @@ interface GrainBake {
   gx: CanvasRenderingContext2D
   img: ImageData
   d: Uint8ClampedArray
-  sx: number
   sy: number
+  coarse: ReturnType<typeof grainPlane>
+  detail: ReturnType<typeof grainPlane>
+  fine: ReturnType<typeof grainPlane>
 }
 
 /** 半分辨率云粒：逐像素算一层细碎絮状噪声，最后以星云亮度为遮罩，overlay 叠回天幕 */
@@ -1569,18 +1658,27 @@ function createGrainBake(w: number, h: number): GrainBake | null {
   const gx = canvas.getContext('2d')
   if (!gx) return null
   const img = gx.createImageData(gw, gh)
-  return { gw, gh, py: 0, canvas, gx, img, d: img.data, sx: gw / w, sy: gh / h }
+  const sx = gw / w
+  const baseX = (x: number) => x * 0.034 + 3.7
+  return {
+    gw, gh, py: 0, canvas, gx, img, d: img.data, sy: gh / h,
+    coarse: grainPlane(gw, sx, 211, baseX),
+    detail: grainPlane(gw, sx, 211 + 131, x => baseX(x) * 2.03 + 17.13),
+    fine: grainPlane(gw, sx, 223, x => x * 0.11 + 7.3),
+  }
 }
 
 function bakeGrainRow(g: GrainBake, py: number) {
-  const { gw, d, sx, sy } = g
+  const { gw, d, sy, coarse, detail, fine } = g
   const yy = py / sy
+  const y = yy * 0.05 + 1.9
+  coarse.scan(y)
+  detail.scan(y * 1.97 + 9.71)
+  fine.scan(yy * 0.15 + 4.1)
   for (let px = 0; px < gw; px++) {
-    const xx = px / sx
-    // 两层噪声：横向稍拉长的絮团 + 更细的碎粒
-    const big = fbm(xx * 0.034 + 3.7, yy * 0.05 + 1.9, 211, 2)
-    const fine = valueNoise(xx * 0.11 + 7.3, yy * 0.15 + 4.1, 223)
-    const v = clamp(128 + (big - 0.5) * 200 + (fine - 0.5) * 150, 0, 255)
+    // 与 fbm 的前两层保持相同的运算顺序和双精度。
+    const big = (0.5 * coarse.at(px) + 0.25 * detail.at(px)) / 0.75
+    const v = clamp(128 + (big - 0.5) * 200 + (fine.at(px) - 0.5) * 150, 0, 255)
     const i = (py * gw + px) * 4
     d[i] = v
     d[i + 1] = v
@@ -1659,11 +1757,13 @@ interface DarkBuildJob {
   w: number
   h: number
   milky: MilkyBake | null
-  grain: GrainBake | null
+  // undefined 尚未创建，null 已结束（也包含画布不可用）。
+  grain?: GrainBake | null
   layers: MilkyWayLayers | null
   grainCanvas: HTMLCanvasElement | null
   sky: HTMLCanvasElement | null
   skyDone: boolean
+  idleAfter: number
   cancelled: boolean
   timer: number
 }
@@ -1679,18 +1779,21 @@ function darkLayersCached(w: number, h: number) {
   return darkReady && darkLayersW === w && darkLayersH === h
 }
 
+function notePrewarmScroll() {
+  if (darkJob && !props.isDark) darkJob.idleAfter = performance.now() + 220
+}
+
 function cancelDarkJob() {
-  if (darkJob) {
-    darkJob.cancelled = true
-    window.clearTimeout(darkJob.timer)
-    darkJob = null
-  }
+  if (darkJob) abortDarkJob(darkJob)
 }
 
 function abortDarkJob(job: DarkBuildJob) {
   job.cancelled = true
   window.clearTimeout(job.timer)
-  if (darkJob === job) darkJob = null
+  if (darkJob === job) {
+    window.removeEventListener('scroll', notePrewarmScroll)
+    darkJob = null
+  }
 }
 
 function pumpDarkJob(job: DarkBuildJob, budgetMs: number) {
@@ -1710,10 +1813,18 @@ function pumpDarkJob(job: DarkBuildJob, budgetMs: number) {
       job.timer = window.setTimeout(() => pumpDarkJob(job, budgetMs), 0)
       return
     }
-    if (outOfDate()) {
-      abortDarkJob(job)
-      return
-    }
+  }
+
+  if (outOfDate()) {
+    abortDarkJob(job)
+    return
+  }
+  // 首次上传与合成可能触发 GPU 编译。只让后台预热避开滚动，已算完的行不重算。
+  if (!props.isDark && job.idleAfter > start) {
+    job.timer = window.setTimeout(() => pumpDarkJob(job, budgetMs), Math.ceil(job.idleAfter - start))
+    return
+  }
+  if (milky) {
     milky.gx.putImageData(milky.gImg, 0, 0)
     milky.dx.putImageData(milky.dImg, 0, 0)
     job.layers = { glow: milky.glow, dust: milky.dust }
@@ -1725,7 +1836,7 @@ function pumpDarkJob(job: DarkBuildJob, budgetMs: number) {
   }
 
   // 阶段 2：云粒纹理逐行 → 以星云亮度为遮罩
-  if (!job.grain) job.grain = createGrainBake(job.w, job.h)
+  if (job.grain === undefined) job.grain = createGrainBake(job.w, job.h)
   const grain = job.grain
   if (grain) {
     while (grain.py < grain.gh) {
@@ -1753,6 +1864,8 @@ function pumpDarkJob(job: DarkBuildJob, budgetMs: number) {
   // 阶段 3a：合成整层（单独一片，避免与远星层叠加超时）
   if (!job.skyDone) {
     job.sky = job.layers ? composeDarkSky(job.w, job.h, job.layers, job.grainCanvas) : null
+    job.layers = null
+    job.grainCanvas = null
     if (job.cancelled) return
     if (outOfDate()) {
       abortDarkJob(job)
@@ -1769,6 +1882,7 @@ function pumpDarkJob(job: DarkBuildJob, budgetMs: number) {
     return
   }
   buildFarStars()
+  window.removeEventListener('scroll', notePrewarmScroll)
   darkJob = null
   if (job.sky) {
     darkSky = job.sky
@@ -1781,6 +1895,8 @@ function pumpDarkJob(job: DarkBuildJob, budgetMs: number) {
     pendingRevealToken = -1
     if (props.isDark) revealCanvasAfterSwitch(tk)
   }
+  // 静态模式首帧可能早于银河烘焙完成，缓存就绪后再补绘一次。
+  if (props.isDark) requestDraw()
 }
 
 function ensureDarkLayers(budgetMs = 7) {
@@ -1794,15 +1910,16 @@ function ensureDarkLayers(budgetMs = 7) {
     w: cssW,
     h: cssH,
     milky,
-    grain: null,
     layers: null,
     grainCanvas: null,
     sky: null,
     skyDone: false,
+    idleAfter: 0,
     cancelled: false,
     timer: 0
   }
   darkJob = job
+  if (!props.isDark) window.addEventListener('scroll', notePrewarmScroll, { passive: true })
   pumpDarkJob(job, budgetMs)
 }
 
@@ -1950,13 +2067,18 @@ function initDarkDynamics() {
       sx = rand(0, cssW)
       sy = rand(0, cssH * 0.9)
     }
+    const r = rand(0.5, 1.65) + (Math.random() < 0.12 ? 0.9 : 0)
+    const phase = rand(0, Math.PI * 2)
+    const period = rand(0.9, 3.6)
+    const color = pick(STAR_COLORS)
     stars.push({
       x: sx,
       y: sy,
-      r: rand(0.5, 1.65) + (Math.random() < 0.12 ? 0.9 : 0),
-      phase: rand(0, Math.PI * 2),
-      period: rand(0.9, 3.6),
-      color: pick(STAR_COLORS),
+      r,
+      phase,
+      period,
+      prefix: rgbaPrefix(color),
+      halo: r > 1.15 ? starHaloSprite(color) : null,
       flare: Math.random() < 0.09,
       baseAlpha: rand(0.45, 1)
     })
@@ -1983,7 +2105,7 @@ function initDarkDynamics() {
       tSwing,
       dnSwing,
       r: bs.w * rm,
-      color,
+      glow: glowSprite(color),
       base,
       speed: rand(0.6, 1),
       phase,
@@ -2000,7 +2122,7 @@ function initDarkDynamics() {
       dn: rand(-0.9, 0.9) * (Math.random() < 0.2 ? 1.8 : 1),
       speed: rand(0.004, 0.01) * (Math.random() < 0.25 ? -0.55 : 1),
       size: rand(1.1, 2.3) + (Math.random() < 0.15 ? 1.1 : 0),
-      color: pick(BAND_STAR_COLORS),
+      style: dotStyle(pick(BAND_STAR_COLORS)),
       phase: rand(0, Math.PI * 2),
       period: rand(1.6, 4.2)
     })
@@ -2055,13 +2177,14 @@ function spawnSpark() {
     life,
     maxLife: life,
     r: rand(0.7, 1.7),
-    color: Math.random() < 0.72 ? '#c4b5fd' : '#ffffff'
+    style: dotStyle(Math.random() < 0.72 ? '#c4b5fd' : '#ffffff')
   })
 }
 
 function updateDark(dt: number) {
+  const phaseStep = dt * Math.PI * 2
   for (const s of stars) {
-    s.phase += (dt * Math.PI * 2) / s.period
+    s.phase += phaseStep / s.period
   }
   // 顺银河漂流的亮星：沿带流动并首尾循环
   for (const m of bandMotes) {
@@ -2070,7 +2193,7 @@ function updateDark(dt: number) {
       if (m.t > BAND_T_HI + 0.08) m.t = BAND_T_LO - 0.08
       else if (m.t < BAND_T_LO - 0.08) m.t = BAND_T_HI + 0.08
     }
-    m.phase += (dt * Math.PI * 2) / m.period
+    m.phase += phaseStep / m.period
   }
 
   // 流星
@@ -2100,7 +2223,7 @@ function updateDark(dt: number) {
         life: rand(0.3, 0.6),
         maxLife: 0.6,
         r: rand(0.6, 1.5),
-        color: m.hue
+        style: dotStyle(m.hue)
       })
     }
     if (m.life <= 0 || m.x < -m.len - 60 || m.x > cssW + m.len + 60 || m.y > cssH + m.len + 60) {
@@ -2186,7 +2309,7 @@ function drawDark() {
     const w2 = time * g.speed * 0.9 + g.phase * 1.7
     const tt = g.t + (REDUCED ? 0 : Math.sin(w1) * g.tSwing)
     const dd = g.dn + (REDUCED ? 0 : Math.cos(w1 * 0.83 + 1.1) * g.dnSwing)
-    bandPointAt(tt, dd, bs)
+    bandPointAt(tt, dd, bs, true)
     const pulse = REDUCED ? 0.62 : 0.5 + 0.5 * Math.sin(w2)
     const a = g.base * (0.22 + 0.78 * pulse)
     const r = g.r * (REDUCED ? 1 : 0.86 + 0.2 * Math.sin(time * g.speed * 0.55 + g.phase + 1.1))
@@ -2194,7 +2317,7 @@ function drawDark() {
     x.save()
     x.translate(bs.x, bs.y)
     x.rotate(bs.ang)
-    x.drawImage(glowSprite(g.color), -r * g.stretch, -r, r * 2 * g.stretch, r * 2)
+    x.drawImage(g.glow, -r * g.stretch, -r, r * 2 * g.stretch, r * 2)
     x.restore()
   }
   x.globalAlpha = 1
@@ -2204,9 +2327,9 @@ function drawDark() {
     const a = 0.35 + 0.65 * tw
     const gr = m.size * 7
     x.globalAlpha = a * 0.5
-    x.drawImage(glowSprite(m.color), bs.x - gr / 2, bs.y - gr / 2, gr, gr)
+    x.drawImage(m.style.glow, bs.x - gr / 2, bs.y - gr / 2, gr, gr)
     x.globalAlpha = a
-    x.fillStyle = rgba(m.color, 1)
+    x.fillStyle = m.style.fill
     x.beginPath()
     x.arc(bs.x, bs.y, m.size * 0.52, 0, Math.PI * 2)
     x.fill()
@@ -2215,19 +2338,19 @@ function drawDark() {
   for (const s of stars) {
     const tw = Math.sin(s.phase) * 0.5 + 0.5
     const a = s.baseAlpha * (0.18 + 0.82 * Math.pow(tw, 1.25))
-    if (s.r > 1.15) {
+    if (s.halo) {
       const gs = s.r * 12
       x.globalAlpha = a * 0.45
-      x.drawImage(starHaloSprite(s.color), s.x - gs / 2, s.y - gs / 2, gs, gs)
+      x.drawImage(s.halo, s.x - gs / 2, s.y - gs / 2, gs, gs)
       x.globalAlpha = 1
     }
-    x.fillStyle = rgba(s.color, a)
+    x.fillStyle = s.prefix + a + ')'
     x.beginPath()
     x.arc(s.x, s.y, s.r, 0, Math.PI * 2)
     x.fill()
     if (s.flare && a > 0.25) {
       const fl = s.r * 6
-      x.strokeStyle = rgba(s.color, a * 0.5)
+      x.strokeStyle = s.prefix + a * 0.5 + ')'
       x.lineWidth = 0.8
       x.beginPath()
       x.moveTo(s.x - fl, s.y)
@@ -2296,9 +2419,9 @@ function drawDark() {
     const f = clamp(sp.life / sp.maxLife, 0, 1)
     const s = sp.r * 7
     x.globalAlpha = f * 0.55
-    x.drawImage(glowSprite(sp.color), sp.x - s / 2, sp.y - s / 2, s, s)
+    x.drawImage(sp.style.glow, sp.x - s / 2, sp.y - s / 2, s, s)
     x.globalAlpha = f * 0.9
-    x.fillStyle = rgba(sp.color, 1)
+    x.fillStyle = sp.style.fill
     x.beginPath()
     x.arc(sp.x, sp.y, Math.max(0.5, sp.r * 0.5), 0, Math.PI * 2)
     x.fill()
@@ -2318,8 +2441,10 @@ function drawDark() {
 const mouse = { x: -9999, y: -9999, inWindow: false }
 let smoothX = -9999
 let smoothY = -9999
+let pointerUntil = 0
 
 function handleMouseMove(e: MouseEvent) {
+  pointerUntil = performance.now() + 450
   mouse.x = e.clientX
   mouse.y = e.clientY
   mouse.inWindow = true
@@ -2340,6 +2465,7 @@ function handleTouchStart(e: TouchEvent) {
 }
 
 function handleTouchMove(e: TouchEvent) {
+  pointerUntil = performance.now() + 450
   const t = e.touches[0]
   if (!t) return
   mouse.x = t.clientX
@@ -2371,6 +2497,7 @@ function initCanvas() {
 function rebuildScene() {
   if (props.isDark) buildDark()
   else buildLight()
+  requestDraw()
 }
 
 // 银河像素场烘焙较重：窗口缩放做防抖，拖拽过程中不反复重建；旧层在新层烤好前先拉伸顶上
@@ -2378,19 +2505,32 @@ let resizeTimer = 0
 function handleResize() {
   window.clearTimeout(resizeTimer)
   resizeTimer = window.setTimeout(() => {
+    resizeTimer = 0
     initCanvas()
     cancelDarkJob()
     rebuildScene()
   }, 140)
 }
 
+// 云层与远星不必跟随高刷屏全速重绘；余量留给滚动转场。
+// 按真实经过时间推进物理，下一帧沿用相位，避免 144 Hz 等刷新率下累计漂移。
+let nextDraw = 0
+function requestDraw() {
+  if (!rafId && !document.hidden && !isSwitching.value) rafId = requestAnimationFrame(animate)
+}
+
 function animate(ts: number) {
-  rafId = requestAnimationFrame(animate)
-  if (document.hidden) return
-  if (lastTs === 0) lastTs = ts
-  const dtMs = Math.min(ts - lastTs, 50)
+  rafId = 0
+  if (document.hidden || isSwitching.value) return
+  if (!REDUCED) {
+    requestDraw()
+    if (ts + 0.5 < nextDraw) return
+    const fast = props.isDark && (ts < pointerUntil || meteors.length > 0)
+    const interval = 1000 / (fast ? 60 : 30)
+    nextDraw = (ts - nextDraw > interval ? ts : nextDraw) + interval
+  }
+  const dt = !lastTs || REDUCED ? 0 : Math.min(ts - lastTs, 50) / 1000
   lastTs = ts
-  const dt = dtMs / 1000
   time += dt
 
   if (mouse.inWindow) {
@@ -2403,15 +2543,30 @@ function animate(ts: number) {
     smoothY += (mouse.y - smoothY) * k
   }
 
-  if (!isSwitching.value) {
-    if (props.isDark) {
-      updateDark(dt)
-      drawDark()
-    } else {
-      updateLight(dt)
-      drawLight()
-    }
+  if (props.isDark) {
+    updateDark(dt)
+    drawDark()
+  } else {
+    updateLight(dt)
+    drawLight()
   }
+}
+
+// 首次实际绘制后才揭开页面。深色下还要等当前尺寸的银河合成完成。
+defineExpose({
+  frameReady: () => !ctx || (!isSwitching.value && lastTs > 0 && !resizeTimer &&
+    (!props.isDark || !darkJob || darkLayersCached(cssW, cssH)))
+})
+
+function resetClock() {
+  nextDraw = lastTs = 0
+  requestDraw()
+}
+
+function changeMotion() {
+  REDUCED = motionQuery.matches
+  rebuildScene()
+  resetClock()
 }
 
 let switchToken = 0
@@ -2420,11 +2575,19 @@ function revealCanvasAfterSwitch(token: number) {
   const c = canvasRef.value
   if (c) c.style.opacity = '1'
   isSwitching.value = false
+  resetClock()
 }
 
 // 主题切换：淡出 → 重建 → 淡入；切到深色时若静态层还没Ready，就等分片烘焙完成再淡入
 watch(() => props.isDark, (val, oldVal) => {
   if (val === oldVal) return
+  // 切到深色时立即恢复预热，让合成与原本的主题淡出并行。
+  const pending = darkJob
+  if (val && pending && pending.idleAfter) {
+    window.clearTimeout(pending.timer)
+    pending.idleAfter = 0
+    pending.timer = window.setTimeout(() => pumpDarkJob(pending, 4), 0)
+  }
   isSwitching.value = true
   pendingRevealToken = -1
   const token = ++switchToken
@@ -2449,9 +2612,9 @@ watch(() => props.isDark, (val, oldVal) => {
 onMounted(() => {
   initCanvas()
   rebuildScene()
-  lastTs = performance.now()
-  rafId = requestAnimationFrame(animate)
 
+  document.addEventListener('visibilitychange', resetClock)
+  motionQuery.addEventListener('change', changeMotion)
   window.addEventListener('resize', handleResize)
   window.addEventListener('mousemove', handleMouseMove)
   window.addEventListener('mouseleave', handleMouseLeave)
@@ -2461,11 +2624,14 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  switchToken++
   cancelAnimationFrame(rafId)
   window.clearTimeout(resizeTimer)
   window.clearTimeout(prewarmTimer)
   cancelDarkJob()
   pendingRevealToken = -1
+  document.removeEventListener('visibilitychange', resetClock)
+  motionQuery.removeEventListener('change', changeMotion)
   window.removeEventListener('resize', handleResize)
   window.removeEventListener('mousemove', handleMouseMove)
   window.removeEventListener('mouseleave', handleMouseLeave)

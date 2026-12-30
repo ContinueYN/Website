@@ -2,6 +2,7 @@
   <div :class="{ 'dark': isDark }">
     <!-- 艺术背景 - 所有页面都显示 -->
     <ArtBackground
+      ref="background"
       :particle-count="isDark ? 120 : 60"
       :connect-distance="isDark ? 150 : 100"
       :is-dark="isDark"
@@ -49,6 +50,7 @@ import AOS from 'aos'
 import { useTheme } from './composables/useTheme'
 import { useScrollLock } from './composables/useScrollLock'
 import { shouldSkipCluster } from './utils/clusterGate'
+import { prepareSite } from './utils/siteLoading'
 import { initClickBurst } from './utils/clickBurst'
 
 const { isDark, toggleTheme } = useTheme()
@@ -60,6 +62,8 @@ const router = useRouter()
 
 // 控制主页内容是否渲染（等待加载动画完成）
 const showContent = ref(false)
+const background = ref<InstanceType<typeof ArtBackground>>()
+let clusterReady = false
 // 控制内容淡入过渡（showContent 后下一帧触发，消除卡顿）
 const contentReady = ref(false)
 // 控制 3D 开场转场是否显示（加载完成后、支持 WebGPU 且非移动端时）
@@ -71,6 +75,12 @@ const glitchStorm = ref(false)
 const glitchLeaving = ref(false)
 // 回归流程互斥：进行中忽略再次触发，避免叠加
 let stormRunning = false
+let stormTimer = 0
+function clearStormOverlay() {
+  window.clearTimeout(stormTimer)
+  glitchStorm.value = false
+  glitchLeaving.value = false
+}
 // 滚动锁协调：入场（转场 + Hero 飞入）与回归故障各持一把锁，配对释放避免锁死
 let introLocked = false
 let glitchLocked = false
@@ -160,7 +170,7 @@ function initAOS() {
   })
 }
 
-// 通知 index.html 淡出加载遮罩（intro 首帧已渲染 / 内容已直接显示），避免黑屏空档
+// 保留原来的入场通知。开场遮罩的收尾由 boot 统一触发。
 function notifyIntroReady() {
   window.dispatchEvent(new Event('intro-ready'))
 }
@@ -173,13 +183,11 @@ const onIntroReady = () => {
     notifyIntroReady()
     window.scrollTo(0, 0)
     glitchLeaving.value = true
-    window.setTimeout(() => {
-      glitchStorm.value = false
-      glitchLeaving.value = false
-    }, 480)
+    stormTimer = window.setTimeout(clearStormOverlay, 480)
     return
   }
-  // 开场小球首帧已渲染：通知 index.html 等当前诗句展示完，再自然衔接欢迎语并淡出遮罩
+  // 首帧只满足一个条件，不能绕过其他资源。
+  clusterReady = true
   window.dispatchEvent(new Event('cluster-ready'))
 }
 const onIntroReveal = () => revealContent()
@@ -192,20 +200,19 @@ const onIntroDone = () => {
   showIntro.value = false
   introMode.value = 'intro'
   stormRunning = false
+  clearStormOverlay()
   releaseGlitchLock()
   // Hero 飞入/书法还在进行时保留 intro 锁，由 hero-intro-done 释放
   if (!heroIntroRunning) unlockIntroScroll()
   // 通知 About：回归流程结束，连点计数重新武装
   window.dispatchEvent(new Event('cluster-reset'))
-  // 兜底：intro 中途失败/降级时也保证内容出现并播动画、遮罩淡出
+  if (!window.__loadingComplete) {
+    window.dispatchEvent(new Event('cluster-failed'))
+    return
+  }
   if (!showContent.value) revealContent()
   initAOS()
-  if (!(window as unknown as { __loadingComplete?: boolean }).__loadingComplete) {
-    // 小球初始化失败/异常，尚未完成加载收尾：让加载脚本走不突兀的优雅收尾
-    window.dispatchEvent(new Event('cluster-failed'))
-  } else {
-    notifyIntroReady()
-  }
+  notifyIntroReady()
 }
 
 // About 标题连点 3 次 → 全站故障闪烁 → 「碎开」成马赛克 → 反向拼回 3D 小球
@@ -218,56 +225,38 @@ function startGlitchStorm() {
   lockGlitchScroll()
   if (shouldSkipCluster()) {
     // 不支持 WebGPU / 移动端：无法播 3D 回归动画，故障闪烁后直接刷新走加载流程
-    window.setTimeout(() => window.location.reload(), 1100)
+    stormTimer = window.setTimeout(() => window.location.reload(), 1100)
     return
   }
   // 故障闪烁约 0.65s 后挂载回归版转场：首帧满屏马赛克即「碎开」，
   // 其 ready 事件再淡出故障层（见 onIntroReady）
-  window.setTimeout(() => {
+  stormTimer = window.setTimeout(() => {
     introMode.value = 'return'
     showIntro.value = true
     void import('./utils/clusterIntro').catch(() => {})
   }, 650)
 }
 
-onMounted(() => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const win: any = window
-  // 桌面端 WebGPU 开场：加载遮罩（z-index 9999）还在时先挂载并渲染 3D 小球
-  //（转场层 z-index 9998 位于遮罩后方），由小球首帧就绪驱动加载收尾
-  if (win.__awaitCluster) {
-    showIntro.value = true
-    void import('./utils/clusterIntro').catch(() => {})
+// 3D 路径只等待首帧，不等待访客点击。其余页面先挂载到遮罩后面，再揭开。
+async function boot() {
+  if (isDesktopHome.value && !shouldSkipCluster()) showIntro.value = true
+  await prepareSite(router, () => !!background.value?.frameReady() && (!showIntro.value || clusterReady))
+  if (!showIntro.value) {
+    revealContent()
+    await nextTick()
+    initAOS()
+    await document.fonts.ready
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    notifyIntroReady()
   }
-  // 等待加载动画完成后决定走哪条路
-  const onLoadComplete = () => {
-    if (!isDesktopHome.value) {
-      router.isReady().then(() => {
-        revealContent()
-        initAOS()
-        notifyIntroReady()
-      })
-      return
-    }
-    if (shouldSkipCluster()) {
-      // 不支持 WebGPU 或减少动效：跳过 3D 转场，直接显示内容。
-      // 内容先在遮罩后挂载好，让加载结束时的欢迎语录停留片刻再淡出遮罩，
-      // 与桌面端 intro 首帧就绪前的停留观感对齐
-      revealContent()
-      initAOS()
-      window.setTimeout(notifyIntroReady, 650)
-    } else {
-      showIntro.value = true
-      // 预热 three/webgpu 大 chunk，让转场尽快就绪
-      void import('./utils/clusterIntro').catch(() => {})
-    }
-  }
+  window.__siteLoader.finish()
+}
 
-  if (win.__loadingComplete) {
-    onLoadComplete()
-  } else {
-    window.addEventListener('loading-complete', onLoadComplete)
-  }
+onMounted(() => {
+  void boot().catch(error => {
+    console.error('开场加载失败', error)
+    window.__siteLoader.error('准备页面')
+  })
 
   // About 连点 3 次触发的全站故障回归流程
   window.addEventListener('glitch-storm', startGlitchStorm)
@@ -279,6 +268,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  clearStormOverlay()
   stopClickBurst?.()
   stopClickBurst = undefined
   window.removeEventListener('glitch-storm', startGlitchStorm)
@@ -290,8 +280,11 @@ onUnmounted(() => {
 })
 
 // 加载时切换到分区或切到窄屏，不再等待已卸载的 3D 转场发出 ready。
-watch(isDesktopHome, (home) => {
-  if (!home && showIntro.value) onIntroDone()
+watch([isDesktopHome, () => route.path, isMobile], ([home, path, mobile], [, oldPath, oldMobile]) => {
+  // 移动分区之间跳转时 home 始终为 false，仍需撤销上一个分区排队的刷新。
+  if ((!home && showIntro.value) || (stormRunning && (path !== oldPath || mobile !== oldMobile))) {
+    onIntroDone()
+  }
 })
 
 watch([showContent, isMobile, () => route.path], () => {

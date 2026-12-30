@@ -2,55 +2,15 @@
 // 1) layers.css —— 先声明 @layer 顺序（reset 最低），否则后面 globals.css 的未分层重置
 //    会压过组件库的 @layer utilities，把按钮内部的留白清零
 // 2) globals.css —— 项目自己的样式，排在最后说了算
-// 液态玻璃组件库的样式表由 Contact.vue 随按钮一起按需加载（不进首屏）
+// 液态玻璃组件库与样式在开场期间并行预载。
 import '@/styles/layers.css'
 import '@/styles/globals.css'
 import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
-import { mobileQuery } from './composables/useDevice'
-import { shouldSkipCluster } from './utils/clusterGate'
 
 // 导入 AOS 样式
 import 'aos/dist/aos.css'
-
-// 桌面首页（WebGPU 开场）在 window.load 前告知加载脚本：等待 3D 小球首帧就绪再收尾，
-// 而不是按普通 load 直接结束加载动画。
-{
-  const hashPath = window.location.hash.replace(/^#/, '') || '/'
-  const initialPath = router.resolve(hashPath).path
-  if (initialPath === '/' && !shouldSkipCluster()) {
-    ;(window as unknown as { __awaitCluster?: boolean }).__awaitCluster = true
-  }
-}
-
-// 页脚 3D 模型：页面一打开就并行预取（低优先级 fetch，不影响 load 事件
-// 与首屏加载动画时长），滚到页脚时直接消费缓存
-import { preloadVrmModel, prefetchViewerChunk } from './utils/vrmPreload'
-// 移动端页脚使用静态插画，不预取模型或查看器。
-if (!mobileQuery.matches) {
-  preloadVrmModel()
-  prefetchViewerChunk()
-}
-
-// 主题初始化.
-function applyThemeClass(isDark: boolean) {
-	const root = document.documentElement;
-	root.classList.remove('theme-day', 'theme-night');
-	root.classList.add(isDark ? 'theme-night' : 'theme-day');
-}
-
-if (window.matchMedia) {
-	const mq = window.matchMedia('(prefers-color-scheme: dark)');
-	applyThemeClass(mq.matches);
-	// 监听系统主题变化.
-	const onChange = (e: MediaQueryListEvent | MediaQueryList) => applyThemeClass('matches' in e ? e.matches : mq.matches);
-	if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange as EventListener);
-	else if (typeof mq.addListener === 'function') mq.addListener(onChange as any);
-} else {
-	// 不支持 matchMedia，则默认使用浅色主题.
-	applyThemeClass(false);
-}
 
 const app = createApp(App)
 
@@ -64,13 +24,17 @@ router.beforeEach(() => {
 router.afterEach(() => {
   window.setTimeout(clearLoadingCursor, 400)
 })
-router.onError(clearLoadingCursor)
+router.onError(() => {
+  clearLoadingCursor()
+  if (!window.__loadingComplete) window.__siteLoader.error('加载页面')
+})
 
 // 全局错误处理器
 app.config.errorHandler = (err, instance, info) => {
   console.error('Global error:', err)
   console.error('Error info:', info)
-  console.error('Vue instance:', instance)
+  // 控制台持有组件代理会连带保留整棵已卸载的页面，只记录组件名。
+  if (instance) console.error('Component:', instance.$options.name ?? 'anonymous')
 }
 
 // 集成路由

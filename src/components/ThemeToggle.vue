@@ -15,20 +15,20 @@
         </linearGradient>
       </defs>
       <circle class="ring-track" cx="50" cy="50" r="46" />
-      <circle class="ring-fill" cx="50" cy="50" r="46" :style="ringStyle" />
+      <circle class="ring-fill" cx="50" cy="50" r="46" pathLength="100"
+        :style="{ strokeDashoffset: 100 - progress }" />
     </svg>
     <div class="theme-icon-image">
-      <img :src="isDark ? darkIcon : lightIcon" alt="" class="theme-icon current" loading="lazy">
-      <img :src="isDark ? lightIcon : darkIcon" alt="" class="theme-icon next" loading="lazy">
+      <img :src="isDark ? pictures.dark : pictures.light" alt="" class="theme-icon current" loading="lazy">
+      <img :src="isDark ? pictures.light : pictures.dark" alt="" class="theme-icon next" loading="lazy">
     </div>
   </button>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 // 导入图片
-import lightIcon from '../assets/images/light.png'
-import darkIcon from '../assets/images/dark.png'
+import { pictures } from '@/utils/siteMedia'
 
 const props = defineProps<{ isDark: boolean }>()
 defineEmits<{ 'toggle-theme': [] }>()
@@ -42,26 +42,39 @@ watch(() => props.isDark, () => {
 })
 
 const progress = ref(0)
-const circumference = 2 * Math.PI * 46
-const ringStyle = computed(() => ({
-  strokeDasharray: circumference,
-  strokeDashoffset: circumference * (1 - progress.value)
-}))
+let distance = 0
+let progressFrame = 0
+let pageObserver: ResizeObserver | undefined
 function updateProgress() {
+  progressFrame = 0
+  progress.value = distance > 0 ? Math.min(100, Math.max(0, window.scrollY * 100 / distance)) : 0
+}
+function scheduleProgress() {
+  if (!progressFrame) progressFrame = requestAnimationFrame(updateProgress)
+}
+function measurePage() {
   const root = document.documentElement
-  const distance = root.scrollHeight - root.clientHeight
-  progress.value = distance > 0 ? Math.min(1, Math.max(0, window.scrollY / distance)) : 0
+  distance = root.scrollHeight - root.clientHeight
+  scheduleProgress()
 }
 
 onMounted(() => {
-  updateProgress()
-  window.addEventListener('scroll', updateProgress, { passive: true })
-  window.addEventListener('resize', updateProgress)
+  // 支持原生滚动时间轴时，圆环无需监听滚动或触发 Vue 更新。
+  if (CSS.supports('animation-timeline', 'scroll(root block)')) return
+  measurePage()
+  if (typeof ResizeObserver !== 'undefined') {
+    pageObserver = new ResizeObserver(measurePage)
+    pageObserver.observe(document.body)
+  }
+  window.addEventListener('scroll', scheduleProgress, { passive: true })
+  window.addEventListener('resize', measurePage)
 })
 onBeforeUnmount(() => {
   clearTimeout(animationTimer)
-  window.removeEventListener('scroll', updateProgress)
-  window.removeEventListener('resize', updateProgress)
+  pageObserver?.disconnect()
+  cancelAnimationFrame(progressFrame)
+  window.removeEventListener('scroll', scheduleProgress)
+  window.removeEventListener('resize', measurePage)
 })
 </script>
 
@@ -112,8 +125,20 @@ onBeforeUnmount(() => {
 
 .ring-fill {
   stroke: url(#dockRingGrad);
+  stroke-dasharray: 100;
   stroke-linecap: round;
-  transition: stroke-dashoffset 0.15s linear;
+}
+
+@keyframes fill-progress {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
+
+@supports (animation-timeline: scroll(root block)) {
+  .ring-fill {
+    animation: fill-progress auto linear both;
+    animation-timeline: scroll(root block);
+  }
 }
 
 .ring-stop-a { stop-color: #0e9f8e; }

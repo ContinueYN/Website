@@ -66,4 +66,12 @@ router.beforeEach((to, from) => {
   }
 })
 
+// 每次导航只给目标路由挂载正文，包括同一阅读页内切换 ID。
+// 等正文就绪再提交路由，保证首帧目录、滚动恢复和快速连续跳转使用同一篇内容。
+router.beforeResolve(async (to) => {
+  if (to.name !== 'BlogPost') return
+  const { loadArticle } = await import('../composables/useBlogPosts')
+  to.meta.article = await loadArticle(Number(to.params.id))
+})
+
 export default router

@@ -7,7 +7,7 @@
           <img
             v-if="isMobile"
             class="footer-chibi"
-            src="@/assets/images/yuno-chibi.svg"
+            :src="pictures.chibi"
             alt="叉腰的 Q 版猫耳少女"
             width="440"
             height="512"
@@ -53,9 +53,11 @@
 </template>
 
 <script setup>
+import { pictures } from '@/utils/siteMedia'
 import { ref, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { Mail, Phone, MapPin } from 'lucide-vue-next'
 import { drawPortal, phase } from '@/utils/farewell'
+import { setMotionStyle } from '@/utils/motionStyle'
 import { mobileQuery } from '@/composables/useDevice'
 
 // 只有桌面端渲染 viewerZone，接近视口时再初始化场景。
@@ -72,6 +74,8 @@ const social = ref(null)
 const portal = ref(null)
 const scan = ref(1)
 const farewell = ref(false)
+let actorRect = null
+let layoutObserver = null
 
 // 用实际页脚作终点，不复制模型、链接或联系信息。仅桌面首页驱动此方法。
 function arrive(p, animated) {
@@ -84,25 +88,27 @@ function arrive(p, animated) {
   scan.value = animated ? phase(p, 0.713, 0.914) : 1
   if (p === 1) farewell.value = true
   else if (p < 0.89) farewell.value = false
-  if (!moving) return
+  if (!moving) {
+    actorRect = null
+    return
+  }
   showViewer.value = true
 
-  const css = el.style
-  css.setProperty('--scan', String(scan.value))
-  css.setProperty('--pulse', String(Math.sin(Math.PI * scan.value)))
-  css.setProperty('--logo', String(phase(p, 0.889, 0.971)))
-  css.setProperty('--info', String(phase(p, 0.834, 0.912)))
-  css.setProperty('--friends', String(phase(p, 0.904, 0.982)))
-  css.setProperty('--credit', String(phase(p, 0.935, 1)))
-  css.setProperty('--line', String(phase(p, 0.93, 1)))
-  const rows = [...contacts.value.children, social.value]
-  rows.forEach((row, i) => {
-    row.style.setProperty('--show', String(phase(p, 0.85 + i * 0.017, 0.93 + i * 0.017)))
-  })
-  const actor = viewerZone.value.getBoundingClientRect()
-  // 固定在取景框内的脚底，不随扫描带移动。法阵、两股水流共用这个落点。
+  // 只在切换到固定布局或尺寸发生变化后重新取样。扫描带与联系栏都不改变落点。
+  const actor = actorRect ??= viewerZone.value.getBoundingClientRect()
   if (p > 0.35) drawPortal(portal.value, p, actor.height)
   portal.value.style.visibility = p > 0.35 ? '' : 'hidden'
+  setMotionStyle(el, '--scan', scan.value)
+  setMotionStyle(el, '--pulse', Math.sin(Math.PI * scan.value))
+  setMotionStyle(el, '--logo', phase(p, 0.889, 0.971))
+  setMotionStyle(el, '--info', phase(p, 0.834, 0.912))
+  setMotionStyle(el, '--friends', phase(p, 0.904, 0.982))
+  setMotionStyle(el, '--credit', phase(p, 0.935, 1))
+  setMotionStyle(el, '--line', phase(p, 0.93, 1))
+  const rows = contacts.value.children
+  for (let i = 0; i <= rows.length; i++) {
+    setMotionStyle(rows[i] ?? social.value, '--show', phase(p, 0.85 + i * 0.017, 0.93 + i * 0.017))
+  }
   return { x: actor.left + actor.width / 2, y: actor.top + actor.height * 0.935 }
 }
 
@@ -122,11 +128,7 @@ const links = [
   { name: 'qikiil', url: 'https://qikiil.github.io/blog/' }
 ]
 
-const REDUCED_MOTION = typeof window !== 'undefined' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-// rAF 驱动：offset 持续累加，取模后渲染，循环点无任何跳变
-const marquee = { offset: 0, raf: 0, lastTs: 0, setW: 0, running: false, paused: false }
+let linkObserver = null
 const MARQUEE_SPEED = 45 // px/s
 
 function setupMarquee() {
@@ -137,51 +139,15 @@ function setupMarquee() {
   const groupW = group.getBoundingClientRect().width
   const containerW = track.parentElement ? track.parentElement.getBoundingClientRect().width : 0
   if (groupW <= 0 || containerW <= 0) return
-  marquee.setW = groupW
   // 复制份数：保证任意滚动位置都有内容覆盖、右侧不露底
   trackCopies.value = Math.max(2, Math.ceil(containerW / groupW) + 1)
-  if (REDUCED_MOTION) return
-  if (marquee.running) return
-  marquee.running = true
-  marquee.lastTs = 0
-  marquee.raf = requestAnimationFrame(marqueeStep)
-}
-
-function marqueeStep(ts) {
-  if (!marquee.running) return
-  if (!marquee.lastTs) marquee.lastTs = ts
-  const dt = Math.min((ts - marquee.lastTs) / 1000, 0.1)
-  marquee.lastTs = ts
-  if (!marquee.paused) {
-    marquee.offset += MARQUEE_SPEED * dt
-  }
-  const track = trackRef.value
-  if (track) {
-    track.style.transform = `translate3d(${-(marquee.offset % marquee.setW)}px, 0, 0)`
-  }
-  marquee.raf = requestAnimationFrame(marqueeStep)
-}
-
-function pauseMarquee() {
-  if (marquee.running) {
-    marquee.paused = true
-    marquee.lastTs = 0
-  }
-}
-
-function resumeMarquee() {
-  if (marquee.running) {
-    marquee.paused = false
-    marquee.lastTs = 0
-  }
+  track.style.setProperty('--link-width', `${groupW}px`)
+  track.style.setProperty('--link-duration', `${groupW / MARQUEE_SPEED}s`)
 }
 
 function handleResize() {
-  if (marquee.running) {
-    cancelAnimationFrame(marquee.raf)
-    marquee.running = false
-  }
-  setupMarquee()
+  actorRect = null
+  if (!layoutObserver) setupMarquee()
 }
 
 onMounted(() => {
@@ -195,9 +161,21 @@ onMounted(() => {
     viewerObserver.observe(viewerZone.value)
   }
 
-  setupMarquee()
-  friendLinksRef.value?.addEventListener('mouseenter', pauseMarquee)
-  friendLinksRef.value?.addEventListener('mouseleave', resumeMarquee)
+  const linksEl = friendLinksRef.value
+  if (typeof ResizeObserver !== 'undefined') {
+    layoutObserver = new ResizeObserver(() => {
+      actorRect = null
+      setupMarquee()
+    })
+    for (const el of [viewerZone.value, root.value, root.value.querySelector('.footer-content'),
+      linksEl, linksEl.querySelector('.friend-links-group')]) {
+      if (el) layoutObserver.observe(el)
+    }
+  } else setupMarquee()
+  linkObserver = new IntersectionObserver(([entry]) => {
+    linksEl.classList.toggle('is-visible', entry.isIntersecting)
+  })
+  linkObserver.observe(linksEl)
   window.addEventListener('resize', handleResize)
 })
 
@@ -205,10 +183,8 @@ onBeforeUnmount(() => {
   viewerObserver?.disconnect()
   viewerObserver = null
 
-  marquee.running = false
-  if (marquee.raf) cancelAnimationFrame(marquee.raf)
-  friendLinksRef.value?.removeEventListener('mouseenter', pauseMarquee)
-  friendLinksRef.value?.removeEventListener('mouseleave', resumeMarquee)
+  layoutObserver?.disconnect()
+  linkObserver?.disconnect()
   window.removeEventListener('resize', handleResize)
 })
 </script>
@@ -301,7 +277,7 @@ onBeforeUnmount(() => {
   transform: translateY(-5px) scale(1.1);
 }
 
-/* 友情链接：四个并行 + JS 无缝横向滚动（悬停暂停、边缘淡出） */
+/* 友情链接：按一组链接的实际宽度匀速平移，隐藏时暂停。 */
 .friend-links {
   position: relative;
   width: 100%;
@@ -314,7 +290,19 @@ onBeforeUnmount(() => {
 .friend-links-track {
   display: flex;
   width: max-content;
-  will-change: transform;
+}
+
+@keyframes link-slide {
+  to { transform: translate3d(calc(-1 * var(--link-width)), 0, 0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .friend-links-track {
+    animation: link-slide var(--link-duration, 0s) linear infinite paused;
+  }
+  .footer:not([inert]) .friend-links.is-visible:not(:hover):not(:focus-within) .friend-links-track {
+    animation-play-state: running;
+  }
 }
 
 .friend-links-group {
@@ -397,6 +385,8 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  @property --show { syntax: '*'; inherits: false; }
+
   .story-footer, .story-footer .footer-section, .story-footer .footer-bottom {
     animation: none;
   }

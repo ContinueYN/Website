@@ -12,7 +12,6 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { provideStageScroll } from '@/composables/useStageScroll'
 import DesktopStory from '@/components/DesktopStory.vue'
 import Header from '@/components/Header.vue'
 import Footer from '@/components/Footer.vue'
@@ -20,7 +19,6 @@ import Footer from '@/components/Footer.vue'
 defineProps<{ isDark: boolean }>()
 defineEmits<{ 'toggle-theme': [] }>()
 const route = useRoute()
-provideStageScroll()
 
 // 首次直达分区、从窄屏切回桌面时，等所有区块挂载再定位。
 onMounted(() => {

@@ -121,6 +121,9 @@ const toPath = (pts: Pt[], w: number, h: number) =>
 
 interface ShardGeo {
   id: string
+  /** 卡片坐标中的横向范围，用于排除与声纹画布无交集的碎片 */
+  minX: number
+  maxX: number
   /** CSS clip-path: polygon(...) */
   clip: string
   /** 本碎片断面（裂缝边）的 SVG path d，用来画玻璃边缘高光 */
@@ -137,10 +140,13 @@ interface ShardGeo {
 export function buildShards(w: number, h: number): ShardGeo[] {
   return SHARDS.map((s) => {
     const n = s.outline.length
+    const xs = s.outline.map(p => p[0] * w)
     const cx = (s.outline.reduce((a, p) => a + p[0], 0) / n) * w
     const cy = (s.outline.reduce((a, p) => a + p[1], 0) / n) * h
     return {
       id: s.id,
+      minX: Math.min(...xs),
+      maxX: Math.max(...xs),
       clip: `polygon(${s.outline.map((p) => `${f(p[0] * w)}px ${f(p[1] * h)}px`).join(', ')})`,
       crack: s.runs.map((r) => toPath(r, w, h)).join(' '),
       cx,

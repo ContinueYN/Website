@@ -128,7 +128,6 @@
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import gsap from 'gsap'
 import { smoothstep } from '@/utils/heroShatter'
-import { useScrollStage } from '@/composables/useStageScroll'
 import { mobileQuery } from '@/composables/useDevice'
 
 const isMobile = mobileQuery.matches
@@ -312,32 +311,70 @@ const projects = ref([
 
 const phase = (p, start, end) => smoothstep(Math.max(0, Math.min(1, (p - start) / (end - start))))
 
-// 轨道直接作用于真实卡片。以 08 的最高点为出发点，每转过一个卡位放飞下一张。
-function orbitCards(p) {
+// 两段飞行都在固定舞台上发生。记录一次未变换的牌位，避免滚动每帧重排八张牌。
+let flightLayout = null
+function flightGeometry(assembling = false) {
+  const vw = window.innerWidth, vh = window.innerHeight
+  if (flightLayout && flightLayout.vw === vw && flightLayout.vh === vh && flightLayout.position === progress) return flightLayout
   const track = horizontalTrackRef.value
   const cards = Array.from(track.children)
-  const rect = track.getBoundingClientRect()
-  const rise = rect.top + rect.height / 2 - window.innerHeight / 2
-  const rx = Math.min(window.innerWidth * 0.29, window.innerHeight * 0.43)
-  const ry = Math.min(window.innerHeight * 0.245, rx * 0.74)
-  const step = cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : 0
+  const bounds = track.getBoundingClientRect()
+  // 旋转只需首两张牌的中心间距；汇合时才测全部牌位和两条跑马灯。
+  const w = cards[0].offsetWidth, h = assembling ? cards[0].offsetHeight : 0
+  const origins = (assembling ? cards : cards.slice(0, 2)).map(card => bounds.left + card.offsetLeft + w / 2)
+  const lines = assembling ? [scrollingTextLeftRef.value, scrollingTextRightRef.value].map(el => {
+    const line = el.parentElement
+    return { line, dy: vh / 2 - line.offsetTop - line.offsetHeight / 2 }
+  }) : null
+  flightLayout = {
+    vw, vh, track, cards, w, h, lines, origins, position: progress,
+    cardStyles: cards.map(() => ({})), trackStyles: {}, sectionStyles: {},
+    step: cards.length > 1 ? origins[1] - origins[0] : 0,
+    rise: bounds.top + bounds.height / 2 - vh / 2
+  }
+  return flightLayout
+}
+
+// 只记录这段动画独占的样式；换段、缩放或重测文字时随 flightLayout 一起丢弃。
+function writeStyle(element, last, name, value) {
+  if (last[name] === value) return
+  last[name] = value
+  element.style.setProperty(name, String(value))
+}
+
+// 轨道直接作用于真实卡片。以 08 的最高点为出发点，每转过一个卡位放飞下一张。
+function orbitCards(p, section) {
+  const { cards, cardStyles, sectionStyles, rise, step, vw, vh } = flightGeometry()
+  writeStyle(section, sectionStyles, '--marquee-offset', `${(1 - phase(p, 0.785, 0.985)) * 100}%`)
+  const rx = Math.min(vw * 0.29, vh * 0.43)
+  const ry = Math.min(vh * 0.245, rx * 0.74)
   const interval = 0.24 / Math.max(1, cards.length - 2)
   const speed = 2 * Math.PI / (cards.length * interval)
 
   cards.forEach((card, i) => {
     const order = cards.length - 1 - i
+    const launch = 0.44 + order * interval
+    const flight = Math.max(0, Math.min(1, (p - launch) / 0.15))
+    const last = cardStyles[i]
+    // 01 单独放大，其余牌在切线飞行结束后完全静止。倒放离开终点时立即恢复计算。
+    const settled = i === 0 ? p >= 0.975 : flight === 1
+    if (settled && last.settled) return
+    last.settled = settled
     const birth = 0.19 + 0.09 * order / cards.length
     const appear = phase(p, birth, birth + 0.115)
-    const launch = 0.44 + order * interval
     const orbitEnd = i === 0 ? 0.825 : launch
     const angle = -Math.PI / 2 + speed * (Math.min(p, orbitEnd) - launch)
-    const depth = Math.sin(angle)
-    const side = Math.cos(angle)
+    // 飞出后角度固定，倒放重新进入轨道时再更新。
+    if (angle !== last.angle) {
+      last.angle = angle
+      last.depth = Math.sin(angle)
+      last.side = Math.cos(angle)
+    }
+    const { depth, side } = last
     const radius = appear * (i === 0 ? 1 - phase(p, 0.675, 0.825) : 1)
     const size = (0.26 + 0.06 * depth) * appear * Math.min(1.15, rx / 300)
 
     // 其余牌从轨道顶点沿切线飞到右侧；01 不出轨，先收至黑洞中心再单独放大。
-    const flight = Math.max(0, Math.min(1, (p - launch) / 0.15))
     const land = i === 0 ? phase(p, 0.835, 0.975) : smoothstep(flight)
     const tangent = i === 0 ? 0 : rx * speed * 0.15 * flight * (1 - flight) ** 2
     const x = rx * radius * side
@@ -348,84 +385,60 @@ function orbitCards(p) {
     const roll = (side * 24 + depth * 12 - 48 * (1 - appear)) * (1 - land)
     const yaw = side * 36 * (1 - land)
     card.style.transform = `translate3d(${dx}px, ${dy}px, 0) perspective(1000px) rotate(${roll}deg) rotateY(${yaw}deg) scale(${scale})`
-    card.style.opacity = String(phase(appear, 0, 0.35))
-    card.style.zIndex = String(Math.round(100 + 60 * depth + 150 * land))
-    card.classList.toggle('in-flight', land < 0.68)
-    card.style.setProperty('--landed', phase(land, 0.76, 1))
-  })
-}
-
-// 只倾转跑马灯的外框，内层 GSAP 保持原来的方向、速度和循环相位。
-function foldHeadlines(p) {
-  const fold = phase(p, 0, 0.266)
-  const tilt = phase(p, 0.075, 0.29)
-  const lines = [scrollingTextLeftRef.value.parentElement, scrollingTextRightRef.value.parentElement]
-  lines.forEach((line, i) => {
-    const dy = window.innerHeight / 2 + (i ? 5 : -5) - line.offsetTop - line.offsetHeight / 2
-    line.style.transform = `translateY(${dy * fold}px) perspective(900px) rotateX(${-90 * tilt}deg) scale(${1 - 0.48 * fold})`
-    line.style.opacity = String(1 - phase(p, 0.25, 0.289))
-  })
-}
-
-// 上下各四张，外侧拼表单四角；内侧左边两张走外弧，右边两张落在中间两行。
-const orbSlots = [-1, 0, 1, -1, -1, 3, 2, -1]
-function assembleCards(p, box) {
-  const track = horizontalTrackRef.value
-  const cards = Array.from(track.children)
-  const bounds = track.getBoundingClientRect()
-  const w = cards[0].offsetWidth
-  const h = cards[0].offsetHeight
-  const midX = document.documentElement.clientWidth / 2
-  const midY = window.innerHeight / 2
-  const pitch = Math.min(midX * 0.39, midY * 0.54, 235)
-  const size = pitch * 0.64 / w
-  const origins = cards.map(card => bounds.left + card.offsetLeft + w / 2)
-  const scale = 1 + (size - 1) * phase(p, 0, 0.245)
-  const material = phase(p, 0.21, 0.385)
-  track.style.setProperty('--skin', phase(p, 0.015, 0.11))
-  track.style.setProperty('--material', material)
-  // 拼合前抹去各片独立的高光和阴影，避免在内部十字缝重复渐变。
-  track.style.setProperty('--sheen', material * (1 - phase(p, 0.405, 0.505)))
-  cards.forEach((card, i) => {
-    const row = i < 4 ? 0 : 1
-    const side = row ? 1 : -1
-    const fan = i % 4 - 1.5
-    const col = fan > 0 ? 1 : 0
-    const orbIndex = orbSlots[i]
-    const orb = box.orbs[orbIndex]
-    const order = cards.length - 1 - i
-    const gather = phase(p, order * 0.006, 0.26 + order * 0.006)
-    const delay = orb ? orbIndex * 0.014 : (row * 2 + col) * 0.01
-    const land = orb ? phase(p, 0.36 + delay, 0.57 + delay) : phase(p, 0.30 + delay, 0.525 + delay)
-    const bend = Math.sin(land * Math.PI)
-    const fanX = midX + fan * pitch
-    const fanY = midY + side * pitch * (0.64 + 0.09 * Math.abs(fan))
-    const width = orb ? orb.width : box.width / 2
-    const height = orb ? orb.height : box.height / 2
-    const destX = orb ? orb.left + width / 2 : box.left + (col + 0.5) * width
-    const destY = orb ? orb.top + height / 2 : box.top + (row + 0.5) * height
-    const arc = orb ? (col ? -0.20 : 0.42) : 0.10
-    const x = (fanX - origins[i]) * gather + (destX - fanX) * land + (col ? 1 : -1) * pitch * 0.24 * bend
-    const y = (fanY - bounds.top - h / 2) * gather + (destY - fanY) * land + side * pitch * arc * bend
-    const tilt = fan * side * -7
-    const roll = tilt * gather * (1 - land) + (col ? 1 : -1) * bend * 14
-    // 圆球先收圆再落位；外壳只保留四个外角，内缝随拼合闭合。
-    const shape = orb ? phase(p, 0.315 + delay, 0.49 + delay) : land
-    const sx = scale + (width / w - size) * shape
-    const sy = scale + (height / h - size) * shape
-    const inner = 28 * scale * (1 - shape)
-    if (orb) {
-      const radius = inner + Math.min(width, height) / 2 * shape
-      card.style.borderRadius = `${radius / sx}px / ${radius / sy}px`
-    } else {
-      const corners = [!row && !col, !row && col, row && col, row && !col]
-      const radii = axis => corners.map(outer => `${(inner + (outer ? box.radius * land : 0)) / axis}px`).join(' ')
-      card.style.borderRadius = `${radii(sx)} / ${radii(sy)}`
+    writeStyle(card, last, 'opacity', phase(appear, 0, 0.35))
+    writeStyle(card, last, 'z-index', Math.round(100 + 60 * depth + 150 * land))
+    const inFlight = land < 0.68
+    if (last.inFlight !== inFlight) {
+      card.classList.toggle('in-flight', inFlight)
+      last.inFlight = inFlight
     }
-    card.classList.toggle('is-orb', !!orb)
-    card.style.opacity = String(1 - (orb ? box.fuse : box.shell))
-    card.style.transform = `translate3d(${x}px, ${y}px, 0) perspective(900px) rotate(${roll}deg) rotateY(${side * 35 * bend}deg) scale(${sx}, ${sy})`
-    card.style.zIndex = String(i + 1 + (orb ? cards.length : 0))
+    writeStyle(card, last, '--landed', phase(land, 0.76, 1))
+  })
+}
+
+function foldHeadlines(p, layout) {
+  const fold = phase(p, 0, 0.256)
+  const opacity = 1 - phase(p, 0.075, 0.222)
+  for (const { line, dy } of layout.lines) {
+    if (fold !== layout.fold) {
+      line.style.transform = `translateY(${dy * fold * 0.78}px) perspective(900px) rotateX(${-70 * fold}deg) scale(${1 - 0.42 * fold})`
+    }
+    if (opacity !== layout.lineOpacity) line.style.opacity = String(opacity)
+  }
+  layout.fold = fold
+  layout.lineOpacity = opacity
+}
+
+const mix = (a, b, t) => a + (b - a) * t
+
+// 八张项目卡先排成两行，再两两汇入四个字段，交接时保持水珠的大小和中心一致。
+function assembleCards(p, box, layout) {
+  const { midX, pitch, diameter, joined } = box
+  const { cards, cardStyles, track, trackStyles, w, h, rise, origins } = layout
+  const scale = mix(1, pitch * 0.64 / w, phase(p, 0, 0.235))
+  const round = phase(p, 0.223, 0.354)
+  const sx = mix(scale, diameter / w, round)
+  const sy = mix(scale, diameter / h, round)
+  const r = mix(28 * scale, diameter / 2, round)
+  const borderRadius = `${r / sx}px / ${r / sy}px`
+  const outerOpacity = (1 - joined) * (1 - phase(p, 0.29, 0.354))
+  writeStyle(track, trackStyles, '--skin', phase(p, 0.015, 0.11))
+  writeStyle(track, trackStyles, '--material', phase(p, 0.189, 0.322))
+
+  cards.forEach((card, i) => {
+    const vertical = i < 4 ? -1 : 1
+    const fan = i % 4 - 1.5
+    const delay = (cards.length - 1 - i) * 0.004
+    const gather = phase(p, delay, 0.217 + delay)
+    const column = mix(fan, Math.sign(fan) * 0.5, round)
+    const dx = (midX + pitch * column - origins[i]) * gather
+    const dy = (vertical * pitch * 0.6 - rise) * gather
+    const roll = -fan * vertical * 7 * gather * (1 - round)
+    const last = cardStyles[i]
+    writeStyle(card, last, 'border-radius', borderRadius)
+    writeStyle(card, last, 'transform', `translate3d(${dx}px,${dy}px,0) rotate(${roll}deg) scale(${sx},${sy})`)
+    writeStyle(card, last, 'opacity', Math.abs(fan) > 1 ? outerOpacity : 1 - joined)
+    writeStyle(card, last, 'z-index', i + 1)
   })
 }
 
@@ -443,58 +456,50 @@ function arrive(p, assembly, box) {
   // 跳转导航可能一帧跨过两个轨道，先清掉上一段写入的卡片样式。
   if ((!flying && section.classList.contains('is-orbiting')) ||
       (!joining && section.classList.contains('is-assembling'))) {
-    section.classList.remove('is-orbiting', 'is-assembling', 'above-shell')
+    flightLayout = null
+    section.classList.remove('is-orbiting', 'is-assembling')
     section.style.removeProperty('--marquee-offset')
     const track = horizontalTrackRef.value
-    track.style.removeProperty('--skin')
-    track.style.removeProperty('--material')
-    track.style.removeProperty('--sheen')
+    for (const prop of ['--skin', '--material']) track.style.removeProperty(prop)
     for (const line of [scrollingTextLeftRef.value, scrollingTextRightRef.value]) {
       line.parentElement.style.transform = ''
       line.parentElement.style.opacity = ''
     }
     for (const card of track.children) {
-      card.classList.remove('in-flight', 'is-orb')
+      card.classList.remove('in-flight')
       for (const prop of ['transform', 'opacity', 'z-index', '--landed', 'border-radius']) card.style.removeProperty(prop)
     }
     if (!waiting) followGlass?.(section)
   }
   if (flying) {
     if (progress !== 0) slide(0)
-    section.classList.add('is-orbiting')
-    section.style.setProperty('--marquee-offset', `${(1 - phase(p, 0.785, 0.985)) * 100}%`)
-    orbitCards(p)
+    if (!section.classList.contains('is-orbiting')) section.classList.add('is-orbiting')
+    orbitCards(p, section)
   } else if (joining) {
-    section.classList.add('is-assembling')
-    section.classList.toggle('above-shell', box.shell > 0)
-    foldHeadlines(assembly)
-    assembleCards(assembly, box)
+    if (!section.classList.contains('is-assembling')) section.classList.add('is-assembling')
+    const layout = flightGeometry(true)
+    foldHeadlines(assembly, layout)
+    assembleCards(assembly, box, layout)
   }
 }
 
-defineExpose({ arrive })
+defineExpose({ arrive, slide, travel })
 
 function slide(value) {
   const track = horizontalTrackRef.value
   progress = value
   track.style.setProperty('--position', String(progress * (projects.value.length - 1)))
-  followGlass?.(track)
+  // 横移不改尺寸或底色，live 已逐帧读取位置。只在两端衔接旋转或汇合时重测整组玻璃。
+  if (value === 0 || value === 1) followGlass?.(track)
 }
 
 // 以卡片中心间距计算行程，首尾在任意宽度的视口都能精确居中。
 let progress = 0
-useScrollStage({
-  horizontalSection: 'projects',
-  anchor: () => horizontalSectionRef.value.getBoundingClientRect().top + window.scrollY,
-  travel: () => {
-    const track = horizontalTrackRef.value
-    if (track.childElementCount < 2) return 0
-    return track.lastElementChild.offsetLeft - track.firstElementChild.offsetLeft
-  },
-  progress: () => progress,
-  ready: () => !horizontalSectionRef.value.inert,
-  render: slide,
-})
+function travel() {
+  const track = horizontalTrackRef.value
+  if (track.childElementCount < 2) return 0
+  return track.lastElementChild.offsetLeft - track.firstElementChild.offsetLeft
+}
 
 onMounted(() => {
   window.addEventListener('pointerdown', onDocPointerDown)
@@ -515,7 +520,9 @@ onMounted(() => {
   const line = scrollingTextLeftRef.value
   const section = horizontalSectionRef.value
   marqueeObserver = new ResizeObserver(() => {
-    if (line.offsetWidth) marquee.timeScale(section.clientWidth / line.offsetWidth)
+    flightLayout = null
+    const width = line.offsetWidth
+    if (width) marquee.timeScale(section.clientWidth / width)
   })
   marqueeObserver.observe(section)
   marqueeObserver.observe(line)
@@ -633,6 +640,37 @@ onBeforeUnmount(() => {
 }
 
 @media (min-width: 769px) {
+  /* 这些变量只传到实际使用它们的层，避免逐帧重算卡片内所有文字和抽屉内容。
+     保留原始值的精度，不支持 @property 的浏览器仍按普通自定义属性继承。 */
+  @property --position { syntax: '*'; inherits: false; }
+  @property --marquee-offset { syntax: '*'; inherits: false; }
+  @property --skin { syntax: '*'; inherits: false; }
+  @property --material { syntax: '*'; inherits: false; }
+  @property --landed { syntax: '*'; inherits: false; }
+
+  .is-orbiting .sticky-wrapper,
+  .is-orbiting .scrolling-text-container {
+    --marquee-offset: inherit;
+  }
+
+  .is-assembling .project-card,
+  .is-assembling .project-card::after,
+  .is-assembling .card-content {
+    --material: inherit;
+  }
+
+  .is-assembling .project-card {
+    --skin: inherit;
+  }
+
+  .card-content,
+  .project-menu,
+  .more-panel,
+  .card-content :deep(canvas) {
+    --skin: inherit;
+    --landed: inherit;
+  }
+
   /* 大幅滚动时文档可能先到锚点，未从黑洞出发的卡片不能提前露出。 */
   .horizontal-scroll-section[inert]:not(.is-orbiting):not(.is-assembling) .sticky-wrapper {
     opacity: 0;
@@ -649,10 +687,6 @@ onBeforeUnmount(() => {
     border-color: transparent;
   }
 
-  .is-assembling.above-shell .sticky-wrapper {
-    z-index: 2;
-  }
-
   /* 折射采样只适用于正放的牌；倾斜前把画布交给同色的静态玻璃。 */
   .is-assembling .project-card {
     background: color-mix(in srgb, var(--glass-bg) calc(var(--skin) * (1 - var(--material)) * 100%), transparent);
@@ -667,24 +701,21 @@ onBeforeUnmount(() => {
     opacity: calc(1 - var(--material));
   }
 
-  .is-assembling .project-card:not(.is-orb) {
-    background: color-mix(in srgb, var(--glass-bg) calc(var(--skin) * 100%), transparent);
-  }
-
   .is-assembling .project-card::after {
     content: '';
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    background: linear-gradient(125deg, color-mix(in srgb, var(--primary-light) 24%, transparent), transparent 65%);
-    box-shadow: var(--shadow-lg);
-    opacity: var(--sheen);
-  }
-
-  .is-assembling .project-card.is-orb::after {
+    background:
+      radial-gradient(ellipse 14% 6% at 29% 20%, rgb(255 255 255 / 88%), transparent),
+      radial-gradient(ellipse at 35% 25%, var(--glass-bg) 15%, transparent 68%),
+      radial-gradient(closest-side, var(--glass-bg), color-mix(in srgb, var(--liquid-main) 55%, transparent) 86%,
+        color-mix(in srgb, var(--liquid-dark) 66%, transparent));
+    box-shadow:
+      inset 6px 8px 18px rgb(255 255 255 / 66%),
+      inset -16px -28px 44px color-mix(in srgb, var(--liquid-dark) 30%, transparent),
+      0 38px 74px -30px color-mix(in srgb, var(--liquid-dark) 48%, transparent);
     opacity: var(--material);
-    background: radial-gradient(ellipse at 32% 22%, rgb(255 255 255 / 42%), transparent 45%), var(--bg-card);
-    box-shadow: 0 22px 52px rgb(0 0 0 / 18%), inset 0 -28px 64px rgb(0 0 0 / 10%);
   }
 
   .is-orbiting .marquee-top { transform: translateX(var(--marquee-offset)); }
@@ -1677,6 +1708,29 @@ onBeforeUnmount(() => {
   color: #171b38;
 }
 
+@media (min-width: 769px) and (prefers-reduced-motion: no-preference) {
+  .horizontal-scroll-section:not([inert]) .sticky-wrapper {
+    position: fixed;
+    touch-action: pan-y pinch-zoom;
+  }
+}
+
+/* 减弱动效时所有项目随页面正常排版，不需要截获滚轮才能看到后续项目。 */
+@media (min-width: 769px) and (prefers-reduced-motion: reduce) {
+  .horizontal-scroll-section { height: auto; }
+  .sticky-wrapper { position: relative; }
+  .horizontal-track {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+    margin: 0;
+    gap: 1.5rem;
+    padding: 1.5rem;
+    transform: none;
+    will-change: auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .glass-stars,
   .glass-stars::before,
@@ -1731,6 +1785,14 @@ onBeforeUnmount(() => {
 }
 
 @media (min-width: 769px) and (max-height: 655px) {
+  .projects {
+    --marquee-font-size: 0.9rem;
+    --marquee-pad-y: 0px;
+    --nav-clearance: 60px;
+  }
+}
+
+@media (min-width: 769px) and (max-height: 605px) {
   .scrolling-text-container {
     display: none;
   }

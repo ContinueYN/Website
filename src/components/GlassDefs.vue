@@ -72,48 +72,40 @@ function buildDisplacementMap(
 
   const img = ctx.createImageData(w, h)
   const data = img.data
-  const hx = aspect / 2
-  const hy = 0.5
-  const r = Math.min(radius, hx, hy)
+  const r = Math.min(radius, aspect / 2, 0.5)
 
-  const smooth = (t: number) => {
-    const c = Math.max(0, Math.min(1, t))
-    return c * c * (3 - 2 * c)
+  const strength = (d: number) => {
+    if (d >= 0 || -d >= band) return 0
+    const t = -d / band
+    return Math.pow(1 - t * t * (3 - 2 * t), 1.35)
   }
 
+  // 直边上的距离和法线只取决于一条轴。保留每个采样点原有的浮点坐标和取整方向。
+  const axis = (size: number, span: number) => Array.from({ length: size }, (_, i) => {
+    const n = ((i + 0.5) / size - 0.5) * span
+    const q = Math.abs(n) - (span / 2 - r)
+    const sign = Math.sign(n)
+    return { q, sign, channel: Math.round(128 + sign * strength(q - r) * 127) }
+  })
+  const columns = axis(w, aspect)
+  const rows = axis(h, 1)
+
   for (let y = 0; y < h; y++) {
-    const ny = ((y + 0.5) / h - 0.5)
+    const row = rows[y]!
     for (let x = 0; x < w; x++) {
-      const nx = ((x + 0.5) / w - 0.5) * aspect
-      // 圆角矩形有符号距离：内部为负，边缘为 0
-      const qx = Math.abs(nx) - (hx - r)
-      const qy = Math.abs(ny) - (hy - r)
-      const px = Math.max(qx, 0)
-      const py = Math.max(qy, 0)
-      const d = Math.hypot(px, py) + Math.min(Math.max(qx, qy), 0) - r
-
-      let gx = 0
-      let gy = 0
-      let strength = 0
-      if (d < 0 && -d < band) {
-        // 法线方向（指向玻璃外侧）
-        if (px > 0 || py > 0) {
-          const len = Math.hypot(px, py) || 1
-          gx = (px / len) * Math.sign(nx)
-          gy = (py / len) * Math.sign(ny)
-        } else if (qx > qy) {
-          gx = Math.sign(nx)
-        } else {
-          gy = Math.sign(ny)
-        }
-        // 贴边最强，向玻璃内部平滑衰减到 0
-        const t = -d / band
-        strength = Math.pow(1 - smooth(t), 1.35)
-      }
-
+      const col = columns[x]!
       const i = (y * w + x) * 4
-      data[i] = Math.round(128 + gx * strength * 127)
-      data[i + 1] = Math.round(128 + gy * strength * 127)
+      if (col.q > 0 && row.q > 0) {
+        // 只有圆角区需要二维距离，长度也用于归一化法线。
+        const len = Math.hypot(col.q, row.q)
+        const amount = strength(len - r)
+        data[i] = Math.round(128 + (col.q / len) * col.sign * amount * 127)
+        data[i + 1] = Math.round(128 + (row.q / len) * row.sign * amount * 127)
+      } else {
+        const horizontal = col.q > row.q
+        data[i] = horizontal ? col.channel : 128
+        data[i + 1] = horizontal ? 128 : row.channel
+      }
       data[i + 2] = 128
       data[i + 3] = 255
     }

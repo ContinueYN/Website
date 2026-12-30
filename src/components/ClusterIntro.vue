@@ -47,13 +47,15 @@ onMounted(async () => {
 
   try {
     const mod = await import('../utils/clusterIntro')
-    if (disposed || !mount.value) {
-      emit('done')
-      return
-    }
+    if (disposed || !mount.value) return
 
-    handle = await mod.createClusterIntro(mount.value, {
+    const next = await mod.createClusterIntro(mount.value, {
       mode: props.mode ?? 'intro',
+      onRenderFailure: error => {
+        if (disposed) return
+        console.warn('[ClusterIntro] 渲染失败，回到页面', error)
+        emit('done')
+      },
       onReady: () => {
         if (disposed) return
         emit('ready')
@@ -81,7 +83,11 @@ onMounted(async () => {
         }, 500)
       },
     })
+    // 等待 GPU 初始化时组件可能已被路由或窗口尺寸变更卸载。
+    if (disposed) next.dispose()
+    else handle = next
   } catch (err) {
+    if (disposed) return
     console.error('[ClusterIntro] 3D 转场初始化失败，跳过', err)
     emit('done')
   }

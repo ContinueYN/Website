@@ -56,7 +56,7 @@
           <div class="avatar-wrapper" @dragstart.prevent>
             <canvas ref="waveCanvas" class="wave-canvas"></canvas>
             <div class="avatar" ref="avatarElement" :class="{ 'is-glass-blurred': glassBlurred }">
-              <img src="@/assets/images/user.webp" alt="个人头像" fetchpriority="high" draggable="false" />
+              <img :src="pictures.avatar" alt="个人头像" fetchpriority="high" draggable="false" />
               <!-- 头像玻璃遮罩：仅由「吸附入座」状态转换驱动——左缘吸附覆上，右缘吸附溶解 -->
               <span class="avatar-glass" aria-hidden="true"></span>
             </div>
@@ -178,7 +178,7 @@ import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import MobileGlassLink from './MobileGlassLink.vue'
 import { useMobileGlass } from '@/composables/useMobileGlass'
 import { ArrowRight } from 'lucide-vue-next'
-import backgroundMusic from '@/assets/audio/background-music-loop.m4a'
+import { pictures, musicSource } from '@/utils/siteMedia'
 import { buildShards, separation, shardOpacity, smoothstep } from '@/utils/heroShatter'
 
 import { mobileQuery } from '@/composables/useDevice'
@@ -212,6 +212,7 @@ let strokePaths = [] // [{ el, len }]
 let drawStartT = 0
 let drawRafId = 0
 let displayP = 0
+let paintedDisplayP = -1
 let lastFrameT = 0
 let introDuration = DRAW_DURATION // 开场绘制时长：有飞入时对齐飞入时长
 let flight = null // 开场书法轨迹飞行状态（见 startCalligraphyFlight）
@@ -224,12 +225,11 @@ function initCalligraphyStrokes() {
     ...(yuSvg.value?.querySelectorAll('path') || []),
     ...(nuoSvg.value?.querySelectorAll('path') || []),
   ]
-  strokePaths = paths.map((el) => {
-    const len = el.getTotalLength()
+  strokePaths = paths.map(el => ({ el, len: el.getTotalLength() }))
+  for (const { el, len } of strokePaths) {
     el.style.strokeDasharray = `${len}`
     el.style.strokeDashoffset = `${len}`
-    return { el, len }
-  })
+  }
 }
 
 function updateCalligraphy() {
@@ -249,7 +249,15 @@ function updateCalligraphy() {
   const dt = Math.min(Math.max((now - lastFrameT) / 1000, 0), 0.05)
   lastFrameT = now
   displayP += (target - displayP) * (1 - Math.exp(-dt / SMOOTH_TAU))
-  if (Math.abs(target - displayP) < 0.0005) displayP = target
+  if (!motion.matches) displayP = 1
+  else if (Math.abs(target - displayP) < 0.0005) displayP = target
+
+  // 覆盖层归位时原字和碎片仍按同一时钟交接。只跳过没有变化的进度。
+  if (paintedDisplayP === displayP) {
+    if (srcFades.some(fade => !fade.done)) queueShardSync()
+    return
+  }
+  paintedDisplayP = displayP
 
   // 两段式：先描边勾轮廓，后填充渐显实心（fill-opacity）
   const drawP = clamp01(displayP / FILL_START)
@@ -258,12 +266,14 @@ function updateCalligraphy() {
     el.style.strokeDashoffset = `${len * (1 - drawP)}`
     el.style.fillOpacity = `${fillP}`
   }
+  queueShardSync()
 }
 
 function calligraphyLoop() {
+  drawRafId = 0
   updateCalligraphy()
   if (!scrollFlight) updateCalligraphyFlight(performance.now())
-  drawRafId = requestAnimationFrame(calligraphyLoop)
+  if (displayP < 1 || (flight && !scrollFlight)) drawRafId = requestAnimationFrame(calligraphyLoop)
 }
 // ---------- 书法描边动画结束 ----------
 
@@ -283,6 +293,10 @@ let shatterP = 0
 let shatterClockT = 0 // Hero 挂载时刻：克隆体里的持续 CSS 动画按此对齐相位
 let shatterGeos = []
 let shardEls = []
+let syncedStrokes = []
+let syncedDisplayP = -1
+let swingDirty = true
+let edgeOpacity = ''
 let srcFades = [] // 真实卡片里的入场元素（克隆体逐帧同步其动画进度）
 let flyDirs = []
 let shatterRect = { left: 0, top: 0, w: 0, h: 0 }
@@ -297,24 +311,10 @@ const svgEl = (tag, attrs) => {
   return el
 }
 
-// 克隆体里的 id 会重复（渐变定义等），改名并同步改写 url(#id) 引用
+// 渐变引用均在样式表中，指向原卡片的定义。克隆只需避免 id 重名。
 function dedupeIds(root, i) {
-  const map = new Map()
   root.querySelectorAll('[id]').forEach((el) => {
-    const nid = `${el.id}-s${i}`
-    map.set(el.id, nid)
-    el.id = nid
-  })
-  if (!map.size) return
-  root.querySelectorAll('*').forEach((el) => {
-    for (const attr of [...el.attributes]) {
-      if (!attr.value.includes('url(#')) continue
-      let v = attr.value
-      map.forEach((nid, oid) => {
-        v = v.split(`url(#${oid})`).join(`url(#${nid})`)
-      })
-      if (v !== attr.value) el.setAttribute(attr.name, v)
-    }
+    el.id = `${el.id}-s${i}`
   })
 }
 
@@ -326,18 +326,21 @@ function measureCardRect() {
   const c = card.getBoundingClientRect()
   const s = slot.getBoundingClientRect()
   if (!c.width || !c.height) return null
-  return { left: c.left - s.left, top: c.top - s.top, w: c.width, h: c.height }
+  return { left: c.left - s.left, top: c.top - s.top, w: c.width, h: c.height, x: c.left }
 }
 
-function buildShatter() {
+function buildShatter(measured) {
   const card = cardRef.value
   const slot = slotRef.value
   const layer = shatterRef.value
   const ghost = ghostRef.value
   if (!motion.matches || !card || !slot || !layer || !ghost) return
-  const m = measureCardRect()
+  const m = measured ?? measureCardRect()
   if (!m) return
   const { left, top, w, h } = m
+  // 裁切与声波共用卡片坐标。仅排除横向完全分离的碎片，给模糊和亚像素留足余量。
+  const wave = waveCanvas.value?.getBoundingClientRect()
+  const canCullWave = wave?.width && Math.abs(w - card.offsetWidth) <= 1
   shatterRect = m
   for (const el of [ghost, layer]) {
     el.style.left = `${left}px`
@@ -348,6 +351,10 @@ function buildShatter() {
 
   // ---- 碎片：每块 = 卡片克隆 + clip-path ----
   layer.textContent = ''
+  syncedStrokes = []
+  syncedDisplayP = -1
+  swingDirty = true
+  edgeOpacity = ''
   shatterGeos = buildShards(w, h)
   // 每块碎片从卡片中心向外飞入的方向（开场碎片拼合用）
   flyDirs = shatterGeos.map((g) => {
@@ -359,8 +366,9 @@ function buildShatter() {
     return { x: g.dx / dl, y: g.dy / dl }
   })
   const elapsed = Math.max(0, (performance.now() - shatterClockT) / 1000)
-  layer.style.setProperty('--spin-delay', `-${elapsed.toFixed(3)}s`)
-  srcFades = card.querySelectorAll('.fade-in-up')
+  const delay = `-${elapsed.toFixed(3)}s`
+  layer.style.setProperty('--spin-delay', delay)
+  srcFades = Array.from(card.querySelectorAll('.fade-in-up'), el => ({ el }))
   shardEls = shatterGeos.map((g, i) => {
     const wrap = document.createElement('div')
     wrap.className = 'shard'
@@ -379,9 +387,10 @@ function buildShatter() {
     clone
       .querySelectorAll('.welcome-text, .welcome-tilde, .swing-dock-aura, .swing-dock-field, .swing-dock-orbit')
       .forEach((el) => {
-        el.style.animationDelay = `-${elapsed.toFixed(3)}s`
+        el.style.animationDelay = delay
       })
-    clone.querySelector('.swing-capsule')?.style.setProperty('--bubble-delay', `-${elapsed.toFixed(3)}s`)
+    const cap = clone.querySelector('.swing-capsule')
+    cap?.style.setProperty('--bubble-delay', delay)
     wrap.appendChild(clone)
     // 断面高光：只描裂缝边（不含卡片外缘），跟着碎片一起动
     const edges = svgEl('svg', {
@@ -397,9 +406,11 @@ function buildShatter() {
     const canvas = clone.querySelector('canvas')
     return {
       wrap,
-      ctx: canvas ? canvas.getContext('2d') : null,
+      edges,
+      canvas,
+      skipWave: canCullWave && (m.x + g.maxX < wave.left - 36 || m.x + g.minX > wave.right + 36),
       host: clone.querySelector('.swing-volume'),
-      cap: clone.querySelector('.swing-capsule'),
+      cap,
       lines: clone.querySelectorAll('.swing-line'),
       docks: clone.querySelectorAll('.swing-dock'),
       avatar: clone.querySelector('.avatar'),
@@ -419,6 +430,8 @@ function buildShatter() {
   } else {
     applyShatter(shatterP)
   }
+  queueShardSync()
+  if (isPlaying.value) syncWaveCanvas()
 }
 
 // 碎片开始显示前对齐几何：滚动锁切换会改变滚动条宽度，卡片宽度不变但水平位置会移
@@ -430,7 +443,7 @@ function syncShatterRect() {
     Math.abs(m.w - shatterRect.w) > 0.01 ||
     Math.abs(m.h - shatterRect.h) > 0.01
   ) {
-    buildShatter()
+    buildShatter(m)
     return
   }
   if (Math.abs(m.left - shatterRect.left) > 0.01 || Math.abs(m.top - shatterRect.top) > 0.01) {
@@ -446,72 +459,135 @@ function syncShatterRect() {
 function scheduleRebuild() {
   clearTimeout(rebuildTimer)
   // 只做几何对齐：位置变化平移层，尺寸变化才重建（避免飞入期间无谓重建）
-  rebuildTimer = window.setTimeout(syncShatterRect, 120)
+  rebuildTimer = window.setTimeout(() => {
+    rebuildTimer = 0
+    syncShatterRect()
+  }, 120)
 }
 
-// 视觉永远由「底板 + 碎片克隆」呈现，逐帧把真实卡片里的动态内容同步进克隆体
-//（声波画布 / 摆锤 / 书法进度 / 入场与主题动画后的终态），p 只控制分离与淡出
-function syncShardContent() {
+// 声波独立贴回碎片，播放时无需反复测量入场样式、复制所有 SVG 属性。
+function syncWaveCanvas() {
   const srcCanvas = waveCanvas.value
-  const srcHost = swingHost.value
-  const srcCap = capsuleRef.value
-  const srcAvatar = avatarElement.value
-  const srcLines = [lineLRef.value, lineRRef.value]
-  const srcDocks = [dockLRef.value, dockRRef.value]
-  const playing = animationId !== null
-  const fadeStyles = []
-  for (const el of srcFades) {
-    const cs = getComputedStyle(el)
-    fadeStyles.push([cs.opacity, cs.transform])
-  }
+  if (!srcCanvas || !motion.matches || shatterP === 1) return
   for (const s of shardEls) {
-    if (s.ctx && srcCanvas && (playing || s.drawn)) {
-      s.ctx.clearRect(0, 0, srcCanvas.width, srcCanvas.height)
-      s.ctx.drawImage(srcCanvas, 0, 0)
-      s.drawn = playing
+    // 尺寸变化防抖期间仍同步全部画布，直至裁切范围重新确定。
+    const draw = isPlaying.value && (!s.skipWave || rebuildTimer !== 0)
+    if (!draw && !s.drawn) continue
+    const ctx = s.ctx ??= s.canvas?.getContext('2d')
+    if (!ctx) continue
+    ctx.clearRect(0, 0, srcCanvas.width, srcCanvas.height)
+    if (draw) ctx.drawImage(srcCanvas, 0, 0)
+    s.drawn = draw
+  }
+}
+
+// 所有碎片使用同一份书法数据。每笔只读取一次，描边、偏移、填充各自按需同步。
+function syncShardStrokes() {
+  if (syncedDisplayP === displayP) return
+  syncedDisplayP = displayP
+  for (let i = 0; i < strokePaths.length; i++) {
+    const style = strokePaths[i].el.style
+    const dash = style.strokeDasharray
+    const offset = style.strokeDashoffset
+    const fill = style.fillOpacity
+    const prev = syncedStrokes[i] ??= {}
+    if (prev.dash === dash && prev.offset === offset && prev.fill === fill) continue
+    for (const shard of shardEls) {
+      const path = shard.paths[i]
+      if (!path) continue
+      if (prev.dash !== dash) path.style.strokeDasharray = dash
+      if (prev.offset !== offset) path.style.strokeDashoffset = offset
+      if (prev.fill !== fill) path.style.fillOpacity = fill
     }
-    if (srcHost && s.host) s.host.className = srcHost.className
-    if (srcAvatar && s.avatar) s.avatar.className = srcAvatar.className
-    for (let i = 0; i < s.fades.length; i++) {
-      const st = fadeStyles[i]
-      const b = s.fades[i]
-      if (!st || !b) continue
-      if (b.style.opacity !== st[0]) b.style.opacity = st[0]
-      if (b.style.transform !== st[1]) b.style.transform = st[1]
-    }
-    if (srcCap && s.cap) {
-      s.cap.className = srcCap.className
-      s.cap.style.transform = srcCap.style.transform
-      s.cap.style.setProperty('--vol', srcCap.style.getPropertyValue('--vol'))
-    }
-    for (let i = 0; i < 2; i++) {
-      const a = srcLines[i]
-      const b = s.lines[i]
-      if (a && b) {
-        for (const k of ['x1', 'y1', 'x2', 'y2']) b.setAttribute(k, a.getAttribute(k))
-      }
-      const da = srcDocks[i]
-      const db = s.docks[i]
-      if (da && db) {
-        // 胶囊仓是 SVG <g>，className 只读，必须走 setAttribute
-        db.setAttribute('class', da.getAttribute('class') || '')
-        db.style.opacity = da.style.opacity
-        const ia = da.querySelector('.swing-dock-inner')
-        const ib = db.querySelector('.swing-dock-inner')
-        if (ia && ib) ib.setAttribute('transform', ia.getAttribute('transform') || '')
-        const pa = da.querySelectorAll('path')
-        const pb = db.querySelectorAll('path')
-        for (let k = 0; k < pa.length; k++) pb[k]?.setAttribute('d', pa[k].getAttribute('d'))
-      }
-    }
-    for (let i = 0; i < strokePaths.length; i++) {
-      const b = s.paths[i]
-      if (!b) continue
-      b.style.strokeDasharray = strokePaths[i].el.style.strokeDasharray
-      b.style.strokeDashoffset = strokePaths[i].el.style.strokeDashoffset
-      b.style.fillOpacity = strokePaths[i].el.style.fillOpacity
+    prev.dash = dash
+    prev.offset = offset
+    prev.fill = fill
+  }
+}
+
+function syncShardContent() {
+  if (!shardEls.length) return
+  // 先读完两个入场动画，再把本帧变化的值写入所有碎片。
+  for (const fade of srcFades) {
+    if (fade.done) continue
+    const cs = getComputedStyle(fade.el)
+    fade.opacity = cs.opacity
+    fade.transform = cs.transform
+    // 只有首次进入视口才会启动，forwards 结束后保持末帧。重建时重新采样。
+    if (fade.opacity === '1' && fade.el.classList.contains('is-visible')) {
+      fade.done = fade.el.getAnimations?.().every(a => a.effect?.getComputedTiming().progress === 1)
     }
   }
+  for (let i = 0; i < srcFades.length; i++) {
+    const fade = srcFades[i]
+    if (fade.opacity !== fade.prevOpacity) {
+      for (const s of shardEls) s.fades[i].style.opacity = fade.opacity
+      fade.prevOpacity = fade.opacity
+    }
+    if (fade.transform !== fade.prevTransform) {
+      for (const s of shardEls) s.fades[i].style.transform = fade.transform
+      fade.prevTransform = fade.transform
+    }
+  }
+  if (swingDirty) {
+    syncShardSwing()
+    swingDirty = false
+  }
+  syncShardStrokes()
+}
+
+const lineAttrs = ['x1', 'y1', 'x2', 'y2']
+function syncSwingSide(i, line, dock) {
+  // 碎片全部从同一卡片克隆，且只在这里同步，比较第一份即可。
+  const first = shardEls[0]
+  for (const attr of lineAttrs) {
+    const value = line.getAttribute(attr)
+    if (first.lines[i].getAttribute(attr) !== value) {
+      for (const s of shardEls) s.lines[i].setAttribute(attr, value)
+    }
+  }
+  const seated = dock.classList.contains('is-seated')
+  if (first.docks[i].classList.contains('is-seated') !== seated) {
+    for (const s of shardEls) s.docks[i].classList.toggle('is-seated', seated)
+  }
+  const opacity = dock.style.opacity
+  if (first.docks[i].style.opacity !== opacity) {
+    for (const s of shardEls) s.docks[i].style.opacity = opacity
+  }
+}
+
+function syncShardSwing() {
+  const first = shardEls[0]
+  const host = swingHost.value.className
+  const avatar = avatarElement.value.className
+  const cap = capsuleRef.value
+  const transform = cap.style.transform
+  const volume = cap.style.getPropertyValue('--vol')
+  if (first.host.className !== host) {
+    for (const s of shardEls) s.host.className = host
+  }
+  if (first.avatar.className !== avatar) {
+    for (const s of shardEls) s.avatar.className = avatar
+  }
+  if (first.cap.className !== cap.className) {
+    for (const s of shardEls) s.cap.className = cap.className
+  }
+  if (first.cap.style.transform !== transform) {
+    for (const s of shardEls) s.cap.style.transform = transform
+  }
+  if (first.cap.style.getPropertyValue('--vol') !== volume) {
+    for (const s of shardEls) s.cap.style.setProperty('--vol', volume)
+  }
+  syncSwingSide(0, lineLRef.value, dockLRef.value)
+  syncSwingSide(1, lineRRef.value, dockRRef.value)
+}
+
+// 高光只属于裂缝 SVG，直接更新其透明度，避免继承变量触及整棵卡片克隆树。
+function setEdgeOpacity(value) {
+  const opacity = value.toFixed(3)
+  if (opacity === edgeOpacity) return
+  for (const shard of shardEls) shard.edges.style.opacity = opacity
+  edgeOpacity = opacity
 }
 
 function applyShatter(p) {
@@ -523,14 +599,15 @@ function applyShatter(p) {
   const show = op > 0 // p=1：碎片必须完全消失
 
   layer.style.visibility = show ? 'visible' : 'hidden'
+  layer.style.contentVisibility = show ? '' : 'hidden'
   if (!show) return
 
   // 断面高光随裂缝张开渐显（p=0 时不画，避免完整卡片上凭空出现线条）
-  layer.style.setProperty('--edge', smoothstep(clamp01(p / 0.12)).toFixed(3))
+  setEdgeOpacity(smoothstep(clamp01(p / 0.12)))
+  const drift = p * p
   shardEls.forEach((s, i) => {
     const geo = shatterGeos[i]
     // 先沿裂缝分开，再向外、向镜头飞出，底板始终留在原处。
-    const drift = p * p
     const x = geo.dx * (sep + 3.6 * drift)
     const y = geo.dy * (sep + 2.8 * drift)
     const z = (i % 2 ? 110 : 190) * drift
@@ -577,6 +654,7 @@ function applyFlyIn(q) {
   const layer = shatterRef.value
   const ghost = ghostRef.value
   if (!layer || !ghost || !shatterGeos.length) return
+  layer.style.contentVisibility = ''
   layer.style.visibility = 'visible'
   ghost.style.visibility = 'visible'
 
@@ -587,7 +665,7 @@ function applyFlyIn(q) {
   const appears = smoothstep(clamp01(q / 0.22))
   const edge = smoothstep(clamp01((1 - q) / 0.45))
   ghost.style.opacity = smoothstep(clamp01((q - 0.35) / 0.65)).toFixed(3)
-  layer.style.setProperty('--edge', edge.toFixed(3))
+  setEdgeOpacity(edge)
 
   shardEls.forEach((s, i) => {
     const geo = shatterGeos[i]
@@ -609,6 +687,8 @@ function startHeroFlyIn() {
   if (!shardEls.length) return
   shatterP = 0
   flyActive = true
+  queueShardSync()
+  syncWavePlayback()
   flyStartT = performance.now()
   beginHeroIntroLock()
   applyFlyIn(0)
@@ -618,7 +698,7 @@ function startHeroFlyIn() {
 
 function finishHeroFlyIn() {
   flyActive = false
-  shatterRef.value?.style.removeProperty('--edge')
+  setEdgeOpacity(0)
   const ghost = ghostRef.value
   if (ghost) ghost.style.opacity = ''
   applyShatter(0)
@@ -662,8 +742,9 @@ function startCalligraphyFlight(t0) {
     dedupeIds(clone, `fly${i}`)
     clone.style.cssText = `position:absolute;left:0;top:0;width:${rect.width}px;height:${rect.height}px;transform-origin:center center;will-change:transform;`
     overlay.appendChild(clone)
-    const paths = [...clone.querySelectorAll('path')].map((el) => {
-      const len = el.getTotalLength()
+    const sourcePaths = strokePaths.filter(p => p.el.ownerSVGElement === spec.src)
+    const paths = [...clone.querySelectorAll('path')].map((el, index) => {
+      const len = sourcePaths[index].len
       el.style.strokeDasharray = `${len}`
       el.style.strokeDashoffset = `${len}`
       el.style.fillOpacity = '0'
@@ -712,7 +793,9 @@ function updateCalligraphyFlight(now) {
   // elapsed 到达 totalMs 时 u 严格为 1，与真实 svg 重合后交接
   const u = easeInOutCubic(clamp01(elapsed / totalMs))
 
-  for (const it of fl.items) {
+  // 先批量读取两个字的位置，再写入描边和变换，避免读写交错。
+  const rects = u > 0 ? fl.items.map(it => it.src.getBoundingClientRect()) : []
+  for (const [i, it] of fl.items.entries()) {
     for (const p of it.paths) {
       p.el.style.strokeDashoffset = `${p.len * (1 - drawP)}`
       p.el.style.fillOpacity = `${fillP}`
@@ -721,7 +804,7 @@ function updateCalligraphyFlight(now) {
     let cy = it.sy
     if (u > 0) {
       // 终点每帧重测：卡片标题入场/布局变化期间真实字位会移动，归位必须与真实 svg 重合
-      const r = it.src.getBoundingClientRect()
+      const r = rects[i]
       const tx = r.left + r.width / 2
       const ty = r.top + r.height / 2
       cx += (tx - cx) * u
@@ -752,26 +835,39 @@ function finishCalligraphyFlight() {
 }
 // ---------- 开场书法轨迹飞行结束 ----------
 
-function shatterLoop() {
-  // 先排下一帧再渲染：单帧出错也不会让循环死掉（卡片再也回不来）
+// 静止或完全退场的卡片不申请帧。书法、摆锤与 DOM 状态变化共用一次同步。
+function queueShardSync() {
+  if (isMobile || shatterRafId || !motion.matches || shatterP === 1 || scrollFlight) return
   shatterRafId = requestAnimationFrame(shatterLoop)
-  const now = performance.now()
+}
+
+function shatterLoop() {
+  shatterRafId = 0
+  if (!motion.matches || shatterP === 1 || scrollFlight) return
   if (flyActive) {
-    const q = clamp01((now - flyStartT) / (FLY_DURATION * 1000))
+    const q = clamp01((performance.now() - flyStartT) / (FLY_DURATION * 1000))
     if (q >= 1) finishHeroFlyIn()
     else {
-      syncShatterRect()
       applyFlyIn(q)
+      queueShardSync()
     }
     return
   }
-  if (motion.matches && shatterP < 1) syncShardContent()
+  syncShardContent()
 }
 
 function setShatter(p) {
   if (flyActive || !motion.matches || shatterP === p) return
   if (!shatterP) syncShatterRect()
+  const wasHidden = shatterP === 1
   shatterP = p
+  if (wasHidden || p === 1) {
+    syncWavePlayback()
+    if (wasHidden) {
+      syncShardContent()
+      syncWaveCanvas()
+    }
+  }
   applyShatter(p)
 }
 
@@ -789,8 +885,10 @@ function replayIntro(q) {
   const w = innerWidth, h = innerHeight
   const refresh = !scrollFlight || scrollFlight.w !== w || scrollFlight.h !== h
   scrollFlight = { q, w, h }
-  syncShatterRect()
-  if (refresh) startCalligraphyFlight(0)
+  if (refresh) {
+    syncShatterRect()
+    startCalligraphyFlight(0)
+  }
   applyFlyIn(q)
   updateCalligraphyFlight(q * FLY_DURATION * 1000)
 }
@@ -802,9 +900,11 @@ function onMotionChange() {
     buildShatter()
   } else {
     if (flyActive) finishHeroFlyIn()
+    if (flight) finishCalligraphyFlight()
     cardRef.value.style.opacity = ''
     shatterRef.value.style.visibility = 'hidden'
   }
+  syncWavePlayback()
 }
 // ---------- 卡片碎裂结束 ----------
 let audioContext = null
@@ -821,6 +921,7 @@ const isDark = ref(false)
 
 let fadeObserver = null
 let themeObserver = null
+let heroVisible = true
 
 const checkTheme = () => {
   const wasDark = isDark.value
@@ -840,9 +941,6 @@ onMounted(() => {
   shatterClockT = performance.now()
   resizeCanvas()
   window.addEventListener('resize', resizeCanvas)
-  // resizeCanvas 已按头像尺寸初始化几何，启动摆锤物理循环
-  lastSwingT = performance.now()
-  swingLoop()
 
   themeObserver = new MutationObserver(() => {
     checkTheme()
@@ -871,19 +969,20 @@ onMounted(() => {
   }
   calligraphyLoop()
 
-  // 碎片循环最后注册：每帧在书法与摆锤渲染后再同步克隆体，避免慢一帧
-  shatterRafId = requestAnimationFrame(shatterLoop)
-  
   const observer = new IntersectionObserver((entries, obs) => {
     entries.forEach(entry => {
-      if (entry.isIntersecting) {
+      if (entry.target === heroRef.value) {
+        heroVisible = entry.isIntersecting
+        syncWavePlayback()
+      } else if (entry.isIntersecting) {
         entry.target.classList.add('is-visible')
         obs.unobserve(entry.target)
       }
     })
   }, { threshold: 0.12 })
 
-  document.querySelectorAll('.fade-in-up').forEach(el => observer.observe(el))
+  cardRef.value.querySelectorAll('.fade-in-up').forEach(el => observer.observe(el))
+  observer.observe(heroRef.value)
   fadeObserver = observer
 })
 
@@ -920,6 +1019,11 @@ watch(swingLatched, (v) => {
   if (v === 1) glassBlurred.value = true
   else if (v === -1) glassBlurred.value = false
 })
+function queueSwingSync() {
+  swingDirty = true
+  queueShardSync()
+}
+watch([swingLatched, swingDragging, isPlaying, glassBlurred], queueSwingSync, { flush: 'post' })
 
 const SWING = {
   xOff: 0.85, // 松手超过 85% 行程判定为「拖入底座」→ 关闭
@@ -959,6 +1063,7 @@ function setLine(el, x1, y1, x2, y2) {
 function renderSwing() {
   const cap = capsuleRef.value
   if (!cap) return
+  queueSwingSync()
   // 接近胶囊仓时倾角逐臂归零（仓是竖直的，入座前竖直对齐）；
   // 中段则朝圆心微倾（被两条弹弓线拽着的感觉）
   const prox = Math.abs(posX) / swingXMax
@@ -999,7 +1104,12 @@ function updateSwingGeometry() {
   swingXMax = swingR
   setDock(dockLRef.value, -swingR)
   setDock(dockRRef.value, swingR)
+  for (const shard of shardEls) {
+    setDock(shard.docks[0], -swingR)
+    setDock(shard.docks[1], swingR)
+  }
   renderSwing()
+  startSwing()
 }
 
 function setDock(el, cx) {
@@ -1007,12 +1117,22 @@ function setDock(el, cx) {
   el.querySelector('.swing-dock-inner')?.setAttribute('transform', `translate(${cx.toFixed(1)} 0)`)
 }
 
+function startSwing() {
+  if (swingRafId || swingDragging.value) return
+  lastSwingT = performance.now()
+  swingRafId = requestAnimationFrame(swingLoop)
+}
+
 function swingLoop() {
+  swingRafId = 0
   const now = performance.now()
   const dt = Math.min(Math.max((now - lastSwingT) / 1000, 0.001), 0.033)
   lastSwingT = now
   if (!swingDragging.value && capsuleRef.value) {
-    if (swingLatched.value !== 0) {
+    if (!motion.matches) {
+      posX = swingLatched.value * swingXMax
+      velX = 0
+    } else if (swingLatched.value !== 0) {
       // 弹簧吸到锁定边缘，带一点回摆稳住（不许越过滑轨边界）
       const target = swingLatched.value * swingXMax
       velX += (-SWING.w0 * SWING.w0 * (posX - target) - SWING.damp * velX) * dt
@@ -1042,8 +1162,11 @@ function swingLoop() {
     }
     applyVolume()
     renderSwing()
+    // 到达静止点即休眠，改变头像尺寸或松手后再唤醒。
+    if (velX !== 0 || posX !== swingLatched.value * swingXMax) {
+      swingRafId = requestAnimationFrame(swingLoop)
+    }
   }
-  swingRafId = requestAnimationFrame(swingLoop)
 }
 
 function xFromPointer(e) {
@@ -1142,6 +1265,7 @@ function onCapsulePointerUp() {
     swingLatched.value = 0
     if (!isPlaying.value) void ensurePlaying()
   }
+  startSwing()
 }
 // ---------- 音量摆锤结束 ----------
 
@@ -1151,7 +1275,7 @@ const initAudio = async () => {
     analyser = audioContext.createAnalyser()
     analyser.fftSize = 256
     
-    audioElement = new Audio(backgroundMusic)
+    audioElement = new Audio(musicSource)
     audioElement.loop = true
     audioElement.crossOrigin = 'anonymous'
     
@@ -1161,8 +1285,6 @@ const initAudio = async () => {
     
     const bufferLength = analyser.frequencyBinCount
     dataArray = new Uint8Array(bufferLength)
-    
-    startWaveAnimation()
   } catch (error) {
     console.error('音频初始化失败:', error)
   }
@@ -1176,10 +1298,7 @@ const playAudio = async () => {
   if (audioElement) {
     await audioElement.play()
     isPlaying.value = true
-    // 暂停后循环已被停掉，恢复播放时重新启动声波动画
-    if (animationId === null) {
-      startWaveAnimation()
-    }
+    syncWavePlayback()
   }
 }
 
@@ -1188,8 +1307,15 @@ const pauseAudio = () => {
     audioElement.pause()
     isPlaying.value = false
   }
-  // 停止声波绘制循环，避免后台持续占用 CPU
-  if (animationId !== null) {
+  syncWavePlayback()
+  syncWaveCanvas()
+}
+
+// 首屏退场只暂停频谱绘制，音量与播放位置不受滚动影响。
+function syncWavePlayback() {
+  if (isPlaying.value && (isMobile || (motion.matches ? shatterP < 1 : heroVisible))) {
+    if (animationId === null) startWaveAnimation()
+  } else if (animationId !== null) {
     cancelAnimationFrame(animationId)
     animationId = null
   }
@@ -1200,11 +1326,12 @@ const startWaveAnimation = () => {
   if (!canvas) return
   
   const ctx = canvas.getContext('2d')
-  let time = 0
-  
-  const animate = () => {
+  let last = 0
+  const animate = (now) => {
     animationId = requestAnimationFrame(animate)
-    time += 0.02
+    if (now - last < 1000 / 60 - 0.5) return
+    last = now
+    const time = now * 0.0012
     
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     
@@ -1271,7 +1398,6 @@ const startWaveAnimation = () => {
       ctx.stroke()
       
       for (let i = 0; i < 8; i++) {
-        const ringAngle = (i / 8) * Math.PI * 2 + time * 0.5
         const ringRadius = radius + 30 + Math.sin(time + i) * 10
         const opacity = (Math.sin(time * 1.5 + i) + 1) / 2 * 0.15
         
@@ -1284,9 +1410,10 @@ const startWaveAnimation = () => {
         ctx.stroke()
       }
     }
+    syncWaveCanvas()
   }
   
-  animate()
+  animate(performance.now())
 }
 
 const resizeCanvas = () => {
@@ -2414,14 +2541,14 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-/* 断面高光：只描裂缝边（不含卡片外缘），跟着碎片一起动；强度由 --edge 控制 */
+/* 断面高光只描裂缝边，跟着碎片一起动 */
 .hero-card-slot :deep(.shard-edges) {
   position: absolute;
   left: 0;
   top: 0;
   overflow: visible;
   pointer-events: none;
-  opacity: var(--edge, 0);
+  opacity: 0;
 }
 
 .hero-card-slot :deep(.edge-glow) {

@@ -61,13 +61,13 @@
       >
         <div class="mount">
           <div class="strip strip-left">
-            <img src="@/assets/images/承因果.png" alt="承因果" draggable="false" />
+            <img :src="pictures.karma" alt="承因果" draggable="false" />
           </div>
           <div class="seal" aria-hidden="true">
-            <img src="@/assets/images/受命于天.png" alt="受命于天" draggable="false" />
+            <img :src="pictures.destiny" alt="受命于天" draggable="false" />
           </div>
           <div class="strip strip-right">
-            <img src="@/assets/images/顺天命.png" alt="顺天命" draggable="false" />
+            <img :src="pictures.nature" alt="顺天命" draggable="false" />
           </div>
         </div>
       </div>
@@ -80,6 +80,7 @@
 </template>
 
 <script setup>
+import { pictures } from '@/utils/siteMedia'
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import gsap from 'gsap'
 import { MotionPathPlugin } from 'gsap/MotionPathPlugin'
@@ -639,31 +640,60 @@ const scene = ref(null)
 const deck = ref(null)
 const topCard = ref(null)
 
+// 桌面牌阵固定在视口，翻转只改变子元素的 transform。布局变动后再读取未变形的尺寸。
+let dealCenter = null
+let lastTurn, lastTilt, lastGlitch
+const cardPoses = slots.map(() => ({ card: null, t: -1, reveal: -1 }))
+function resetDealLayout() {
+  dealCenter = null
+  lastTurn = lastTilt = undefined
+}
+
 function poseCards(turn, tilt, progress) {
-  const lead = topCard.value
-  const rect = deck.value.getBoundingClientRect()
-  const dx = (document.documentElement.clientWidth - lead.offsetWidth) / 2 - rect.left
-  const dy = (window.innerHeight - lead.offsetHeight) / 2 - rect.top
-  // 翻面绕牌心，倾倒绕左下角。落点与静止时的 transform 完全一致。
-  const offset = `translate(${dx * (1 - tilt)}px, ${dy * (1 - tilt) - 18 * Math.sin(Math.PI * tilt)}px)`
-  const flip = `translate(50%, -50%) perspective(1200px) rotateY(${turn - 180}deg) translate(-50%, 50%)`
-  lead.style.setProperty('--deal', `${offset} ${pose(slots[4].map(v => v * tilt))} ${flip}`)
+  if (turn !== lastTurn || tilt !== lastTilt) {
+    const lead = topCard.value
+    if (!dealCenter) {
+      const rect = deck.value.getBoundingClientRect()
+      dealCenter = {
+        dx: (document.documentElement.clientWidth - lead.offsetWidth) / 2 - rect.left,
+        dy: (window.innerHeight - lead.offsetHeight) / 2 - rect.top
+      }
+    }
+    const { dx, dy } = dealCenter
+    // 翻面绕牌心，倾倒绕左下角。落点与静止时的 transform 完全一致。
+    const offset = `translate(${dx * (1 - tilt)}px, ${dy * (1 - tilt) - 18 * Math.sin(Math.PI * tilt)}px)`
+    const flip = `translate(50%, -50%) perspective(1200px) rotateY(${turn - 180}deg) translate(-50%, 50%)`
+    lead.style.setProperty('--deal', `${offset} ${pose(slots[4].map(v => v * tilt))} ${flip}`)
+    lastTurn = turn
+    lastTilt = tilt
+  }
 
   const top = slots[4]
+  const reveal = clamp(progress * 9, 0, 1)
   for (const card of pokerEles.value) {
     const index = card.nums
+    // 换牌时同一个槽位会对应不同 DOM 节点。
+    const state = cardPoses[index]
+    if (state.card !== card || state.reveal !== reveal) {
+      card.style.setProperty('--reveal', String(reveal))
+      state.reveal = reveal
+    }
     // 第五张是换牌时才出现的底牌，始终藏在主牌下面。
     const t = clamp((progress - index * 0.105) / 0.685, 0, 1)
+    if (state.card === card && state.t === t) continue
+    state.card = card
+    state.t = t
     const k = t * t * (3 - 2 * t)
     const position = slots[index].map((v, i) => top[i] + (v - top[i]) * k)
     if (index < 4) position[2] += 5 * Math.sin(Math.PI * t)
     card.style.setProperty('--deal', pose(position))
-    card.style.setProperty('--reveal', String(clamp(progress * 9, 0, 1)))
   }
 }
 
 function dealCards(turn, tilt, progress, glitch) {
   poseCards(turn, tilt, progress)
+  if (lastGlitch === glitch) return
+  lastGlitch = glitch
   // 四层标题按滚动位置取样，不启动计时器；暂停、倒放时切片也能精确还原。
   const frame = Math.floor(glitch * 14)
   headerRefs.value.forEach((el, i) => {
@@ -677,16 +707,30 @@ function dealCards(turn, tilt, progress, glitch) {
 }
 
 // 以未变形的标题中心对齐切口。滚动倒放时也不读取正在掉落的字形位置。
-function titleCenter() {
+function titleSource() {
   const title = headerRefs.value[0]
-  return title.offsetParent.offsetTop + title.offsetTop + title.offsetHeight / 2
+  return {
+    y: title.offsetParent.offsetTop + title.offsetTop + title.offsetHeight / 2,
+    halfWidth: title.offsetWidth / 2,
+  }
 }
 
+// 切线、光晕和掉落各有自己的时间段，翻牌时不再重复写入已经落定的标题。
+let cutY, cutSweep, cutSplit, cutFall
 function cutTitle(originY, sweep, split, fall) {
   const style = scene.value.style
-  style.setProperty('--cut-y', `${originY}px`)
-  style.setProperty('--cut-x', `${(sweep - 1) * 100}%`)
-  style.setProperty('--cut-light', String(Math.sin(Math.PI * sweep)))
+  if (originY !== cutY) {
+    style.setProperty('--cut-y', `${originY}px`)
+    cutY = originY
+  }
+  if (sweep !== cutSweep) {
+    style.setProperty('--cut-x', `${(sweep - 1) * 100}%`)
+    style.setProperty('--cut-light', String(Math.sin(Math.PI * sweep)))
+    cutSweep = sweep
+  }
+  if (split === cutSplit && fall === cutFall) return
+  cutSplit = split
+  cutFall = fall
   // 原标题的两层分别保留上、下半边。先错开，再加速下落。
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? -1 : 1
@@ -695,11 +739,13 @@ function cutTitle(originY, sweep, split, fall) {
     const y = side * 15 * split + t * t * 300
     const half = headerRefs.value[i].style
     half.setProperty('--drop', `translate(${x}px, ${y}px) rotate(${side * 38 * t}deg)`)
-    half.setProperty('--fade', String(1 - t * t))
+    // 切面刚分开就开始化砂，在落进牌面前交给两股砂流。
+    const dissolve = clamp(t / 0.52, 0, 1)
+    half.setProperty('--fade', String(1 - dissolve * dissolve * (3 - 2 * dissolve)))
   }
 }
 
-defineExpose({ scene, topCard, dealCards, poseCards, cutTitle, titleCenter })
+defineExpose({ scene, topCard, dealCards, poseCards, cutTitle, titleSource, resetDealLayout })
 
 const init = () => {
   pokerEles.value = pokerRefs.value
@@ -946,7 +992,8 @@ onBeforeUnmount(() => {
 
 @keyframes about-scan-sweep {
   0% {
-    top: -10%;
+    /* 桌面标题全为绝对定位，容器高度为零，扫描条原本始终在同一位置。 */
+    top: var(--scan-start, 0px);
     opacity: 0;
   }
   12% {
@@ -956,7 +1003,7 @@ onBeforeUnmount(() => {
     opacity: 1;
   }
   100% {
-    top: 110%;
+    top: var(--scan-end, 0px);
     opacity: 0;
   }
 }
@@ -1403,6 +1450,8 @@ onBeforeUnmount(() => {
   }
 
   .header-container {
+    --scan-start: -10%;
+    --scan-end: 110%;
     margin-top: 0;
     height: 2.6rem;
     margin-bottom: 0.9rem;

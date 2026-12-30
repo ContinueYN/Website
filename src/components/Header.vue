@@ -1,5 +1,5 @@
 <template>
-  <header class="header" :class="{ scrolled: isScrolled }">
+  <header class="header">
 
     <!-- 液态玻璃 dock：初始仅一枚无背景的主题圆钮悬于顶部中心；
          指针进入后玻璃底浮现并向两侧延展出标签（左三右三夹住圆钮），
@@ -90,6 +90,7 @@ import { ref, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 
 import ThemeToggle from './ThemeToggle.vue'
+import { preloadPoem } from '@/utils/poem'
 
 const route = useRoute()
 
@@ -101,7 +102,6 @@ const emit = defineEmits(['toggle-theme'])
 
 const dockOpen = ref(false)
 const poemContent = ref('')
-const isScrolled = ref(false)
 
 // 是否支持 hover：决定交互模型（悬停展开 vs 点按展开）
 const canHover = ref(true)
@@ -117,13 +117,14 @@ const lensStyle = computed(() => ({
   transform: `translate3d(${lens.value.x}px, ${lens.value.y}px, 0)`,
 }))
 let lensRaf = 0
+let spyFrame = 0
 let spyLockUntil = 0
 const NAV_IDS = ['home', 'about', 'skills', 'projects', 'contact']
 
 // 量取当前标签相对导航条的位置；标签在展开动画中会移动/变宽，因此可重复调用
 const updateLens = () => {
   const bar = dockBarEl.value
-  if (!bar) return
+  if (!bar || !dockOpen.value) return
   const link = bar.querySelector(`.dock-link[data-nav="${activeNav.value}"]`)
   if (!link) {
     if (lens.value.ready) lens.value.ready = false
@@ -131,7 +132,7 @@ const updateLens = () => {
   }
   const br = bar.getBoundingClientRect()
   const r = link.getBoundingClientRect()
-  if (!dockOpen.value || r.width < 4) {
+  if (r.width < 4) {
     if (lens.value.ready) lens.value.ready = false
     return
   }
@@ -235,53 +236,35 @@ const onDocPointerDown = (e) => {
   }
 }
 
-// 加载诗词
-const loadPoem = () => {
-  if (window.jinrishici) {
-    window.jinrishici.load(result => {
-      poemContent.value = result.data.content
-    })
-  }
-}
-
-// 动态加载诗词SDK
-const loadPoemSDK = () => {
-  // 防止组件重复挂载时重复注入脚本
-  if (window.jinrishici || document.querySelector('script[data-poem-sdk]')) {
-    loadPoem()
-    return
-  }
-
-  const script = document.createElement('script')
-  script.src = 'https://sdk.jinrishici.com/v2/browser/jinrishici.js'
-  script.charset = 'utf-8'
-  script.dataset.poemSdk = ''
-  script.onload = () => {
-    loadPoem()
-  }
-  script.onerror = () => {
-    // 加载失败时保持默认文案，不阻塞导航栏
-  }
-  document.head.appendChild(script)
-}
-
+// 收起时只剩主题圆钮和进度环，没必要逐帧读取五个区块的位置。
 const onScroll = () => {
-  isScrolled.value = window.scrollY > 10
-
-  detectActiveFromScroll()
+  if (!dockOpen.value || spyFrame) return
+  spyFrame = requestAnimationFrame(() => {
+    spyFrame = 0
+    detectActiveFromScroll()
+  })
+}
+const onScrollEnd = () => {
+  spyLockUntil = 0
+  onScroll()
 }
 
 const onResize = () => {
   if (dockOpen.value) {
-    updateLens()
+    detectActiveFromScroll()
     animateLens(300)
   }
 }
 
 watch(dockOpen, (open) => {
   if (open) {
+    detectActiveFromScroll()
     animateLens(900)
+    window.addEventListener('scroll', onScroll, { passive: true })
   } else {
+    window.removeEventListener('scroll', onScroll)
+    cancelAnimationFrame(spyFrame)
+    spyFrame = 0
     cancelAnimationFrame(lensRaf)
     lens.value = { ...lens.value, ready: false }
   }
@@ -297,20 +280,21 @@ watch(
 )
 
 onMounted(() => {
-  loadPoemSDK()
+  void preloadPoem().then(line => { poemContent.value = line })
 
   canHover.value = window.matchMedia('(hover: hover)').matches
   dockEl = document.querySelector('.nav-dock')
 
-  window.addEventListener('scroll', onScroll, { passive: true })
+  document.addEventListener('scrollend', onScrollEnd)
   window.addEventListener('resize', onResize)
   document.addEventListener('pointerdown', onDocPointerDown)
-  onScroll()
 })
 
 onBeforeUnmount(() => {
+  cancelAnimationFrame(spyFrame)
   cancelAnimationFrame(lensRaf)
   window.removeEventListener('scroll', onScroll)
+  document.removeEventListener('scrollend', onScrollEnd)
   window.removeEventListener('resize', onResize)
   document.removeEventListener('pointerdown', onDocPointerDown)
 })

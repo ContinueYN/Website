@@ -50,6 +50,128 @@ export interface Front {
   alpha: number
 }
 
+// 同一次震荡里只有波前和强度变化。缓存每个像素的距离及径向单位向量，
+// 用双精度保存中间结果，只在写入最终的 RG 通道时量化。
+export class DisplacementField {
+  private readonly radial: Float64Array
+  private waves = new Float64Array(8 * 3)
+  private terms = new Float64Array(4)
+  private far = 0
+  private cx = NaN
+  private cy = NaN
+  private width = 0
+  private height = 0
+
+  constructor(readonly image: ImageData, private readonly pad: number) {
+    this.radial = new Float64Array(image.width * image.height * 3)
+    for (let i = 0; i < image.data.length; i += 4) {
+      image.data[i + 2] = 128
+      image.data[i + 3] = 255
+    }
+  }
+
+  private measure(w: number, h: number, cx: number, cy: number) {
+    this.width = w
+    this.height = h
+    this.cx = cx
+    this.cy = cy
+    this.far = Math.max(Math.hypot(cx, cy), Math.hypot(w - cx, cy),
+      Math.hypot(cx, h - cy), Math.hypot(w - cx, h - cy))
+    const { width, height } = this.image
+    let index = 0
+    for (let j = 0; j < height; j++) {
+      const dy = -this.pad + (j / (height - 1)) * (h + 2 * this.pad) - cy
+      for (let i = 0; i < width; i++) {
+        const dx = -this.pad + (i / (width - 1)) * (w + 2 * this.pad) - cx
+        const d = Math.hypot(dx, dy) || 1
+        this.radial[index++] = d
+        this.radial[index++] = dx / d
+        this.radial[index++] = dy / d
+      }
+    }
+  }
+
+  update(w: number, h: number, cx: number, cy: number, charge: number, fronts: readonly Front[]) {
+    if (w !== this.width || h !== this.height || cx !== this.cx || cy !== this.cy) {
+      this.measure(w, h, cx, cy)
+    }
+    // 每圈的半径、振幅和高斯分母只算一次。蓄力的振幅为负，顺序与引爆前一致。
+    const size = (fronts.length + 4) * 3
+    if (this.waves.length < size) this.waves = new Float64Array(size)
+    const { waves, radial } = this
+    let end = 0
+    if (charge > 0) {
+      for (let k = 0; k < 4; k++) {
+        waves[end++] = this.far * 0.95 * (1 - charge * charge) * (1 - k * 0.2) + 6
+        waves[end++] = -(0.4 + 0.5 * charge) * (1 - k * 0.18)
+        waves[end++] = 2 * 48 * 48
+      }
+    }
+    for (const f of fronts) {
+      if (f.r <= 0) continue
+      const s = f.width * 0.45
+      waves[end++] = f.r
+      waves[end++] = Math.pow(Math.max(0, 1 - f.r / f.max), 1.15) * f.alpha
+      waves[end++] = 2 * s * s
+    }
+
+    // 只排除所有波叠加后两个通道必定量化为 128 的区域。
+    // 区间外 |m| ≤ 总振幅 × exp(-limit) ≤ 1/512，乘 127 仍远小于半个色阶。
+    const px = this.image.data
+    let radiusMin = Infinity
+    let radiusMax = -Infinity
+    let amplitude = 0
+    let maxDenominator = 0
+    for (let j = 0; j < end; j += 3) {
+      radiusMin = Math.min(radiusMin, waves[j]!)
+      radiusMax = Math.max(radiusMax, waves[j]!)
+      amplitude += Math.abs(waves[j + 1]!)
+      maxDenominator = Math.max(maxDenominator, waves[j + 2]!)
+    }
+    const limit = Math.log(512 * Math.max(1, amplitude))
+    const canCull =
+      px instanceof Uint8ClampedArray && this.image.width > 1 && this.image.height > 1 &&
+      Number.isFinite(this.far)
+    // 向外多留 1 CSS 像素，避开浮点边界和零宽波前。
+    const margin = canCull ? Math.sqrt(maxDenominator * limit) + 1 : Infinity
+    const near = radiusMin - margin
+    const far = radiusMax + margin
+
+    // 蓄力结束和发送回调可能各自触发一组同样的波。复用指数项，按原顺序累加。
+    let uniqueEnd = end
+    if (end >= 6 && end % 6 === 0) {
+      uniqueEnd = end / 2
+      for (let j = 0; j < uniqueEnd; j++) {
+        if (waves[j] !== waves[j + uniqueEnd]) {
+          uniqueEnd = end
+          break
+        }
+      }
+    }
+    if (this.terms.length * 3 < uniqueEnd) this.terms = new Float64Array(uniqueEnd / 3)
+    const terms = this.terms
+    const repeatCount = uniqueEnd === end ? 0 : uniqueEnd / 3
+
+    for (let i = 0, k = 0; i < radial.length; i += 3, k += 4) {
+      const d = radial[i]!
+      if (d < near || d > far) {
+        px[k] = px[k + 1] = 128
+        continue
+      }
+      let m = 0
+      for (let j = 0, n = 0; j < uniqueEnd; j += 3, n++) {
+        const gap = d - waves[j]!
+        const value = waves[j + 1]! * Math.exp(-(gap * gap) / waves[j + 2]!)
+        terms[n] = value
+        m += value
+      }
+      for (let j = 0; j < repeatCount; j++) m += terms[j]!
+      px[k] = 128 + 127 * Math.max(-1, Math.min(1, radial[i + 1]! * m))
+      px[k + 1] = 128 + 127 * Math.max(-1, Math.min(1, radial[i + 2]! * m))
+    }
+  }
+}
+
 const FLASH_TIME = 0.32 // 震源闪光持续多久（秒）
 
 export class Shockwave {

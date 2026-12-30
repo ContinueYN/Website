@@ -34,19 +34,9 @@
 // Shared GLSL helpers (hash, value noise, fbm, colour).
 const COMMON = /* glsl */`
 #define PI 3.14159265359
-#define TAU 6.28318530718
-float hash11(float p){ p = fract(p*.1031); p *= p+33.33; p *= p+p; return fract(p); }
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*.1031); p3 += dot(p3, p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
-vec2 hash22(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); p3 += dot(p3, p3.yzx+33.33); return fract((p3.xx+p3.yz)*p3.zy); }
-float hash13(vec3 p3){ p3 = fract(p3*.1031); p3 += dot(p3, p3.zyx+31.32); return fract((p3.x+p3.y)*p3.z); }
-vec3 hash33(vec3 p3){ p3 = fract(p3*vec3(.1031,.1030,.0973)); p3 += dot(p3, p3.yxz+33.33); return fract((p3.xxy+p3.yxx)*p3.zyx); }
 float vnoise2(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
   return mix(mix(hash12(i),hash12(i+vec2(1,0)),u.x), mix(hash12(i+vec2(0,1)),hash12(i+vec2(1,1)),u.x), u.y); }
-float vnoise3(vec3 p){ vec3 i=floor(p), f=fract(p); vec3 u=f*f*(3.-2.*f);
-  return mix(mix(mix(hash13(i),hash13(i+vec3(1,0,0)),u.x), mix(hash13(i+vec3(0,1,0)),hash13(i+vec3(1,1,0)),u.x),u.y),
-             mix(mix(hash13(i+vec3(0,0,1)),hash13(i+vec3(1,0,1)),u.x), mix(hash13(i+vec3(0,1,1)),hash13(i+vec3(1,1,1)),u.x),u.y), u.z); }
-float fbm2(vec2 p){ float a=.5, s=0.; for(int i=0;i<5;i++){ s+=a*vnoise2(p); p=mat2(1.6,1.2,-1.2,1.6)*p; a*=.5; } return s; }
-float fbm3(vec3 p){ float a=.5, s=0.; for(int i=0;i<5;i++){ s+=a*vnoise3(p); p=p*2.03+vec3(1.7,9.2,3.1); a*=.5; } return s; }
 // Approximate blackbody colour (linear RGB, normalised) for temperature in Kelvin, 1000..40000.
 vec3 blackbody(float T){
   T = clamp(T, 1000., 40000.) / 100.;
@@ -58,120 +48,9 @@ vec3 blackbody(float T){
 }
 `;
 
-// src/shaders/sky.js
-// Background sky seen by rays that escape to infinity. dir is a unit vector (world space, y up).
-// Rich, seamless deep-space sky: layered stars, a tilted Milky Way band and faint emission nebulae.
-const SKY = /* glsl */`
-uniform float uStarDensity;   // 0..2, default 1
-uniform float uNebula;        // 0..2, default 1
-
-float skyPixAngle(){ return 2.0 * tan(0.5 * uFov) / uRes.y; }
-
-// Stellar colour: mostly yellow-white, with a few red and blue stars.
-float starTemp(float u){
-  float T = 5000.0 + 3200.0 * u;
-  T += (u > 0.88) ? (u - 0.88) / 0.12 * 4000.0 : 0.0;
-  T -= (u < 0.14) ? (0.14 - u) / 0.14 * 2400.0 : 0.0;
-  return T;
-}
-
-// One candidate per lattice corner of the containing 3D cell. Stars are jittered
-// inside their cell so the gaussian fits without clipping -> seamless, no grid seam.
-vec3 starsLattice(vec3 d, float sc, float prob, float corePx, float haloPx, float haloW,
-                  float gain, float seed, float bandD){
-  float pix = skyPixAngle();
-  float sigC = sc * corePx * pix;
-  float sigH = sc * haloPx * pix;
-  vec3 p = d * sc;
-  vec3 base = floor(p);
-  vec3 f = p - base;
-  float dens = clamp(prob * (0.55 + 1.9 * bandD) * uStarDensity, 0.0, 0.85);
-  vec3 col = vec3(0.0);
-  for(int i=0;i<2;i++) for(int j=0;j<2;j++) for(int k=0;k<2;k++){
-    vec3 id = base + vec3(float(i), float(j), float(k));
-    vec3 h = hash33(id + vec3(seed));
-    if(h.x >= dens) continue;
-    vec3 h2 = hash33(id + vec3(seed + 31.7, seed + 67.1, seed + 11.3));
-    vec3 off = (h2 - 0.5) * 0.44;
-    vec3 dd = f - vec3(float(i), float(j), float(k)) - off;
-    float r2 = dot(dd, dd);
-    float b = gain * (0.10 + 1.25 * pow(h.y, 3.0));
-    float g = exp(-r2 / (2.0 * sigC * sigC)) + haloW * exp(-r2 / (2.0 * sigH * sigH));
-    col += blackbody(starTemp(h.z)) * b * g;
-  }
-  return col;
-}
-
-vec3 skyColor(vec3 d){
-  vec3 N = normalize(vec3(0.58, 0.81, 0.0));       // band pole, ~35 deg off the disk axis; band passes behind the hole for the main views
-  vec3 e1 = normalize(vec3(N.z, 0.0, -N.x));        // in-plane galactic axes
-  vec3 e2 = cross(N, e1);
-  float bN = dot(d, N);
-  float lon = atan(dot(d, e2), dot(d, e1));
-
-  float nA = (0.50 * vnoise3(d * 2.7 + vec3(4.7, 1.9, 8.1))
-           + 0.25 * vnoise3(d * 5.4 + vec3(9.4, 3.8, 16.2))
-           + 0.125 * vnoise3(d * 10.8 + vec3(18.8, 7.6, 32.4))) / 0.875;
-  float nB = fbm3(d * 6.3 + vec3(17.3, 31.1, 5.9));  // dust / filaments
-  float nC = vnoise3(d * 14.0 + vec3(3.1, 22.7, 11.3));
-
-  float lon0 = atan(-e2.z, -e1.z);                  // galactic core sits behind the hole (dir -z)
-  float core = pow(clamp(0.5 + 0.5 * cos(lon - lon0), 0.0, 1.0), 2.0);
-  float broad = exp(-pow(bN / 0.30, 2.0));
-  float ridge = exp(-pow(bN / 0.105, 2.0));
-  float clump = 0.45 + 1.1 * nA;
-
-  float rid = 1.0 - abs(2.0 * nB - 1.0);
-  float dust = smoothstep(0.50, 0.90, rid) * (0.65 + 0.35 * nC);
-  dust *= exp(-pow(bN / 0.19, 2.0));
-  float lanes = mix(1.0, 0.16, clamp(dust, 0.0, 1.0));
-
-  float bandI = broad * (0.010 + 0.010 * nA)
-              + ridge * (0.012 + 0.024 * clump * (0.45 + 0.85 * core));
-  bandI *= lanes * 1.9;
-
-  // Reference palette: the band stays blue-white through to violet,
-  // never warm — deep blue at the edges, pale blue-violet at the core.
-  vec3 cool = vec3(0.34, 0.48, 1.10);
-  vec3 warm = vec3(0.72, 0.74, 1.12);
-  float wmix = clamp(0.08 + 0.72 * core + 0.38 * (nA - 0.5) + 0.22 * nC, 0.0, 1.0);
-  vec3 bandCol = mix(cool, warm, wmix) * bandI;
-
-  // Deep-blue space itself, a touch lighter overhead, violet below.
-  vec3 col = vec3(0.003, 0.007, 0.030)
-           + vec3(0.004, 0.010, 0.034) * clamp(0.5 + 0.5 * d.y, 0.0, 1.0)
-           + vec3(0.016, 0.006, 0.034) * clamp(0.5 - 0.5 * d.y, 0.0, 1.0)
-           + bandCol;
-
-  // Emission nebulae: indigo, violet, blue; low intensity, filamentary.
-  float nf = 0.78 * nB + 0.30 * nC;
-  float fil = pow(clamp(1.0 - abs(2.0 * nf - 1.0), 0.0, 1.0), 2.0);
-  float cl = 0.40 + 0.90 * nA;
-  vec3 c1 = normalize(vec3(-0.85, -0.15, 0.50));
-  vec3 c2 = normalize(vec3(0.42, -0.30, -0.86));
-  vec3 c3 = normalize(vec3(0.15, 0.65, -0.75));
-  float m1 = smoothstep(0.38, 0.10, length(d - c1));
-  float m2 = smoothstep(0.34, 0.08, length(d - c2));
-  float m3 = smoothstep(0.32, 0.07, length(d - c3));
-  float f = 0.30 + 0.90 * fil;
-  col += uNebula * (vec3(0.10, 0.22, 0.95) * (m1 * f * cl) * 0.030
-                  + vec3(0.42, 0.20, 0.90) * (m2 * f * cl) * 0.028
-                  + vec3(0.16, 0.36, 1.00) * (m3 * f * cl) * 0.026);
-
-  // Stars, denser along the band and dimmed behind its dust lanes.
-  float bandD = 0.7 * broad + 0.9 * ridge;
-  vec3 starCol = starsLattice(d, 95.0, 0.075, 0.90, 1.8, 0.015, 0.62, 3.1, bandD)
-               + starsLattice(d, 58.0, 0.020, 1.05, 2.1, 0.04, 1.50, 17.7, bandD)
-               + starsLattice(d, 30.0, 0.0050, 1.25, 3.2, 0.12, 4.50, 41.9, bandD);
-  col += starCol * (1.0 - 0.55 * clamp(dust, 0.0, 1.0));
-
-  return col;
-}
-`;
-
 // src/shaders/disk.js
 // Thin accretion disk in the y=0 plane, emission in the disk rest frame.
-// diskLocal(r, phi, t) returns vec4(temperatureK, intensity, opacity, unused).
+// diskLocal returns vec4(temperatureK, intensity, opacity, unused).
 // The tracer applies Doppler beaming + gravitational redshift; this function only gives local structure.
 const DISK = /* glsl */`
 uniform float uDiskInner;
@@ -206,10 +85,7 @@ vec3 diskLayer(float lr, float ca, float sa, float broad, float seed){
   return vec3(dens, emis, hot);
 }
 
-vec4 diskLocal(float r, float phi, float t){
-  float x = (r - uDiskInner) / (uDiskOuter - uDiskInner);
-  if(x < 0.0 || x > 1.0) return vec4(0.0);
-
+vec4 diskLocal(float r, float x, float phi, float t){
   const float P = 5.2;
   float ph = mod(t / P, 1.0);
   float age1 = ph * P;
@@ -289,15 +165,14 @@ uniform vec3 uDiskTint2;  // secondary pastel tint (light glass mode)
 uniform float uCollapse; uniform float uHoleR;
 uniform float uGlass;     // 1 = translucent liquid-glass core with pastel vortex
 ${COMMON}
-${SKY}
 ${DISK}
 
 vec3 shadeDisk(vec3 hp, vec3 vel, float side, int crossing, out float alpha){
   float r = length(hp.xz);
-  float phi = atan(hp.z, hp.x);
-  vec4 L = diskLocal(r, phi, uTime);
-  alpha = L.z;
-  if(alpha <= 0.) return vec3(0.);
+  // Reject crossings outside the disk or fully masked below it before noise and shading.
+  alpha = 0.;
+  float x = (r - uDiskInner) / (uDiskOuter - uDiskInner);
+  if(x < 0.0 || x > 1.0) return vec3(0.);
   // No white arch under the hole. side is the signed screen distance
   // from the disk's major axis (the diagonal band): positive toward
   // the lensed arch over the top, negative below it. Below the axis,
@@ -312,8 +187,12 @@ vec3 shadeDisk(vec3 hp, vec3 vel, float side, int crossing, out float alpha){
     float below = smoothstep(0., .10, -side);
     if(crossing > 0) atten = 1. - below;
     else if(dot(hp, uCamPos) > 0.) atten = mix(1., 1. - smoothstep(3.6, 5.6, r), below);
-    if(atten <= 0.){ alpha = 0.; return vec3(0.); }
+    if(atten <= 0.) return vec3(0.);
   }
+  float phi = atan(hp.z, hp.x);
+  vec4 L = diskLocal(r, x, phi, uTime);
+  alpha = L.z;
+  if(alpha <= 0.) return vec3(0.);
   // orbital velocity (static observer frame), direction of +phi
   vec3 vdir = vec3(-hp.z, 0., hp.x) / max(r, 1e-4);
   float beta = clamp(sqrt(0.5 / max(r - 1., 0.05)), 0., 0.95);
@@ -365,11 +244,9 @@ void main(){
   float trans = 1.;
   bool captured = false;
   int crossing = 0;
-  float minR = 1e9;
   for(int i = 0; i < 1000; i++){
     if(i >= uSteps) break;
     float r2 = dot(pos, pos); float r = sqrt(r2);
-    minR = min(minR, r);
     if(r < 1.0){ captured = true; break; }
     if(r > 80. && dot(pos, vel) > 0.) break;
     float dt = clamp(0.045 * r, 0.012, 2.5);
@@ -399,10 +276,6 @@ void main(){
 // src/shaders/post.js
 // Post-processing: physically-based bloom (downsample/upsample chain) + filmic composite.
 // BASELINE shaders; renderer.js wires: DOWN (src->half), UP (additive tent upsample), COMPOSITE (scene + bloom -> screen).
-const POST_VS = /* glsl */`#version 300 es
-in vec2 aPos; out vec2 vUv;
-void main(){ vUv = aPos*.5+.5; gl_Position = vec4(aPos,0.,1.); }`;
-
 // 13-tap downsample (Jimenez 2014). uSrcTexel = 1/source size.
 const DOWN_FS = /* glsl */`#version 300 es
 precision highp float; in vec2 vUv; out vec4 o;
@@ -457,8 +330,7 @@ float luma(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 // Compact FXAA on the traced scene (colour + coverage) so the shadow
 // silhouette and disk edges stay smooth at interactive resolutions.
-vec4 fxaaScene(vec2 uv, vec2 tx){
-  vec4 cM = texture(uScene, uv);
+vec4 fxaaScene(vec2 uv, vec2 tx, vec4 cM){
   vec4 cN = texture(uScene, uv + vec2(0.0, tx.y));
   vec4 cS = texture(uScene, uv - vec2(0.0, tx.y));
   vec4 cE = texture(uScene, uv + vec2(tx.x, 0.0));
@@ -529,12 +401,12 @@ void main(){
   vec2 p = (vUv - 0.5) * res;
   float r = length(p) / max(0.5*length(res), 1.0);
   vec2 dir = p / max(length(p), 1e-4);
+  vec4 rawC = texture(uScene, vUv);
   // captured shadow pixels (raw HDR: pure black, full coverage)
   float coreMask = 0.0;
   if(uGlass > 0.5){
     // screen-space shadow disc (exact circle of radius uHoleR); bright disk
     // light crossing in front of the shadow stays on top of the glass
-    vec4 rawC = texture(uScene, vUv);
     float gC = length((vUv - 0.5) * vec2(res.x / res.y, 1.0) / max(uHoleR, 1e-4));
     float inHole = 1.0 - smoothstep(0.995, 1.03, gC);
     float frontDisk = smoothstep(0.05, 0.11, luma(rawC.rgb));
@@ -543,9 +415,11 @@ void main(){
   // 3) subtle radial chromatic aberration, sampled from the anti-aliased scene
   vec2 tx = 1.0 / vec2(textureSize(uScene, 0));
   float caAmp = CA_MAX_PX * (res.y / 1080.0) * r * r;
-  vec4 sG = fxaaScene(vUv, tx);
-  vec4 sR = fxaaScene(vUv + dir * caAmp / res, tx);
-  vec4 sB = fxaaScene(vUv - dir * caAmp / res, tx);
+  vec2 uvR = vUv + dir * caAmp / res;
+  vec2 uvB = vUv - dir * caAmp / res;
+  vec4 sG = fxaaScene(vUv, tx, rawC);
+  vec4 sR = fxaaScene(uvR, tx, texture(uScene, uvR));
+  vec4 sB = fxaaScene(uvB, tx, texture(uScene, uvB));
   vec3 c = vec3(sR.r, sG.g, sB.b);
   float sceneA = clamp(sG.a, 0.0, 1.0);
   float rawMax = max(sG.r, max(sG.g, sG.b));
@@ -580,7 +454,7 @@ void main(){
   vec2 st = vec2(6.0/res.x, 0.0);
   vec3 streak = texture(uBloom, vUv + st*4.0).rgb + texture(uBloom, vUv + st*3.0).rgb
               + texture(uBloom, vUv + st*2.0).rgb + texture(uBloom, vUv + st).rgb
-              + texture(uBloom, vUv).rgb
+              + bloomRaw
               + texture(uBloom, vUv - st).rgb + texture(uBloom, vUv - st*2.0).rgb
               + texture(uBloom, vUv - st*3.0).rgb + texture(uBloom, vUv - st*4.0).rgb;
   c = mix(c, b, s);
@@ -634,13 +508,16 @@ void main(){
     alpha = max(alpha, max(shadow, rim));
   }
 
-  // 5) natural cos^4 vignette, aspect aware
-  float aspect = res.x / res.y;
-  vec2 vq = (vUv - 0.5) * vec2(aspect, 1.0);
-  float vr = length(vq) / max(0.5*length(vec2(aspect, 1.0)), 1e-4);
-  float cv = cos(clamp(vr, 0., 1.) * PI * 0.5);
-  float vig = cv*cv; vig *= vig;
-  c *= mix(1.0, vig, clamp(uVignette, 0., 1.));
+  // Coverage is final. Premultiplied transparent pixels cannot carry grain or dither.
+  if (alpha == 0.) { o = vec4(0.); return; }
+  if (uVignette > 0.) {
+    float aspect = res.x / res.y;
+    vec2 vq = (vUv - 0.5) * vec2(aspect, 1.0);
+    float vr = length(vq) / max(0.5*length(vec2(aspect, 1.0)), 1e-4);
+    float cv = cos(clamp(vr, 0., 1.) * PI * 0.5);
+    float vig = cv*cv; vig *= vig;
+    c *= mix(1.0, vig, clamp(uVignette, 0., 1.));
+  }
 
   // 4) fine grain + 8-bit dither, masked to visible pixels so the page shows through cleanly
   float t = floor(uTime * 24.0);
@@ -679,63 +556,118 @@ function compile(gl, type, src) {
   }
   return s;
 }
-function program(gl, vs, fs) {
+function program(gl, vertex, fs) {
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+  const fragment = compile(gl, gl.FRAGMENT_SHADER, fs);
+  gl.attachShader(p, vertex); gl.attachShader(p, fragment);
   gl.bindAttribLocation(p, 0, 'aPos'); gl.linkProgram(p);
+  gl.detachShader(p, vertex); gl.detachShader(p, fragment); gl.deleteShader(fragment);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link error: ' + gl.getProgramInfoLog(p));
-  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  const u = Object.create(null); const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
   for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
-  return { p, u };
+  // Uniforms persist across useProgram calls and belong to the linked program.
+  return { p, u, last: Object.create(null) };
 }
 
 class Renderer {
   constructor(canvas, opts = {}) {
     this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: !!opts.preserveDrawingBuffer, powerPreference: 'high-performance' });
+    const gl = canvas.getContext('webgl2', { antialias: false, depth: false, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: !!opts.preserveDrawingBuffer, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 not available');
     this.gl = gl;
     this.half = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
     gl.getExtension('OES_texture_float_linear');
-    this.trace = program(gl, TRACE_VS, TRACE_FS);
-    this.down = program(gl, POST_VS, DOWN_FS);
-    this.up = program(gl, POST_VS, UP_FS);
-    this.comp = program(gl, POST_VS, COMPOSITE_FS);
+    const vertex = compile(gl, gl.VERTEX_SHADER, TRACE_VS);
+    this.trace = program(gl, vertex, TRACE_FS);
+    this.down = program(gl, vertex, DOWN_FS);
+    this.up = program(gl, vertex, UP_FS);
+    this.comp = program(gl, vertex, COMPOSITE_FS);
+    gl.deleteShader(vertex);
+    // This context belongs to the renderer. The bloom passes sample unit 0
+    // (the sampler default), while the composite keeps its two inputs bound.
+    gl.useProgram(this.comp.p);
+    gl.uniform1i(this.comp.u.uScene, 1);
+    gl.uniform1i(this.comp.u.uBloom, 2);
+    gl.blendFunc(gl.ONE, gl.ONE);
     const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     this.vao = gl.createVertexArray(); gl.bindVertexArray(this.vao);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.targets = null; this.size = [0, 0];
+    this.basis = new Array(9);
   }
-  _target(w, h) {
-    const gl = this.gl; const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, this.half ? gl.RGBA16F : gl.RGBA8, w, h, 0, gl.RGBA, this.half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  _release(target) {
+    this.gl.deleteFramebuffer(target.fb);
+    this.gl.deleteTexture(target.tex);
+  }
+  _target(w, h, previous) {
+    const gl = this.gl, format = this.half ? gl.RGBA16F : gl.RGBA8;
+    if (previous) {
+      if (previous.w === w && previous.h === h && previous.format === format) return previous;
+      this._release(previous);
+    }
+    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    return { tex, fb, w, h };
+    return { tex, fb, format, w, h, size: [w, h], texel: [1 / w, 1 / h] };
   }
   _resize(w, h, scale, bloomLevels) {
     const levels = Math.max(2, Math.min(7, bloomLevels || 6));
-    const sw = Math.max(2, Math.round(w * scale)), sh = Math.max(2, Math.round(h * scale));
     if (this.targets && this.size[0] === w && this.size[1] === h && this.scale === scale && this.bloomLevels === levels) return;
+    const sw = Math.max(2, Math.round(w * scale)), sh = Math.max(2, Math.round(h * scale));
     const gl = this.gl;
-    if (this.targets) for (const t of [this.targets.scene, ...this.targets.mips]) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
-    const mips = []; let mw = sw, mh = sh;
-    for (let i = 0; i < levels && mw > 8 && mh > 8; i++) { mw = Math.max(1, mw >> 1); mh = Math.max(1, mh >> 1); mips.push(this._target(mw, mh)); }
-    this.targets = { scene: this._target(sw, sh), mips }; this.size = [w, h]; this.scale = scale; this.bloomLevels = levels;
+    // Small resizes often leave the coarser levels at exactly the same size.
+    const mips = this.targets?.mips || [];
+    let mw = sw, mh = sh, count = 0;
+    while (count < levels && mw > 8 && mh > 8) {
+      mw >>= 1; mh >>= 1;
+      mips[count] = this._target(mw, mh, mips[count]);
+      count++;
+    }
+    while (mips.length > count) this._release(mips.pop());
+    const scene = this._target(sw, sh, this.targets?.scene);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, scene.tex);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, mips[0]?.tex || null);
+    gl.activeTexture(gl.TEXTURE0);
+    this.targets = { scene, mips }; this.size = [w, h]; this.scale = scale; this.bloomLevels = levels;
+  }
+  _bindTarget(target) {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null);
+    gl.viewport(0, 0, target ? target.w : this.canvas.width, target ? target.h : this.canvas.height);
   }
   _draw(prog, target, uniforms) {
     const gl = this.gl; gl.useProgram(prog.p);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null);
-    gl.viewport(0, 0, target ? target.w : this.canvas.width, target ? target.h : this.canvas.height);
-    let unit = 0;
-    for (const [k, v] of Object.entries(uniforms)) {
+    this._bindTarget(target);
+    const { last } = prog;
+    for (const k in uniforms) {
       const loc = prog.u[k]; if (loc == null) continue;
-      if (v && v.tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, v.tex); gl.uniform1i(loc, unit++); }
-      else if (typeof v === 'number') (k === 'uSteps' || k === 'uFirst') ? gl.uniform1i(loc, v) : gl.uniform1f(loc, v);
-      else if (v.length === 2) gl.uniform2fv(loc, v); else if (v.length === 3) gl.uniform3fv(loc, v); else if (v.length === 9) gl.uniformMatrix3fv(loc, false, v);
+      const v = uniforms[k], prev = last[k];
+      if (typeof v === 'number') {
+        if (Object.is(prev, v)) continue;
+        if (k === 'uSteps') gl.uniform1i(loc, v); else gl.uniform1f(loc, v);
+        last[k] = v;
+      } else if (v.length === 2 || v.length === 3) {
+        // Snapshot components: a caller can edit a palette array in place.
+        if (prev && Object.is(prev[0], v[0]) && Object.is(prev[1], v[1]) &&
+            (v.length === 2 || Object.is(prev[2], v[2]))) continue;
+        if (v.length === 2) gl.uniform2fv(loc, v); else gl.uniform3fv(loc, v);
+        const copy = prev || (last[k] = new Array(v.length));
+        for (let i = 0; i < v.length; i++) copy[i] = v[i];
+      } else if (v.length === 9) gl.uniformMatrix3fv(loc, false, v);
     }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  _bloomLevel(prog, src, target) {
+    const gl = this.gl;
+    this._bindTarget(target);
+    gl.bindTexture(gl.TEXTURE_2D, src.tex);
+    gl.uniform2fv(prog.u.uSrcTexel, src.texel);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   /** cam: {pos:[x,y,z], target:[x,y,z], roll (rad), fov (deg)}; p: params (see DEFAULTS); time in seconds */
@@ -744,25 +676,35 @@ class Renderer {
     const w = this.canvas.width, h = this.canvas.height; this._resize(w, h, p.scale, p.bloomLevels);
     const { scene, mips } = this.targets;
     const gl = this.gl;
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    const basis = cameraBasis(cam.pos, cam.target || [0, 0, 0], cam.roll || 0);
+    // Trace, downsample and composite each overwrite their full target.
+    cameraBasis(cam.pos, cam.target || ORIGIN, cam.roll || 0, this.basis);
     const camD = Math.max(1, Math.hypot(cam.pos[0], cam.pos[1], cam.pos[2]));
     const holeR = (2.598 / camD) / (2 * Math.tan((cam.fov ?? p.fov) * Math.PI / 360));
     this._draw(this.trace, scene, {
-      uRes: [scene.w, scene.h], uTime: time, uCamPos: cam.pos, uCamBasis: basis, uFov: (cam.fov ?? p.fov) * Math.PI / 180,
+      uRes: scene.size, uTime: time, uCamPos: cam.pos, uCamBasis: this.basis, uFov: (cam.fov ?? p.fov) * Math.PI / 180,
       uSteps: p.steps, uDoppler: p.doppler, uLensing: p.lensing, uExposure: p.exposure,
       uDiskInner: p.diskInner, uDiskOuter: p.diskOuter, uDiskTemp: p.diskTemp, uDiskGain: p.diskGain,
       uCollapse: p.collapse, uHoleR: holeR,
-      uStarDensity: p.starDensity, uNebula: p.nebula, uDiskTint: p.diskTint, uDiskTint2: p.diskTint2, uGlass: p.glass,
+      uDiskTint: p.diskTint, uDiskTint2: p.diskTint2, uGlass: p.glass,
     });
-    let src = scene;
-    mips.forEach((m, i) => { this._draw(this.down, m, { uSrc: src, uSrcTexel: [1 / src.w, 1 / src.h], uFirst: i === 0 ? 1 : 0 }); src = m; });
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    for (let i = mips.length - 1; i > 0; i--) this._draw(this.up, mips[i - 1], { uSrc: mips[i], uSrcTexel: [1 / mips[i].w, 1 / mips[i].h], uRadius: p.bloomRadius });
-    gl.disable(gl.BLEND);
+    // Both bloom passes read unit zero. Only the first downsample uses Karis averaging.
+    gl.useProgram(this.down.p);
+    for (let i = 0; i < mips.length; i++) {
+      if (i < 2) gl.uniform1i(this.down.u.uFirst, i === 0 ? 1 : 0);
+      this._bloomLevel(this.down, i === 0 ? scene : mips[i - 1], mips[i]);
+    }
+    if (mips.length > 1) {
+      gl.enable(gl.BLEND);
+      gl.useProgram(this.up.p);
+      if (!Object.is(this.up.last.uRadius, p.bloomRadius)) {
+        gl.uniform1f(this.up.u.uRadius, p.bloomRadius);
+        this.up.last.uRadius = p.bloomRadius;
+      }
+      for (let i = mips.length - 1; i > 0; i--) this._bloomLevel(this.up, mips[i], mips[i - 1]);
+      gl.disable(gl.BLEND);
+    }
     this._draw(this.comp, null, {
-      uScene: scene, uBloom: mips[0], uRes: [w, h], uBloomStrength: p.bloom, uTime: time,
+      uRes: this.size, uBloomStrength: p.bloom, uTime: time,
       uGrain: p.grain, uVignette: p.vignette,
       uGlowTint: p.glowTint, uHighTint: p.highTint, uShadowTint: p.shadowTint,
       uDiskTint: p.diskTint, uDiskTint2: p.diskTint2, uGlass: p.glass, uHoleR: holeR, uCollapse: p.collapse,
@@ -770,16 +712,19 @@ class Renderer {
   }
 }
 
-function cameraBasis(pos, target, roll) {
+const ORIGIN = [0, 0, 0], WORLD_UP = [0, 1, 0];
+function cameraBasis(pos, target, roll, out) {
   const f = norm(sub(target, pos));
-  let r = norm(cross(f, [0, 1, 0])); if (!isFinite(r[0])) r = [1, 0, 0];
-  let u = cross(r, f);
+  let r = norm(cross(f, WORLD_UP)); if (!isFinite(r[0])) r = [1, 0, 0];
+  const u = cross(r, f);
   const c = Math.cos(roll), s = Math.sin(roll);
-  const r2 = add(scale(r, c), scale(u, s)), u2 = add(scale(u, c), scale(r, -s));
-  return [...r2, ...u2, ...f];
+  for (let i = 0; i < 3; i++) {
+    out[i] = r[i] * c + u[i] * s;
+    out[i + 3] = u[i] * c + r[i] * -s;
+    out[i + 6] = f[i];
+  }
 }
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; };
 
@@ -863,6 +808,7 @@ class EventHorizonElement extends HTMLElement {
     this.canvas = root.querySelector('canvas');
     this._fallback = root.querySelector('.fallback');
     this._renderer = null;
+    this._needsDraw = true;
     this._connected = false;
     this._ready = false;
     this._params = { ...DEFAULTS };
@@ -957,9 +903,9 @@ class EventHorizonElement extends HTMLElement {
   _destroyRenderer() {
     if (!this._renderer) return;
     const gl = this._renderer.gl;
-    const ext = gl.getExtension('WEBGL_lose_context');
-    if (ext) ext.loseContext();
     this._renderer = null;
+    this._needsDraw = true;
+    if (!gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 
   _syncSize() {
@@ -972,30 +918,41 @@ class EventHorizonElement extends HTMLElement {
     const dpr = clamp(typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, 0.5, dprCap);
     const w = Math.max(2, Math.round(cw * dpr));
     const h = Math.max(2, Math.round(ch * dpr));
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-    }
+    if (this.canvas.width === w && this.canvas.height === h) return;
+    if (this.canvas.width !== w) this.canvas.width = w;
+    if (this.canvas.height !== h) this.canvas.height = h;
+    this._needsDraw = true;
   }
 
   _observe() {
-    this._ro = new ResizeObserver(() => { this._syncSize(); this._drawOnDemand(); });
+    // ResizeObserver also delivers an initial notification, and window
+    // resize can report the same dimensions in the same frame.
+    this._onResize = () => {
+      this._syncSize();
+      if (this._needsDraw) this._drawOnDemand();
+    };
+    this._ro = new ResizeObserver(this._onResize);
     this._ro.observe(this);
     if (typeof IntersectionObserver !== 'undefined') {
       this._io = new IntersectionObserver((entries) => {
         this._visible = entries.some((e) => e.isIntersecting);
-        this._updateLoop();
+        this._syncVisibility();
       }, { threshold: 0.01 });
       this._io.observe(this);
     }
     document.addEventListener('visibilitychange', this._onVisibility);
-    this._onResize = () => { this._syncSize(); this._drawOnDemand(); };
     window.addEventListener('resize', this._onResize);
   }
 
   _onVisibility() {
     this._docHidden = document.hidden;
+    this._syncVisibility();
+  }
+
+  _syncVisibility() {
     this._updateLoop();
+    // 离屏时的主题与尺寸变化只标脏。暂停的星体没有下一帧，重新可见时补绘一次。
+    if (this._paused && this._needsDraw && this._visible && !this._docHidden) this._drawOnDemand();
   }
 
   _syncAttributes() {
@@ -1119,7 +1076,7 @@ class EventHorizonElement extends HTMLElement {
   // Quality tiers are owned by the page-level controller (it measures
   // real frame rate and steps between tiers with hysteresis), so the
   // element no longer rescales itself behind its back.
-  setTier(tier) {
+  setTier(tier, redraw = true) {
     if (!tier) return this;
     if (tier.scale != null) { this._baseScale = tier.scale; this._params.scale = tier.scale; }
     if (tier.steps != null) this._params.steps = tier.steps;
@@ -1128,7 +1085,8 @@ class EventHorizonElement extends HTMLElement {
     this._fpsCap = tier.fps || 0;
     this._lastDraw = 0;
     this._syncSize();
-    this._drawOnDemand();
+    if (redraw) this._drawOnDemand();
+    else this._needsDraw = true;
     return this;
   }
 
@@ -1141,10 +1099,12 @@ class EventHorizonElement extends HTMLElement {
   }
 
   _draw(time) {
-    this._renderer.render(time, { pos: this._position(), target: [0, 0, 0], fov: this._camera.fov, roll: (this._camera.roll || 0) * Math.PI / 180 }, this._params);
+    this._renderer.render(time, { pos: this._position(), target: ORIGIN, fov: this._camera.fov, roll: (this._camera.roll || 0) * Math.PI / 180 }, this._params);
+    this._needsDraw = false;
   }
 
   _drawOnDemand() {
+    this._needsDraw = true;
     if (!this._renderer || !this._visible || this._docHidden) return;
     try { this._draw(this._time); } catch (err) { this._failed(err); }
   }
@@ -1235,6 +1195,7 @@ class EventHorizonElement extends HTMLElement {
   set collapse(value) {
     if (value === this._params.collapse) return;
     this._params.collapse = value;
+    this._needsDraw = true;
     this._updateLoop();
   }
 
@@ -1255,14 +1216,15 @@ class EventHorizonElement extends HTMLElement {
     return this;
   }
 
-  setCamera(c = {}) {
+  setCamera(c = {}, redraw = true) {
     if (!c || typeof c !== 'object') return this;
     if (c.distance != null) this._camera.distance = clamp(num(c.distance, this._camera.distance), 4, 100);
     if (c.elevation != null) this._camera.elevation = clamp(num(c.elevation, this._camera.elevation), -85, 85);
     if (c.azimuth != null) this._camera.azimuth = num(c.azimuth, this._camera.azimuth);
     if (c.fov != null) this._camera.fov = clamp(num(c.fov, this._camera.fov), 20, 100);
     if (c.roll != null) this._camera.roll = clamp(num(c.roll, this._camera.roll || 0), -60, 60);
-    this._drawOnDemand();
+    if (redraw) this._drawOnDemand();
+    else this._needsDraw = true;
     return this;
   }
 
@@ -1287,23 +1249,23 @@ class EventHorizonElement extends HTMLElement {
   }
 }
 
-let horizonSeq = 0;
+let horizonTag = 'event-horizon';
 
 export function defineEventHorizon() {
   if (typeof customElements === 'undefined') return 'event-horizon';
-  const existing = customElements.get('event-horizon');
+  const existing = customElements.get(horizonTag);
   if (!existing) {
-    customElements.define('event-horizon', EventHorizonElement);
-    return 'event-horizon';
+    customElements.define(horizonTag, EventHorizonElement);
+    return horizonTag;
   }
-  if (existing === EventHorizonElement) return 'event-horizon';
+  if (existing === EventHorizonElement) return horizonTag;
   // Dev HMR keeps the custom-element registry across module reloads; register
   // the fresh module's class under a unique tag so new shaders take effect.
-  let name = '';
+  let horizonSeq = 0;
   do {
     horizonSeq += 1;
-    name = `event-horizon-${horizonSeq}`;
-  } while (customElements.get(name));
-  customElements.define(name, EventHorizonElement);
-  return name;
+    horizonTag = `event-horizon-${horizonSeq}`;
+  } while (customElements.get(horizonTag));
+  customElements.define(horizonTag, EventHorizonElement);
+  return horizonTag;
 }

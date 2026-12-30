@@ -72,6 +72,8 @@ const LEVEL_C = 22 // 液面升降阻尼（临界阻尼 ≈ 2√K）
 const TURBULENCE = 0.055 // 液面升降时带出的湍流强度
 const GRAVITY = 2600 // 自由落体加速度（px/s²）：比真实值大，落得干脆
 
+const PHASE_A = 5.2 // 两列常态微波从左壁到右壁的相位跨度
+const PHASE_B = 9.4
 const PROFILE_W = 192 // 传给 GPU 的平滑液面剖面采样数
 const MAX_RINGS = 8 // 着色器同时感知的冲击波数量
 
@@ -85,6 +87,27 @@ void main() {
   vec2 p = pos[gl_VertexID];
   vUv = p * 0.5 + 0.5;
   gl_Position = vec4(p, 0.0, 1.0);
+}
+`
+
+// 容器内、杯口和正在融化的字形使用同一组折射纹理。
+export const causticGLSL = `
+float causticNetwork(vec2 q, float t) {
+  // 迭代折射近似：每个像素的光线被流动波面反复弯折，
+  // 汇聚处自然形成大小不一、弯曲连续的亮斑，而不是规则的网线
+  vec2 p = q * 1.9 - 250.0;
+  vec2 i = p;
+  float c = 1.0;
+  float inten = 0.005;
+  for (int n = 0; n < 3; n++) {
+    float tt = t * (1.0 - 3.5 / float(n + 1));
+    i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+    vec2 d = vec2(p.x / (sin(i.x + tt) / inten), p.y / (cos(i.y + tt) / inten));
+    c += 1.0 / max(length(d), 0.001);
+  }
+  c /= 4.0;
+  c = 1.17 - pow(c, 1.4);
+  return clamp(pow(abs(c), 9.0) * 1.8, 0.0, 1.0);
 }
 `
 
@@ -131,23 +154,7 @@ float microRipple(vec2 p, float t) {
        + sin((q.x + q.y) * 9.3 + t * 1.7) * 0.18;
 }
 
-float causticNetwork(vec2 q, float t) {
-  // 迭代折射近似：每个像素的光线被流动波面反复弯折，
-  // 汇聚处自然形成大小不一、弯曲连续的亮斑，而不是规则的网线
-  vec2 p = q * 1.9 - 250.0;
-  vec2 i = p;
-  float c = 1.0;
-  float inten = 0.005;
-  for (int n = 0; n < 3; n++) {
-    float tt = t * (1.0 - 3.5 / float(n + 1));
-    i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
-    vec2 d = vec2(p.x / (sin(i.x + tt) / inten), p.y / (cos(i.y + tt) / inten));
-    c += 1.0 / max(length(d), 0.001);
-  }
-  c /= 4.0;
-  c = 1.17 - pow(c, 1.4);
-  return clamp(pow(abs(c), 9.0) * 1.8, 0.0, 1.0);
-}
+${causticGLSL}
 
 void main() {
   vec2 p = vec2(vUv.x * uRes.x, (1.0 - vUv.y) * uRes.y);
@@ -307,9 +314,9 @@ const compileShader = (gl: WebGL2RenderingContext, type: number, src: string): W
   return sh
 }
 
-const buildProgram = (gl: WebGL2RenderingContext): WebGLProgram => {
+export const buildWaterProgram = (gl: WebGL2RenderingContext, fragment = FRAG_SHADER): WebGLProgram => {
   const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SHADER)
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SHADER)
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragment)
   const prog = gl.createProgram()
   if (!prog) throw new Error('program alloc failed')
   gl.attachShader(prog, vs)
@@ -325,24 +332,25 @@ const buildProgram = (gl: WebGL2RenderingContext): WebGLProgram => {
   return prog
 }
 
-const catmull = (arr: Float32Array, t: number): number => {
-  const n = arr.length
-  const i = Math.min(n - 1, Math.max(0, Math.floor(t)))
-  const f = t - i
-  const p0 = arr[Math.max(0, i - 1)]!
-  const p1 = arr[Math.min(n - 1, i)]!
-  const p2 = arr[Math.min(n - 1, i + 1)]!
-  const p3 = arr[Math.min(n - 1, i + 2)]!
-  const v0 = (p2 - p0) * 0.5
-  const v1 = (p3 - p1) * 0.5
-  const f2 = f * f
-  const f3 = f2 * f
-  return (
-    (2 * f3 - 3 * f2 + 1) * p1 +
-    (f3 - 2 * f2 + f) * v0 +
-    (-2 * f3 + 3 * f2) * p2 +
-    (f3 - f2) * v1
-  )
+// 水柱数固定，前后两条曲线共用同一组采样位置和 Catmull-Rom 权重。
+const profileSamples = (n: number) => {
+  const offsets = new Uint32Array(PROFILE_W)
+  const weights = new Float64Array(PROFILE_W * 4)
+  const last = n - 1
+  for (let j = 0; j < PROFILE_W; j++) {
+    const k = j * 4
+    const t = (j / (PROFILE_W - 1)) * last
+    const i = Math.floor(t)
+    const f = t - i
+    const f2 = f * f
+    const f3 = f2 * f
+    offsets[j] = i * 4 // 每个节点按前高、后高、前切线、后切线排列
+    weights[k] = 2 * f3 - 3 * f2 + 1
+    weights[k + 1] = f3 - 2 * f2 + f
+    weights[k + 2] = -2 * f3 + 3 * f2
+    weights[k + 3] = f3 - f2
+  }
+  return { offsets, weights }
 }
 
 export class Liquid {
@@ -357,6 +365,11 @@ export class Liquid {
   private ys: Float32Array
   private yb: Float32Array
   private turb: Float32Array
+  private knots: Float64Array
+  private ringDistances: Float64Array
+  private phases: Float64Array
+  private wallOffset: Float64Array
+  private samples: ReturnType<typeof profileSamples>
   private levelY = 0
   private targetY = 0
   private levelVel = 0
@@ -382,9 +395,11 @@ export class Liquid {
   private profileData = new Float32Array(PROFILE_W * 2)
   private ringsData = new Float32Array(MAX_RINGS * 4)
   private ringAlphaData = new Float32Array(MAX_RINGS)
+  private hadRings = false
+  private uniformsDirty = true
   private ctx2d: CanvasRenderingContext2D | null = null
 
-  constructor(canvas: HTMLCanvasElement, opts: LiquidOptions = {}) {
+  constructor(canvas: HTMLCanvasElement, opts: LiquidOptions = {}, sibling?: Liquid) {
     this.canvas = canvas
     this.o = {
       columns: 48,
@@ -403,12 +418,27 @@ export class Liquid {
     this.vel = new Float32Array(n)
     this.ys = new Float32Array(n)
     this.yb = new Float32Array(n)
-    this.turb = new Float32Array(n)
-    // 固定的湍流图样：液面升降时按它给各水柱加速度，看起来像整体翻涌而不是整齐平移
-    for (let i = 0; i < n; i++) {
-      const t = i / (n - 1)
-      this.turb[i] =
-        Math.sin(t * Math.PI * 2.3 + 0.6) * 0.6 + Math.sin(t * Math.PI * 5.1 + 2.1) * 0.4
+    this.knots = new Float64Array((n + 1) * 4)
+    this.ringDistances = new Float64Array(n)
+    // 同组输入框只共享由列数和爬壁高度确定的只读表。波形、速度、纹理仍各自独立。
+    if (sibling && sibling.n === n && sibling.o.wallClimb === this.o.wallClimb) {
+      this.samples = sibling.samples
+      this.turb = sibling.turb
+      this.phases = sibling.phases
+      this.wallOffset = sibling.wallOffset
+    } else {
+      this.samples = profileSamples(n)
+      this.turb = new Float32Array(n)
+      this.phases = new Float64Array(n * 2)
+      this.wallOffset = new Float64Array(n)
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1)
+        this.phases[2 * i] = t * PHASE_A
+        this.phases[2 * i + 1] = t * PHASE_B
+        this.wallOffset[i] = this.o.wallClimb * Math.exp(-Math.min(i, n - 1 - i) / 1.4)
+        this.turb[i] =
+          Math.sin(t * Math.PI * 2.3 + 0.6) * 0.6 + Math.sin(t * Math.PI * 5.1 + 2.1) * 0.4
+      }
     }
     this.initGL()
     this.refreshTheme()
@@ -418,17 +448,22 @@ export class Liquid {
     try {
       const gl = this.canvas.getContext('webgl2', {
         alpha: true,
-        antialias: true,
+        antialias: false,
         premultipliedAlpha: true,
         powerPreference: 'high-performance',
       })
-      if (!gl) return
-      const prog = buildProgram(gl)
+      if (!gl) {
+        this.ctx2d = this.canvas.getContext('2d')
+        return
+      }
+      const prog = buildWaterProgram(gl)
       const vao = gl.createVertexArray()
       const profileTex = gl.createTexture()
       if (!vao || !profileTex) throw new Error('webgl resources unavailable')
 
+      // Each Liquid exclusively owns this context, with one program, VAO and profile texture.
       gl.bindVertexArray(vao)
+      gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, profileTex)
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
@@ -442,7 +477,7 @@ export class Liquid {
       gl.disable(gl.BLEND)
       gl.disable(gl.DEPTH_TEST)
       gl.disable(gl.CULL_FACE)
-      gl.bindVertexArray(null)
+      gl.clearColor(0, 0, 0, 0)
 
       const locs: Record<string, WebGLUniformLocation | null> = {}
       for (const name of [
@@ -491,6 +526,21 @@ export class Liquid {
     this.dark = read('--liquid-dark', hexToRgb(cs.getPropertyValue('--primary-dark'), this.dark))
     // 深色底上液体太浓会糊成一片，整体调淡一档
     this.themeAlpha = document.documentElement.classList.contains('dark') ? 0.82 : 1
+    this.uniformsDirty = true
+  }
+
+  get palette() {
+    return { light: this.light, main: this.main, dark: this.dark, alpha: this.themeAlpha }
+  }
+
+  dispose() {
+    const gl = this.gl
+    if (!gl) return
+    gl.deleteVertexArray(this.vao)
+    gl.deleteTexture(this.profileTex)
+    gl.deleteProgram(this.prog)
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    this.gl = null
   }
 
   /** 容器尺寸变化（CSS 像素） */
@@ -503,6 +553,8 @@ export class Liquid {
     this.dpr = dpr
     this.canvas.width = Math.round(w * dpr)
     this.canvas.height = Math.round(h * dpr)
+    this.gl?.viewport(0, 0, this.canvas.width, this.canvas.height)
+    this.uniformsDirty = true
     if (!this.explicitLevel) {
       this.levelY = this.targetY = h * this.o.fill
       this.levelVel = 0
@@ -660,14 +712,14 @@ export class Liquid {
     const steps = Math.max(1, Math.round(span / SUB_DT))
     const h = span / steps
     const damp = Math.exp(-DAMP * h)
-    const { n, hgt, vel, turb } = this
+    const { n, hgt, vel, turb, phases } = this
     const couple = this.o.couple
     const amb = this.o.ambient
     const limit = this.h * (this.rings.length || this.ballistic ? 0.7 : 0.45)
     // 常态微波：两列不同波长/方向的行波。驱动力按"想要多少像素的起伏"反推，
     // 这样不管容器多大、波速多快，液面的起伏幅度都一致。
-    const k1 = 5.2 / (n - 1)
-    const k2 = 9.4 / (n - 1)
+    const k1 = PHASE_A / (n - 1)
+    const k2 = PHASE_B / (n - 1)
     const f1 = amb * (TENSION + couple * k1 * k1)
     const f2 = amb * 0.55 * (TENSION + couple * k2 * k2)
 
@@ -694,6 +746,9 @@ export class Liquid {
 
       // 环形冲击波：真正的圆波前，从震源向四周扩散；
       // 波前扫到液面某点时，把该处的水柱向外推开（远离震源的方向）
+      const distances = this.ringDistances
+      let cx = NaN
+      let cy = NaN
       for (let k = this.rings.length - 1; k >= 0; k--) {
         const ring = this.rings[k]!
         ring.r += ring.speed * h
@@ -704,11 +759,18 @@ export class Liquid {
         if (ring.r <= 0) continue
         const fade = 1 - ring.r / ring.max // 越远越弱
         const w2 = ring.width * ring.width
+        // 遍历波圈时还未更新柱高，同一子步的同心波可以共用距离。
+        if (ring.x !== cx || ring.y !== cy) {
+          cx = ring.x
+          cy = ring.y
+          for (let i = 0; i < n; i++) {
+            const px = (i / (n - 1)) * this.w
+            const py = this.levelY + hgt[i]!
+            distances[i] = Math.hypot(px - cx, py - cy)
+          }
+        }
         for (let i = 0; i < n; i++) {
-          const px = (i / (n - 1)) * this.w
-          const py = this.levelY + hgt[i]!
-          const dist = Math.hypot(px - ring.x, py - ring.y)
-          const d = dist - ring.r
+          const d = distances[i]! - ring.r
           if (d > ring.width || d < -ring.width) continue
           const kk = Math.exp(-(d * d) / (0.5 * w2))
           // 波前把水顶起来（液面整体向上），横向分量由相邻水柱的耦合自然带出
@@ -720,9 +782,10 @@ export class Liquid {
         const self = hgt[i]!
         const left = i > 0 ? hgt[i - 1]! : self // 壁面：镜像 → 反射
         const right = i < n - 1 ? hgt[i + 1]! : self
-        const x = i / (n - 1)
         // 常态微波：两列不同波长/方向的行波，液面永远不会是一条死板的直线
-        const wave = f1 * Math.sin(t * 1.7 + x * 5.2) + f2 * Math.sin(t * 2.9 - x * 9.4 + 1.3)
+        const wave =
+          f1 * Math.sin(t * 1.7 + phases[2 * i]!) +
+          f2 * Math.sin(t * 2.9 - phases[2 * i + 1]! + 1.3)
         const acc = -TENSION * self + couple * (left + right - 2 * self) + wave
         vel[i] = (vel[i]! + (acc + push * turb[i]!) * h) * damp
       }
@@ -764,8 +827,7 @@ export class Liquid {
   }
 
   private computeSurface(depth: number): number {
-    const { n, hgt, ys, yb } = this
-    const climb = this.o.wallClimb
+    const { n, hgt, ys, yb, wallOffset } = this
     const shift = Math.max(1, Math.round(n * 0.05))
     const fill = this.reveal
     const base = this.h + depth + 8
@@ -775,8 +837,7 @@ export class Liquid {
     const surge = Math.min(this.h * 0.04, 12) * Math.sin(Math.PI * fill)
     let front = Infinity
     for (let i = 0; i < n; i++) {
-      const e = Math.min(i, n - 1 - i)
-      const c = climb * Math.exp(-e / 1.4)
+      const c = wallOffset[i]!
       const surface = fill === 1 ? this.surfaceY(i / (n - 1)) : level + surge * Math.sin(i / n * 7 + fill * 14)
       const y = surface + hgt[i]! - c
       const b = surface + hgt[Math.min(n - 1, i + shift)]! - c - depth
@@ -788,12 +849,30 @@ export class Liquid {
   }
 
   private buildProfile() {
-    const { n, ys, yb, profileData } = this
-    const last = n - 1
+    const { n, ys, yb, knots, profileData, samples: { offsets, weights } } = this
+    // 先按水柱计算 Catmull-Rom 切线。相邻采样点共享前后缘的高度和切线。
+    for (let i = 0; i < n; i++) {
+      const prev = Math.max(0, i - 1)
+      const next = Math.min(n - 1, i + 1)
+      knots[4 * i] = ys[i]!
+      knots[4 * i + 1] = yb[i]!
+      knots[4 * i + 2] = (ys[next]! - ys[prev]!) * 0.5
+      knots[4 * i + 3] = (yb[next]! - yb[prev]!) * 0.5
+    }
+    // 最后一列向右延拓为等高点，末端切线保持为零。
+    knots[4 * n] = ys[n - 1]!
+    knots[4 * n + 1] = yb[n - 1]!
     for (let j = 0; j < PROFILE_W; j++) {
-      const t = (j / (PROFILE_W - 1)) * last
-      profileData[j * 2] = catmull(ys, t)
-      profileData[j * 2 + 1] = catmull(yb, t)
+      const k = j * 4
+      const i = offsets[j]!
+      const w0 = weights[k]!
+      const w1 = weights[k + 1]!
+      const w2 = weights[k + 2]!
+      const w3 = weights[k + 3]!
+      profileData[2 * j] =
+        w0 * knots[i]! + w1 * knots[i + 2]! + w2 * knots[i + 4]! + w3 * knots[i + 6]!
+      profileData[2 * j + 1] =
+        w0 * knots[i + 1]! + w1 * knots[i + 3]! + w2 * knots[i + 5]! + w3 * knots[i + 7]!
     }
   }
 
@@ -816,7 +895,7 @@ export class Liquid {
   }
 
   draw() {
-    const { w, h, n, hgt } = this
+    const { w, h } = this
     if (!w || !h) return
     const depth = this.o.surfaceDepth
     const front = this.computeSurface(depth)
@@ -827,19 +906,12 @@ export class Liquid {
       return
     }
 
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
-    gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT)
     if (front > h + 2) return
 
     this.buildProfile()
-    this.packRings()
 
     const locs = this.locs!
-    gl.useProgram(this.prog)
-    gl.bindVertexArray(this.vao)
-    gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, this.profileTex)
     gl.texSubImage2D(
       gl.TEXTURE_2D,
       0,
@@ -852,21 +924,26 @@ export class Liquid {
       this.profileData
     )
 
-    gl.uniform2f(locs.uRes!, w, h)
     gl.uniform1f(locs.uTime!, this.time)
-    gl.uniform1f(locs.uDpr!, this.dpr)
-    gl.uniform1f(locs.uDepth!, depth)
-    gl.uniform1f(locs.uAlpha!, this.o.alpha * this.themeAlpha)
-    gl.uniform3f(locs.uLight!, this.light[0] / 255, this.light[1] / 255, this.light[2] / 255)
-    gl.uniform3f(locs.uMain!, this.main[0] / 255, this.main[1] / 255, this.main[2] / 255)
-    gl.uniform3f(locs.uDark!, this.dark[0] / 255, this.dark[1] / 255, this.dark[2] / 255)
-    gl.uniform4fv(locs['uRings[0]']!, this.ringsData)
-    gl.uniform1fv(locs['uRingA[0]']!, this.ringAlphaData)
+    if (this.uniformsDirty) {
+      gl.uniform2f(locs.uRes!, w, h)
+      gl.uniform1f(locs.uDpr!, this.dpr)
+      gl.uniform1f(locs.uDepth!, depth)
+      gl.uniform1f(locs.uAlpha!, this.o.alpha * this.themeAlpha)
+      gl.uniform3f(locs.uLight!, this.light[0] / 255, this.light[1] / 255, this.light[2] / 255)
+      gl.uniform3f(locs.uMain!, this.main[0] / 255, this.main[1] / 255, this.main[2] / 255)
+      gl.uniform3f(locs.uDark!, this.dark[0] / 255, this.dark[1] / 255, this.dark[2] / 255)
+      this.uniformsDirty = false
+    }
+    // uniform 链接后默认为零，最后一圈消失时再清零一次。
+    if (this.rings.length || this.hadRings) {
+      this.packRings()
+      gl.uniform4fv(locs['uRings[0]']!, this.ringsData)
+      gl.uniform1fv(locs['uRingA[0]']!, this.ringAlphaData)
+      this.hadRings = this.rings.length > 0
+    }
 
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    gl.bindVertexArray(null)
-    void n
-    void hgt
   }
 
   /** WebGL2 不可用时的极简兜底：保留液面轮廓与深度渐变 */

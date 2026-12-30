@@ -1,9 +1,7 @@
 import { clearLayer, phase } from './farewell'
-import irisUrl from '@/assets/images/yuno-iris.webp'
+import { iris } from './siteMedia'
 
 // 取自页脚模型正面渲染的虹膜。只绘制眼睑和反射，不再启动第二个 Three 场景。
-const iris = new Image()
-iris.src = irisUrl
 const tau = 2 * Math.PI
 type Context = CanvasRenderingContext2D
 

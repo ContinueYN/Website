@@ -29,7 +29,7 @@
             </h1>
 
             <div class="hero-author" data-aos="fade-up" data-aos-delay="240" data-aos-duration="700">
-              <img src="@/assets/images/user.webp" alt="余诺的头像" class="author-avatar" width="56" height="56" loading="eager" decoding="async" />
+              <img :src="pictures.avatar" alt="余诺的头像" class="author-avatar" width="56" height="56" loading="eager" decoding="async" />
               <div class="author-info">
                 <span class="author-name">余诺</span>
                 <span class="author-title">全栈开发者 · 记录成长</span>
@@ -45,7 +45,7 @@
           <div class="post-layout">
             <!-- 正文 -->
             <article class="post-article glass-card" data-aos="fade-up" data-aos-duration="650">
-              <div ref="bodyRef" class="post-content" v-html="currentPost.content"></div>
+              <div ref="bodyRef" class="post-content" v-html="route.meta.article"></div>
 
               <!-- 标签 + 分享 -->
               <footer class="post-footer">
@@ -146,6 +146,7 @@
 </template>
 
 <script setup lang="ts">
+import { pictures } from '@/utils/siteMedia'
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { Clock3 } from 'lucide-vue-next'

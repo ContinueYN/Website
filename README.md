@@ -4,11 +4,11 @@
 
 个人作品集与博客。纯静态单页应用，无后端，托管在 GitHub Pages 上——push 到 main 即自动构建发布。
 
-Vue 3 · TypeScript · Vite · GSAP ScrollTrigger · three.js · WebGL2 · Liquid Glass · AOS
+Vue 3 · TypeScript · Vite · GSAP · three.js · WebGL2 · Liquid Glass · AOS
 
 ## 站点构成
 
-- **首页**：滚动叙事驱动的个人主页——Hero 欢迎语与头像碎裂过渡；About 扑克牌式能力卡牌；Skills 帷幕拉开后三颗风格星球融合为 WebGL2 实时黑洞，随后展开可交互的技能终端；Projects 为 GSAP ScrollTrigger 钉住视口的横向项目长廊，卡片与展开面板接入实时液态玻璃；Contact 竖排 CONTACT 标题在玻璃卡上镂空并注入实时液体；页脚驻留自建 GLB 的 Q 版 3D 角色，呼吸、眨眼、动作全程序化驱动，点击可展开动作转盘，支持拖拽旋转。深浅双主题实时切换
+- **首页**采用原生纵向滚动。桌面端从 Hero 头像碎裂、About 扑克牌翻面、Skills 星球融合与技能终端，过渡到 Projects 横向长廊。项目卡片汇成四颗水珠，依次落位后，玻璃表单展开包裹水珠。继续下滚时，Contact 卡片倾斜，水流与液化的标题汇入页脚。整段动画支持反向滚动。页脚的 3D 角色支持拖拽旋转和动作切换。
 - **博客**：分类筛选、文章目录随滚动高亮、上下篇导航，文章数据在 `src/data/blogPosts.json`
 - **联系**：Web3Forms 直达邮箱，含 honeypot 反垃圾——静态部署下不需要自建任何后端
 

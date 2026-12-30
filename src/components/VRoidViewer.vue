@@ -199,13 +199,14 @@ let resizeObserver = null
 let viewObserver = null
 let animationId = null
 let disposed = false
-let isActive = true
 let canvasHandlers = null
 let debugApi = null
 let modelReady = false
 
 // 骨骼 / 形态键
 const rests = {}           // name -> { node, rest, B, conjB }
+const poseBones = new Array(NB)
+const lastPose = new Float32Array(NB * 3).fill(NaN)
 const morphEyes = []       // { mesh, index }
 const morphMouth = []      // { mesh, index }
 const morphPalm = []       // { mesh, index }
@@ -267,7 +268,7 @@ function makeOut() {
   }
 }
 
-const accOut = makeOut()
+// sampleIdle 每次先清空缓冲。直接在这份基础姿态上叠加动作，省掉第二次清零和整层复制。
 const idleLayer = { id: 'idle', out: makeOut(), sampleFn: sampleIdle, weight: 1, t: 0, fading: false }
 
 function accumInto(acc, out, w) {
@@ -409,18 +410,17 @@ function sampleIdle(t, dt, layer) {
   o.add('lowerArmL', -0.012 * br, 0, 0.02 * excite)
   o.add('lowerArmR', -0.012 * br, 0, -0.02 * excite)
 
-  // 慢扫与抬尾错开，尾尖偶尔单独勾一下。展开转盘只改变幅度，不重置相位。
-  const phase = 1.55 * t + 1.05 * Math.sin(1.1 * t)
-  const sweep = Math.sin(phase)
-  const lift = Math.sin(1.26 * t + 0.5) * 0.68 + Math.sin(2.3 * t) * 0.32
+  // 横扫从尾根传向尾尖，抬尾略慢。转盘和动作只叠加偏移，不重置摆动相位。
+  const phase = 1.55 * t + 0.67 * Math.sin(1.1 * t)
+  const lift = 1.26 * t + 0.5
   const attention = excite + 0.45 * Math.abs(lookX)
-  const flick = pulse(t, nextFlick, 0.48) - 0.52 * pulse(t, nextFlick + 0.38, 0.53)
+  const flick = pulse(t, nextFlick, 0.55) - 0.46 * pulse(t, nextFlick + 0.40, 0.54)
   if (t > nextFlick + 0.94) nextFlick = t + 2.2 + Math.random() * 3.6
-  o.add('tail1', 0, 0.07 * sweep, 0.05 * lift)
-  o.add('tail2', 0, 0.24 * sweep - 0.1 * lookX, 0.18 * lift + 0.12 * attention)
-  o.add('tail3', 0, 0.13 * Math.sin(phase - 0.7), 0.16 * Math.sin(t * 1.26) + 0.1 * attention)
-  o.add('tail4', 0, 0, 0.20 * Math.sin(t * 1.84 - 1.3) + 0.24 * flick)
-  o.add('tail5', 0, 0, 0.26 * Math.sin(t * 1.84 - 2) + 0.54 * flick)
+  o.add('tail1', 0, 0.08 * Math.sin(phase), 0.04 * Math.sin(lift))
+  o.add('tail2', 0, 0.23 * Math.sin(phase - 0.25) - 0.1 * lookX, 0.12 * Math.sin(lift - 0.26) + 0.09 * attention)
+  o.add('tail3', 0, 0.16 * Math.sin(phase - 0.55), 0.14 * Math.sin(lift - 0.55) + 0.09 * attention)
+  o.add('tail4', 0, 0.06 * Math.sin(phase - 0.86), 0.15 * Math.sin(lift - 0.95) + 0.13 * flick)
+  o.add('tail5', 0, 0, 0.17 * Math.sin(lift - 1.35) + 0.24 * flick)
 
   // 头发 / 丝带 / 裙摆的次级摆动
   const lag = Math.sin(t * 1.1 - 1.0) * m
@@ -437,30 +437,48 @@ function sampleIdle(t, dt, layer) {
 // =====================================================================
 // 动作采样
 // =====================================================================
-// 点头：身体前倾、低头致意两次（先深后浅），头发/丝带/裙摆垂落，尾巴轻摇
+// 低头快、抬头慢。两次点头之间保留一点余势，最低点不定格。
+function nodBeat(t, peak, down, up) {
+  const x = (t - peak) / (t < peak ? down : up)
+  return Math.exp(-x * x)
+}
+
+function nodPitch(t) {
+  return -0.10 * nodBeat(t, 0.22, 0.14, 0.16)
+    + nodBeat(t, 0.66, 0.25, 0.34)
+    + 0.59 * nodBeat(t, 1.48, 0.23, 0.32)
+    - 0.06 * nodBeat(t, 2.06, 0.19, 0.29)
+}
+
 function sampleBow(t, dt, layer) {
   const o = layer.out
   o.reset()
-  const E = envInOut(t, 0.45, 2.6, 0.75)
-  if (E <= 0) { o.ex.suppress = 0.5; return }
-  const bow = (pulse(t, 0.55, 1.15) + 0.65 * pulse(t, 1.85, 0.95)) * E
-  const sway = Math.sin(t * 2.2) * E
+  const E = envInOut(t, 0.42, 1.94, 0.76)
+  const head = nodPitch(t) * MOTION
+  const neck = nodPitch(t - 0.055) * MOTION
+  const follow = nodPitch(t - 0.13) * MOTION
+  const lean = 0.68 * follow + 0.32 * E * MOTION
+  const sway = Math.sin(t * 2.6) * E * MOTION
 
-  o.add('spine', 0.16 * bow, 0, 0.02 * sway)
-  o.add('chest', 0.14 * bow, 0, 0)
-  o.add('neck', 0.14 * bow, 0, -0.03 * bow)
-  o.add('head', 0.30 * bow, 0, 0.05 * bow + 0.03 * sway)
-  o.add('earL', 0.10 * bow, 0.04 * sway, -6 * D * bow)
-  o.add('earR', 0.10 * bow, -0.04 * sway, 6 * D * bow)
-  o.add('hairL', 0.10 * bow, 0, 0.05 * bow + 0.03 * sway)
-  o.add('hairR', 0.10 * bow, 0, -0.05 * bow - 0.03 * sway)
-  o.add('ribbon', 0.16 * bow, 0, 0.03 * sway)
-  o.add('skirt', 0, 0.04 * sway, 0.02 * bow)
-  o.add('tail2', 0, 0.12 * sway, 0.21 * bow)
-  o.add('tail4', 0, 0, -0.16 * bow)
+  o.add('head', 15 * D * head, 0, 0.032 * sway)
+  o.add('neck', 6 * D * neck, -0.018 * sway, -0.012 * sway)
+  o.add('chest', 2.6 * D * lean, 0, 0.009 * sway)
+  o.add('spine', 1.8 * D * lean, 0, 0.006 * sway)
+
+  // 耳朵先回弹，发梢和丝带稍晚跟上。用同一条曲线的时间差，避免切动作时残留惯性。
+  const ear = 0.23 * (neck - head)
+  const hair = 0.19 * (follow - head) - 0.055 * neck
+  o.add('earL', ear, 0.024 * sway, -0.075 * neck)
+  o.add('earR', ear, -0.024 * sway, 0.068 * follow)
+  o.add('hairL', hair, 0, 0.035 * follow + 0.015 * sway)
+  o.add('hairR', hair, 0, -0.035 * follow + 0.015 * sway)
+  o.add('ribbon', 0.08 * (follow - neck), 0, 0.02 * sway)
+  o.add('skirt', 0, 0.024 * sway, 0.012 * lean)
+  o.add('tail2', 0, 0.09 * sway, 0.14 * lean)
+  o.add('tail4', 0, 0, -0.11 * follow)
   o.ex.smile = 0.55 * E
-  o.ex.suppress = 0.8 * E
-  o.ex.rootY = 0.004 * E * Math.sin(t * 2.2)
+  o.ex.blink = 0.95 * nodBeat(t, 0.60, 0.085, 0.14)
+  o.ex.suppress = E
 }
 
 // 微笑：头轻歪、双手在身前轻拢、身体小幅左右晃、嘴角上扬
@@ -637,7 +655,7 @@ function sampleWave(t, dt, layer) {
 
 const ACTION_DEFS = {
   wave: { duration: 3.3, fadeIn: 0.16, fadeOut: 0.18, sample: sampleWave, spin: false, caption: '下次见呀～' },
-  bow: { duration: 3.5, fadeIn: 0.30, fadeOut: 0.35, sample: sampleBow, spin: false, caption: '点点头，你好呀～' },
+  bow: { duration: 2.7, fadeIn: 0.20, fadeOut: 0.30, sample: sampleBow, spin: false, caption: '点点头，你好呀～' },
   smile: { duration: 3.4, fadeIn: 0.30, fadeOut: 0.40, sample: sampleSmile, spin: false, caption: '嘿嘿，心情不错～' },
   spin: { duration: 2.75, fadeIn: 0.12, fadeOut: 0.20, sample: sampleSpin, spin: true, caption: '转个圈圈～' },
   kick: { duration: 3.3, fadeIn: 0.18, fadeOut: 0.30, sample: sampleKick, spin: false, caption: '踢踢腿，活动一下～' },
@@ -779,7 +797,13 @@ function onWindowPointerDown(e) {
 // three.js 场景初始化
 // =====================================================================
 onMounted(() => {
-  initScene()
+  try {
+    initScene()
+  } catch (err) {
+    // WebGL 不可用时也要结束加载状态，不启动没有渲染器的动作循环。
+    handleModelError(err)
+    return
+  }
   loadModel()
   setupCanvasControls()
   setupResizeObserver()
@@ -788,9 +812,33 @@ onMounted(() => {
   animationId = requestAnimationFrame(animate)
 })
 
+// 同一个 GLB 内的网格会共用骨架，材质还持有法线贴图。只释放这次解析创建的资源。
+function disposeModel(root) {
+  const resources = new Set()
+  const bitmaps = new Set()
+  root.traverse((obj) => {
+    if (!obj.isMesh) return
+    if (obj.geometry) resources.add(obj.geometry)
+    if (obj.skeleton) resources.add(obj.skeleton)
+    const materials = Array.isArray(obj.material) ? obj.material : [obj.material]
+    for (const mat of materials) {
+      if (!mat || resources.has(mat)) continue
+      for (const value of Object.values(mat)) {
+        if (!value?.isTexture) continue
+        resources.add(value)
+        // 该 GLB 的内嵌位图仅由本次解析持有。纹理销毁只释放 GPU 资源。
+        if (typeof ImageBitmap !== 'undefined' && value.image instanceof ImageBitmap) bitmaps.add(value.image)
+      }
+      resources.add(mat)
+    }
+  })
+  for (const resource of resources) resource.dispose()
+  for (const image of bitmaps) image.close()
+}
+
 onBeforeUnmount(() => {
   disposed = true
-  if (animationId) cancelAnimationFrame(animationId)
+  if (animationId !== null) cancelAnimationFrame(animationId)
   animationId = null
   clearTimeout(captionTimer)
   window.removeEventListener('pointerdown', onWindowPointerDown, true)
@@ -802,17 +850,7 @@ onBeforeUnmount(() => {
   removeDebugApi()
   if (modelRoot && scene) {
     scene.remove(modelRoot)
-    modelRoot.traverse((obj) => {
-      if (obj.isMesh) {
-        obj.geometry && obj.geometry.dispose()
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
-        mats.forEach((mat) => {
-          if (!mat) return
-          if (mat.map) mat.map.dispose()
-          mat.dispose()
-        })
-      }
-    })
+    disposeModel(modelRoot)
     modelRoot = null
   }
   if (mixerRoot) mixerRoot = null
@@ -834,6 +872,7 @@ onBeforeUnmount(() => {
   camera = null
   modelReady = false
   for (const k of Object.keys(rests)) delete rests[k]
+  poseBones.fill(null)
   morphEyes.length = 0
   morphMouth.length = 0
   morphPalm.length = 0
@@ -883,9 +922,16 @@ function setupResizeObserver() {
   // 离开视口时暂停渲染，滚回页脚再恢复
   if ('IntersectionObserver' in window) {
     viewObserver = new IntersectionObserver((entries) => {
+      if (disposed || error.value) return
       entries.forEach((entry) => {
-        isActive = entry.isIntersecting
+        // 沿用原有的预进入范围和首帧 dt，离屏时连空转的帧回调也一起取消。
         previousFrameTime = 0
+        if (entry.isIntersecting) {
+          if (animationId === null) animationId = requestAnimationFrame(animate)
+        } else if (animationId !== null) {
+          cancelAnimationFrame(animationId)
+          animationId = null
+        }
       })
     }, { rootMargin: '120px 0px' })
     viewObserver.observe(container.value)
@@ -914,7 +960,10 @@ function loadModel() {
       if (disposed) return
       try {
         loader.parse(buffer, '', (gltf) => {
-          if (disposed) return
+          if (disposed) {
+            disposeModel(gltf.scene)
+            return
+          }
           try {
             handleModelLoaded(gltf)
           } catch (err) {
@@ -944,17 +993,27 @@ function handleModelLoaded(gltf) {
   spinGroup.add(mixerRoot)
   scene.add(modelRoot)
 
-  // 收集骨骼静止姿态（模型空间四元数），供世界轴旋转换算
+  // 一次遍历建立姿态索引、材质和取景范围。
+  const box = new THREE.Box3()
+  lastPose.fill(NaN)
   mixerRoot.traverse((obj) => {
-    if (obj.isBone && BONE_NAMES.includes(obj.name)) {
+    if (obj.isBone && Object.hasOwn(BONE_INDEX, obj.name)) {
       const B = new THREE.Quaternion()
       obj.getWorldQuaternion(B)
-      rests[obj.name] = {
+      const entry = {
         node: obj,
         rest: obj.quaternion.clone(),
         B,
         conjB: B.clone().invert(),
       }
+      rests[obj.name] = entry
+      poseBones[BONE_INDEX[obj.name]] = entry
+      // 局部姿态由 applyPose 独占。父节点移动时仍由 Three 更新世界矩阵。
+      obj.matrixAutoUpdate = false
+    }
+    if (obj.isMesh && obj.geometry) {
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox()
+      if (obj.geometry.boundingBox) box.union(obj.geometry.boundingBox)
     }
     if (obj.isSkinnedMesh) {
       obj.frustumCulled = false
@@ -975,13 +1034,6 @@ function handleModelLoaded(gltf) {
   })
 
   // 按真实包围盒取景（预留起跳头部空间与底部空气）
-  const box = new THREE.Box3()
-  mixerRoot.traverse((obj) => {
-    if (obj.isMesh && obj.geometry) {
-      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox()
-      if (obj.geometry.boundingBox) box.union(obj.geometry.boundingBox)
-    }
-  })
   if (box.isEmpty()) box.set(new THREE.Vector3(-0.34, 0, -0.34), new THREE.Vector3(0.34, 1.46, 0.34))
   camFit = {
     top: box.max.y + 0.15,
@@ -1061,6 +1113,9 @@ function fitCamera(fit) {
 
 function handleModelError(err) {
   if (disposed) return
+  if (animationId !== null) cancelAnimationFrame(animationId)
+  animationId = null
+  viewObserver?.disconnect()
   loading.value = false
   error.value = '角色模型加载失败，请刷新重试'
   if (import.meta.env.DEV) {
@@ -1161,18 +1216,18 @@ function updateLookTargets(dt) {
   wheelEnv += ((wheelOpen.value ? 1 : 0) - wheelEnv) * (dt > 0 ? 1 - Math.exp(-8 * dt) : 0)
 }
 
-// 尾根先向后绕过裙摆，第二节抵消俯仰，后续骨节在竖直面内弯曲。
-// restAngle 是各段静止时相对水平线的倾角；越靠近尾尖，响应越慢。
+// 模型的静止姿势已经包含自然下垂和上翘的弧线。这里仅叠加摆动。
+// 越靠近尾尖，允许的弯曲越大，跟随越慢。第一节在裙摆内，限制横摆。
 const tailChain = [
-  { pitch: 0.62, yaw: 0.27, bend: -0.16, restAngle: -0.95, gravity: 0.07, speed: 18 },
-  { pitch: -0.62, yaw: 0.32, minYaw: -0.09, bend: -0.34, restAngle: -0.17, gravity: 0.20, speed: 14 },
-  { pitch: 0, yaw: 0.11, bend: -0.10, restAngle: 0.67, gravity: 0.17, speed: 11 },
-  { pitch: 0, yaw: 0, bend: 0.21, restAngle: 1.31, gravity: 0.10, speed: 9 },
-  { pitch: 0, yaw: 0, bend: 0.25, restAngle: 1.75, gravity: 0.05, speed: 8 },
+  { yawLimit: 0.09, bendLimit: 0.05, drag: 0.010, speed: 18 },
+  { yawLimit: 0.26, bendLimit: 0.12, drag: 0.032, speed: 15 },
+  { yawLimit: 0.19, bendLimit: 0.15, drag: 0.018, speed: 12 },
+  { yawLimit: 0.11, bendLimit: 0.18, drag: 0.008, speed: 10 },
+  { yawLimit: 0.05, bendLimit: 0.24, drag: 0.004, speed: 8 },
 ].map((joint, i) => ({
   ...joint,
   offset: BONE_INDEX['tail' + (i + 1)] * 3,
-  sweep: joint.yaw, curl: joint.bend, sweepV: 0, curlV: 0,
+  sweep: 0, curl: 0, sweepV: 0, curlV: 0,
 }))
 let nextFlick = 3.8
 let lastTailYaw = null
@@ -1185,30 +1240,33 @@ function updateTail(pose, dt, yaw) {
   const turn = dt > 0 ? clamp(Math.atan2(Math.sin(delta), Math.cos(delta)) / dt, -6, 6) : 0
   const steps = Math.ceil(dt * 120)
   const h = steps ? dt / steps : 0
-  let bend = 0
-  for (const joint of tailChain) {
-    const { offset, speed } = joint
-    const drag = joint.yaw * turn * 0.10
-    // 转身和主动甩尾叠加时，避免近身一段向前折进裙摆。
-    const targetYaw = Math.max(joint.minYaw ?? -Infinity, joint.yaw + (pose[offset + 1] - drag) * MOTION)
-    const targetBend = joint.bend + pose[offset + 2] * MOTION
-    // 重力力矩随水平力臂变化；用阻尼弹簧追随主动姿态，首次渲染直接落位。
-    const angle = joint.restAngle + bend
+  for (let k = 0; k < tailChain.length; k++) {
+    const joint = tailChain[k]
+    const { offset, speed, yawLimit, bendLimit, drag } = joint
+    // 相邻骨节分担弯曲，平滑限制挥手、转圈和甩尾同时发生时的峰值。
+    const curl = pose[offset + 2]
+    const before = k ? pose[tailChain[k - 1].offset + 2] : 0
+    const after = k + 1 < tailChain.length ? pose[tailChain[k + 1].offset + 2] : curl
+    const bend = 0.5 * curl + 0.25 * (before + after)
+    const targetYaw = yawLimit * Math.tanh((pose[offset + 1] - drag * turn) / yawLimit) * MOTION
+    const targetBend = bendLimit * Math.tanh(bend / bendLimit) * MOTION
     if (initializing) {
       joint.sweep = targetYaw
-      joint.curl = targetBend - joint.gravity * Math.cos(angle + targetBend)
+      joint.curl = targetBend
     }
     for (let i = 0; i < steps; i++) {
-      const sag = joint.gravity * Math.cos(angle + joint.curl)
       joint.sweepV += ((targetYaw - joint.sweep) * speed - 1.5 * joint.sweepV) * speed * h
-      joint.curlV += ((targetBend - sag - joint.curl) * speed - 1.4 * joint.curlV) * speed * h
+      joint.curlV += ((targetBend - joint.curl) * speed - 1.5 * joint.curlV) * speed * h
       joint.sweep += joint.sweepV * h
       joint.curl += joint.curlV * h
     }
-    bend += joint.curl
-    pose[offset] = joint.pitch
+  }
+  // 读完所有输入后再写回。沿尾巴朝右后方伸出的竖直平面弯曲。
+  for (const joint of tailChain) {
+    const { offset } = joint
+    pose[offset] = 0.49 * joint.curl
     pose[offset + 1] = joint.sweep
-    pose[offset + 2] = joint.curl
+    pose[offset + 2] = 0.87 * joint.curl
   }
 }
 
@@ -1217,9 +1275,7 @@ function evaluateFrame(dt) {
   updateActionLayers(dt)
 
   idleLayer.sampleFn(time, dt, idleLayer)
-  const acc = accOut
-  acc.reset()
-  accumInto(acc, idleLayer.out, 1)
+  const acc = idleLayer.out
   let spinYaw = 0
   for (const L of actionLayers) {
     L.sampleFn(L.t, dt, L)
@@ -1251,14 +1307,18 @@ function evaluateFrame(dt) {
 }
 
 function applyPose(acc) {
-  for (let i = 0; i < NB; i++) {
-    const r = rests[BONE_NAMES[i]]
+  const pose = acc.b
+  for (let i = 0, k = 0; i < NB; i++, k += 3) {
+    const r = poseBones[i]
     if (!r) continue
-    const rx = acc.b[i * 3]
-    const ry = acc.b[i * 3 + 1]
-    const rz = acc.b[i * 3 + 2]
+    const rx = pose[k], ry = pose[k + 1], rz = pose[k + 2]
+    if (lastPose[k] === rx && lastPose[k + 1] === ry && lastPose[k + 2] === rz) continue
+    lastPose[k] = rx
+    lastPose[k + 1] = ry
+    lastPose[k + 2] = rz
     if (rx === 0 && ry === 0 && rz === 0) {
       r.node.quaternion.copy(r.rest)
+      r.node.updateMatrix()
       continue
     }
     // 模型空间旋转 R 换算成骨骼局部增量：L = B⁻¹ · R · B
@@ -1267,7 +1327,9 @@ function applyPose(acc) {
     _qz.setFromAxisAngle(AZ, rz)
     _qR.copy(_qx).multiply(_qy).multiply(_qz)
     _qL.copy(r.conjB).multiply(_qR).multiply(r.B)
-    r.node.quaternion.copy(r.rest).multiply(_qL)
+    // 在临时四元数上完成连乘，避免让中间姿态触发一次 Euler 同步。
+    r.node.quaternion.copy(_qR.copy(r.rest).multiply(_qL))
+    r.node.updateMatrix()
   }
 }
 
@@ -1291,7 +1353,8 @@ function applyRoot(acc, spinYaw) {
   const s = 1 + clamp(acc.ex.stretch, -0.15, 0.15)
   scanLine.x = props.scan
   modelRoot.position.y = acc.ex.rootY
-  squashGroup.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s))
+  const side = 1 / Math.sqrt(s)
+  squashGroup.scale.set(side, s, side)
   spinGroup.rotation.y = currentRotation + spinYaw
 
   if (shadowMesh && shadowMat) {
@@ -1307,11 +1370,12 @@ function animate(frameTime) {
   const dt = Math.min(Math.max((frameTime - previousFrameTime) / 1000, 0), 0.05)
   previousFrameTime = frameTime
   if (!renderer || !scene || !camera) return
-  if (!isActive || (typeof document !== 'undefined' && document.hidden)) return
+  if (typeof document !== 'undefined' && document.hidden) return
 
   if (props.scan === 0 && scanLine.x === 0) return
   time += dt
-  if (modelReady) evaluateFrame(dt)
+  if (!modelReady) return
+  evaluateFrame(dt)
   renderer.render(scene, camera)
 }
 

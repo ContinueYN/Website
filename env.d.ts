@@ -1,3 +1,9 @@
+declare module 'virtual:blog-catalog' {
+  type Post = (typeof import('./src/data/blogPosts.json'))[number]
+  const catalog: Array<Omit<Post, 'content'> & { load: () => Promise<{ default: string }> }>
+  export default catalog
+}
+
 declare module '*.vue' {
   import type { DefineComponent } from 'vue'
   const component: DefineComponent<{}, {}, any>

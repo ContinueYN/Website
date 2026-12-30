@@ -45,6 +45,7 @@ export interface ClusterIntroOptions {
   onReveal: () => void
   /** 首帧渲染完成回调（宿主让加载遮罩淡出，露出已开始旋转的小球） */
   onReady?: () => void
+  onRenderFailure?: (error: unknown) => void
   /**
    * intro（默认）：开场流程，小球自旋等待点击。
    * return：回归流程，首帧即为盖满屏幕的马赛克（「碎开」的页面），
@@ -106,11 +107,26 @@ export async function createClusterIntro(
   container: HTMLElement,
   opts: ClusterIntroOptions
 ): Promise<ClusterIntroHandle> {
-  const disposed = { current: false }
-
-  // ---------- 渲染器 / 场景 / 相机（内联 three-start 的薄壳，避免引入依赖） ----------
   const renderer = new THREE.WebGPURenderer({ antialias: true })
-  await withTimeout('WebGPU renderer 初始化', renderer.init(), 8000)
+  const init = renderer.init()
+  try {
+    await withTimeout('WebGPU renderer 初始化', init, 8000)
+  } catch (error) {
+    // 超时不会取消适配器请求。若它迟到，初始化成功后才可安全释放内部帧循环。
+    void init.then(() => renderer.dispose(), () => {})
+    throw error
+  }
+  try {
+    return mountCluster(container, opts, renderer)
+  } catch (error) {
+    renderer.domElement.remove()
+    renderer.dispose()
+    throw error
+  }
+}
+
+function mountCluster(container: HTMLElement, opts: ClusterIntroOptions, renderer: InstanceType<typeof THREE.WebGPURenderer>): ClusterIntroHandle {
+  const disposed = { current: false }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   renderer.setSize(
     container.clientWidth || window.innerWidth,
@@ -291,12 +307,9 @@ export async function createClusterIntro(
   const { length: numVertices } = positionAttribute.array
   const numFaces = numVertices / 9 // 80
 
-  const facesMesh = new THREE.BatchedMesh(
-    numFaces,
-    numVertices * 6,
-    numVertices * 6,
-    ClusterMaterial
-  )
+  // 每个三棱柱有 8 个非索引三角形。按顶点数分配，避免多余的属性上传和法线计算。
+  const verticesPerFace = 8 * 3
+  const facesMesh = new THREE.BatchedMesh(numFaces, numFaces * verticesPerFace, 0, ClusterMaterial)
   facesMesh.name = 'facesMesh'
 
   const faceCentroid = new THREE.Vector3()
@@ -310,8 +323,28 @@ export async function createClusterIntro(
   const B2 = [0.5, -0.5, 0] as const
   const B3 = [-0.5, 0.5, 0] as const
 
-  let i: number
-  for (i = 0; i < numVertices; i += 9) {
+  // addGeometry 会把属性复制进批缓冲。所有面共用一套临时几何，底面映射也只填一遍。
+  const instanceGeometry = new THREE.BufferGeometry()
+  const attributeArray = new Float32Array(verticesPerFace * 3)
+  const centroidArray = new Float32Array(verticesPerFace * 3)
+  instanceGeometry.setAttribute('position', new THREE.BufferAttribute(attributeArray, 3))
+  instanceGeometry.setAttribute('a_centroid', new THREE.BufferAttribute(centroidArray, 3))
+  // a_base：24 个顶点各自映射到标准三角的三个顶点（x1→B1、x2→B2、x3→B3，
+  // x4/x5/x6 归位到 B1/B2/B3）。平铺时（radialGain=0）只剩前盖三角为有效 +Z 面，
+  // 其余塌缩为退化三角形被剔除，恰好渲染成一个平面三角。
+  const baseArray = new Float32Array([
+    B1[0], B1[1], B1[2], B3[0], B3[1], B3[2], B2[0], B2[1], B2[2],
+    B1[0], B1[1], B1[2], B2[0], B2[1], B2[2], B1[0], B1[1], B1[2],
+    B2[0], B2[1], B2[2], B2[0], B2[1], B2[2], B1[0], B1[1], B1[2],
+    B2[0], B2[1], B2[2], B3[0], B3[1], B3[2], B2[0], B2[1], B2[2],
+    B3[0], B3[1], B3[2], B3[0], B3[1], B3[2], B2[0], B2[1], B2[2],
+    B3[0], B3[1], B3[2], B1[0], B1[1], B1[2], B3[0], B3[1], B3[2],
+    B1[0], B1[1], B1[2], B1[0], B1[1], B1[2], B3[0], B3[1], B3[2],
+    B1[0], B1[1], B1[2], B2[0], B2[1], B2[2], B3[0], B3[1], B3[2],
+  ])
+  instanceGeometry.setAttribute('a_base', new THREE.BufferAttribute(baseArray, 3))
+
+  for (let i = 0; i < numVertices; i += 9) {
     const x1 = positionAttribute.array[i + 0]
     const y1 = positionAttribute.array[i + 1]
     const z1 = positionAttribute.array[i + 2]
@@ -338,8 +371,7 @@ export async function createClusterIntro(
     const z6 = z3 + faceDirection.z * faceExtrusion
 
     // 三棱柱：底三角 x1x2x3 + 顶三角 x4x5x6 + 三个侧面（逐字移植参考）
-    const instanceGeometry = new THREE.BufferGeometry()
-    const attributeArray = new Float32Array([
+    attributeArray.set([
       x1, y1, z1,
       x3, y3, z3,
       x2, y2, z2,
@@ -372,40 +404,16 @@ export async function createClusterIntro(
       x5, y5, z5,
       x6, y6, z6,
     ])
-    instanceGeometry.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(attributeArray, 3)
-    )
-
-    // a_base：24 个顶点各自映射到标准三角的三个顶点（x1→B1、x2→B2、x3→B3，
-    // x4/x5/x6 归位到 B1/B2/B3）。平铺时（radialGain=0）只剩前盖三角为有效 +Z 面，
-    // 其余塌缩为退化三角形被剔除，恰好渲染成一个平面三角。
-    const baseArray = new Float32Array([
-      B1[0], B1[1], B1[2], B3[0], B3[1], B3[2], B2[0], B2[1], B2[2],
-      B1[0], B1[1], B1[2], B2[0], B2[1], B2[2], B1[0], B1[1], B1[2],
-      B2[0], B2[1], B2[2], B2[0], B2[1], B2[2], B1[0], B1[1], B1[2],
-      B2[0], B2[1], B2[2], B3[0], B3[1], B3[2], B2[0], B2[1], B2[2],
-      B3[0], B3[1], B3[2], B3[0], B3[1], B3[2], B2[0], B2[1], B2[2],
-      B3[0], B3[1], B3[2], B1[0], B1[1], B1[2], B3[0], B3[1], B3[2],
-      B1[0], B1[1], B1[2], B1[0], B1[1], B1[2], B3[0], B3[1], B3[2],
-      B1[0], B1[1], B1[2], B2[0], B2[1], B2[2], B3[0], B3[1], B3[2],
-    ])
-    instanceGeometry.setAttribute('a_base', new THREE.Float32BufferAttribute(baseArray, 3))
 
     // a_centroid：这个面的面心（球心坐标系，未平移）。24 个顶点都填同一个值。
     // 不能靠 positionLocal - attribute('position') 求面心：NodeMaterial.setupPosition 里
     // batch() 先于 positionNode 执行，positionNode 内部读到的 positionLocal 尚未应用
     // 批处理矩阵，与 attribute('position') 完全相同 → 差值恒为 0（悬停缩放永远失效）。
-    const centroidArray = new Float32Array(24 * 3)
-    for (let v = 0; v < 24; v++) {
+    for (let v = 0; v < verticesPerFace; v++) {
       centroidArray[v * 3 + 0] = faceCentroid.x
       centroidArray[v * 3 + 1] = faceCentroid.y
       centroidArray[v * 3 + 2] = faceCentroid.z
     }
-    instanceGeometry.setAttribute(
-      'a_centroid',
-      new THREE.Float32BufferAttribute(centroidArray, 3)
-    )
 
     instanceGeometry.translate(-faceCentroid.x, -faceCentroid.y, -faceCentroid.z)
 
@@ -426,8 +434,10 @@ export async function createClusterIntro(
     Math.PI
   )
 
+  // 同一行程中，尚未起步或已经落位的面沿用上一帧矩阵。视口重建后全部失效。
+  const lastLocal = new Float64Array(numFaces)
   function buildGridTargets() {
-    targets.length = 0
+    lastLocal.fill(-1)
     const half = numFaces / 2 // 40 个菱形（每个由 2 个三角拼成）
     const aspect =
       (container.clientWidth || window.innerWidth) /
@@ -453,30 +463,32 @@ export async function createClusterIntro(
     const cellH = worldH / rows
     const cellSize = Math.max(cellW, cellH) * 1.06
 
-    let idx = 0
+    let idx = 0, maxD = 0
     for (let r = 0; r < rows && idx < numFaces; r++) {
       for (let c = 0; c < cols && idx < numFaces; c++) {
         const cx = ((c + 0.5) / cols) * worldW - worldW / 2
         const cy = worldH / 2 - ((r + 0.5) / rows) * worldH
-        for (let h = 0; h < 2 && idx < numFaces; h++, idx++) {
-          targets.push({
-            pos: new THREE.Vector3(cx, cy, 0),
+        const d = Math.hypot(cx, cy)
+        maxD = Math.max(maxD, d)
+        for (let h = 0; h < 2; h++, idx++) {
+          const target = targets[idx] ??= {
+            pos: new THREE.Vector3(),
             quat: h === 0 ? UP_QUAT : DOWN_QUAT,
             scale: cellSize,
-            d: 0,
-          })
+            d,
+          }
+          target.pos.set(cx, cy, 0)
+          target.scale = cellSize
+          target.d = d
         }
       }
     }
-    let maxD = 0
-    for (const t of targets) maxD = Math.max(maxD, Math.hypot(t.pos.x, t.pos.y))
-    for (const t of targets) t.d = maxD > 0 ? Math.hypot(t.pos.x, t.pos.y) / maxD : 0
+    if (maxD > 0) for (const t of targets) t.d /= maxD
   }
 
   // ---------- 平铺：每帧把实例矩阵从「球心」插值到「网格」 ----------
   const tmpPos = new THREE.Vector3()
   const tmpQuatA = new THREE.Quaternion()
-  const tmpQuatB = new THREE.Quaternion()
   const tmpScale = new THREE.Vector3()
   const tmpMatrix = new THREE.Matrix4()
 
@@ -494,10 +506,10 @@ export async function createClusterIntro(
       const target = targets[n]!
       const delay = (reverse ? 1 - target.d : target.d) * RADIAL_STAGGER
       const local = Math.min(1, Math.max(0, (progress - delay) / RADIAL_SPAN))
+      if (local === lastLocal[n]) continue
+      lastLocal[n] = local
       tmpPos.lerpVectors(centroids[n]!, target.pos, local)
-      tmpQuatA.identity()
-      tmpQuatB.copy(target.quat)
-      tmpQuatA.slerp(tmpQuatB, local)
+      tmpQuatA.identity().slerp(target.quat, local)
       const s = 1 + (target.scale - 1) * local
       tmpScale.set(s, s, 1)
       tmpMatrix.compose(tmpPos, tmpQuatA, tmpScale)
@@ -752,7 +764,13 @@ export async function createClusterIntro(
     lastT = now
     if (state === 'spin') innerMesh.rotation.y += dt * SPIN_SPEED
     updateHover(dt)
-    renderPipeline.render()
+    try {
+      renderPipeline.render()
+    } catch (error) {
+      renderer.setAnimationLoop(null)
+      opts.onRenderFailure?.(error)
+      return
+    }
     if (!readyNotified) {
       // 首帧真正渲染完成后（小球已可见）再通知宿主，避免提前判为加载完成
       readyNotified = true
@@ -769,9 +787,10 @@ export async function createClusterIntro(
     renderer.setSize(w, h)
     // 平铺开始后视口尺寸变化：按新尺寸重建网格目标并按当前进度重铺，
     // 否则马赛克仍按旧视口铺放，边缘会露出黑底
-    if (state === 'flatten' || state === 'done') {
+    if (state === 'flatten' || state === 'done' || state === 'return') {
       buildGridTargets()
-      if (flattenProgress) applyFlatten(flattenProgress.p, flattenReverse)
+      // 回归时先以全铺状态停留 800ms，这时补间对象还没有创建。
+      applyFlatten(flattenProgress?.p ?? 1, flattenReverse)
     }
   })
   resizeObserver.observe(container)
@@ -793,6 +812,8 @@ export async function createClusterIntro(
     gsap.killTweensOf(innerMesh.rotation)
     if (flattenProgress) gsap.killTweensOf(flattenProgress)
     renderer.setAnimationLoop(null)
+    renderPipeline.dispose()
+    scenePass.dispose()
     ClusterMaterial.dispose()
     InnerMaterial.dispose()
     facesMesh.dispose()

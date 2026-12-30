@@ -45,29 +45,18 @@ function isDarkTheme() {
   return document.documentElement.classList.contains('dark') || !!(app && app.classList.contains('dark'))
 }
 
-function gpuProbe() {
+function isSoftwareRenderer(gl) {
   try {
-    const canvas = document.createElement('canvas')
-    const gl = canvas.getContext('webgl2')
-    if (!gl) return { ok: false, software: false }
     const dbg = gl.getExtension('WEBGL_debug_renderer_info')
     const name = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : ''
-    const ext = gl.getExtension('WEBGL_lose_context')
-    if (ext) ext.loseContext()
-    return { ok: true, software: /swiftshader|software|llvmpipe/i.test(name) }
+    return /swiftshader|software|llvmpipe/i.test(name)
   } catch {
-    return { ok: false, software: false }
+    return false
   }
 }
 
 export function createBlackHole(container, options = {}) {
   if (!container) return null
-  const gpu = gpuProbe()
-  if (!gpu.ok) {
-    container.classList.add('is-fallback')
-    return null
-  }
-
   const tagName = defineEventHorizon()
 
   const weak =
@@ -92,6 +81,9 @@ export function createBlackHole(container, options = {}) {
   for (const [k, v] of Object.entries(attrs)) bh.setAttribute(k, v)
 
   let destroyed = false
+  let software = false
+  let orb = null
+  let themeObserver = null
   let isStatic = !!options.static
   let active = false
   let tier = null
@@ -106,6 +98,7 @@ export function createBlackHole(container, options = {}) {
 
   function fail() {
     if (destroyed) return
+    themeObserver?.disconnect()
     stopSampler()
     if (orb) {
       orb.remove()
@@ -129,13 +122,19 @@ export function createBlackHole(container, options = {}) {
     fail()
   }
 
+  // Use the actual renderer for tier detection. Creating a second WebGL
+  // context just to query the GPU can evict another canvas on mobile.
+  bh.addEventListener('ready', (event) => {
+    software = isSoftwareRenderer(event.detail.renderer.gl)
+  }, { once: true })
   bh.addEventListener('error', onElementError)
   container.appendChild(bh)
+  if (!bh) return null // synchronous WebGL initialization failure
   if (bh.canvas) bh.canvas.addEventListener('webglcontextlost', onContextLost)
 
   // Frosted disc behind the translucent core (light theme only): a real
   // backdrop blur of the scene behind the canvas, sized to the shadow radius.
-  let orb = document.createElement('div')
+  orb = document.createElement('div')
   orb.className = 'bh-orb'
   container.appendChild(orb)
 
@@ -149,33 +148,31 @@ export function createBlackHole(container, options = {}) {
     vignette: 0
   }
 
+  let lastDark
   function applyTheme() {
     if (!bh) return
     const dark = isDarkTheme()
+    if (lastDark === dark) return
+    lastDark = dark
     bh.params = { ...baseParams, ...THEMES[dark ? 'dark' : 'light'] }
     container.classList.toggle('is-light', !dark)
   }
 
-  applyTheme()
-  let themeObserver = null
-  if (typeof MutationObserver !== 'undefined') {
-    themeObserver = new MutationObserver(applyTheme)
-    const observe = (el) => themeObserver.observe(el, { attributes: true, attributeFilter: ['class'] })
-    observe(document.documentElement)
-    const app = document.getElementById('app')
-    if (app) observe(app)
-  }
-
-  function fit() {
+  let lastWidth = 0
+  let lastHeight = 0
+  function fit(redraw = true) {
     if (!bh || !container) return
     const w = container.clientWidth || 1
     const h = container.clientHeight || 1
+    if (w === lastWidth && h === lastHeight) return
+    lastWidth = w
+    lastHeight = h
     const aspect = w / Math.max(h, 1)
     // 透明背景后吸积盘需要完整收在舞台内：按舞台宽度反推相机距离，留出边距
     const fov = 50
     const tanHalf = Math.tan((fov * Math.PI) / 360)
     const distance = Math.max(4, Math.min(40, 15.2 / (tanHalf * Math.max(aspect, 0.45))))
-    bh.setCamera({ distance, elevation: 7, fov, roll: -16 })
+    bh.setCamera({ distance, elevation: 7, fov, roll: -16 }, redraw)
     if (orb) {
       const holeR = 2.598 / distance / (2 * tanHalf)
       const dia = (2 * holeR * h).toFixed(1) + 'px'
@@ -193,7 +190,7 @@ export function createBlackHole(container, options = {}) {
 
   function startTier() {
     if (tier || !bh) return
-    if (gpu.software) {
+    if (software) {
       applyTier('low', EMERGENCY)
       locked = true
       return
@@ -314,11 +311,20 @@ export function createBlackHole(container, options = {}) {
     fit()
   }
 
-  fit()
+  // The initial palette update submits the first frame after camera and tier setup.
+  fit(false)
   if (isStatic) {
-    bh.setAttribute('paused', '')
-    bh.setTier(TIERS.static)
+    bh.setTier(TIERS.static, false)
     staticApplied = true
+  }
+  applyTheme()
+  if (!bh) return null
+  if (typeof MutationObserver !== 'undefined') {
+    themeObserver = new MutationObserver(applyTheme)
+    const observe = (el) => themeObserver.observe(el, { attributes: true, attributeFilter: ['class'] })
+    observe(document.documentElement)
+    const app = document.getElementById('app')
+    if (app) observe(app)
   }
 
   function destroy() {

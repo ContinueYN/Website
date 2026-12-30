@@ -1,10 +1,10 @@
 <template>
   <section ref="sectionRef" id="skills" class="skills">
     <div ref="shellRef" class="skills-shell">
-      <!-- 标题分列中轴白光两侧 -->
+      <!-- 标题保留文字回退，星砂沿字形逐笔写入。 -->
       <div ref="headRef" class="skills-head" role="heading" aria-level="2" aria-label="我的技能">
-        <span class="skills-word skills-word--left">MY</span>
-        <span class="skills-word skills-word--right">SKILLS</span>
+        <span class="skills-word"><span>MY</span> <span>SKILL</span></span>
+        <canvas ref="dustRef" class="skill-stardust" aria-hidden="true"></canvas>
       </div>
 
       <!-- 帷幕舞台：左右两片帷幕合于中轴，滚动驱动拉开 -->
@@ -201,11 +201,9 @@
 import { ref, shallowRef, computed, nextTick, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useScrollLock } from '../composables/useScrollLock'
 import { createBlackHole } from '../utils/blackHole'
-import ballGlitch from '../assets/images/style-balls/ball-glitch.webp'
-import ballGlass from '../assets/images/style-balls/ball-liquid-glass.webp'
-import ballCard from '../assets/images/style-balls/ball-card-magic.webp'
+import { skillStardust } from '../utils/skillStardust'
+import { pictures } from '@/utils/siteMedia'
 
-import { useScrollStage } from '@/composables/useStageScroll'
 import MobileGlassLink from './MobileGlassLink.vue'
 import { ChevronDown } from 'lucide-vue-next'
 import { mobileQuery } from '@/composables/useDevice'
@@ -216,6 +214,14 @@ const { lock: lockScroll, unlock: unlockScroll } = useScrollLock()
 
 const sectionRef = ref(null)
 const headRef = ref(null)
+const dustRef = ref(null)
+let stardust
+let headingObserver
+const titleMotion = matchMedia('(prefers-reduced-motion: reduce)')
+let headingVisible = false
+function syncMobileTitle() {
+  stardust?.update(headingVisible, titleMotion.matches)
+}
 const shellRef = ref(null)
 const stageRef = ref(null)
 const bhRef = ref(null)
@@ -225,9 +231,9 @@ const mergeReady = ref(false)
 
 // 三颗不同材质的行星：初始相位错开，角速度略异，形成三体公转
 const planets = [
-  { id: 'glitch', phase: -Math.PI / 2, speed: 1.0, img: ballGlitch },
-  { id: 'glass', phase: Math.PI / 6, speed: 1.16, img: ballGlass },
-  { id: 'about', phase: (Math.PI * 5) / 6, speed: 0.88, img: ballCard }
+  { id: 'glitch', phase: -Math.PI / 2, speed: 1.0, img: pictures.ballGlitch },
+  { id: 'glass', phase: Math.PI / 6, speed: 1.16, img: pictures.ballGlass },
+  { id: 'about', phase: (Math.PI * 5) / 6, speed: 0.88, img: pictures.ballCard }
 ]
 const planetEls = []
 
@@ -768,11 +774,6 @@ let io = null
 let ro = null
 let motionMedia = null
 
-// 转场只固定外壳；锚点始终取文档流里的区块，避免翻牌时提前开幕。
-function getAnchor() {
-  return sectionRef.value.getBoundingClientRect().top + window.scrollY
-}
-
 // 先扭紧吸积盘，再让最后一张卡接替黑洞中心。反向滚动沿同一轨迹复原。
 let orbitProgress = 0
 function collapse(p) {
@@ -785,14 +786,36 @@ function collapse(p) {
   const squeeze = easeInOut(clamp01(p / 0.2))
   const vanish = easeInOut(clamp01((p - 0.73) / 0.12))
   const split = easeInCubic(clamp01((p - 0.68) / 0.15))
-  shellRef.value.style.setProperty('--split', `${split * 65}vw`)
-  bhRef.value.style.setProperty('--shrink', (1 - 0.43 * squeeze) * (1 - vanish))
-  bhRef.value.style.setProperty('--twist', `${squeeze * 130 + Math.max(0, p - 0.2) * 285 + vanish * 95}deg`)
+  titleSplit = split * 0.65
+  setHole(bhRef.value, '--shrink', (1 - 0.43 * squeeze) * (1 - vanish))
+  setHole(bhRef.value, '--twist', `${squeeze * 130 + Math.max(0, p - 0.2) * 285 + vanish * 95}deg`)
   blackHole?.setCollapse(squeeze)
   updateBlackHole()
 }
 
-function enter({ active, orbit, title, spread, originY, card, turn, spin, grow, light }) {
+let titleSplit = 0
+let entrySize = null
+let headingRect = null
+let layoutRevision = 0
+function resetEntryLayout() {
+  entrySize = headingRect = null
+  layoutRevision++
+}
+
+// 同一个舞台的动画变量在各自区间外保持常量。仅比较最终写入的值，保留原有精度。
+function motionWriter() {
+  const previous = Object.create(null)
+  return (element, key, value) => {
+    if (previous[key] === value) return
+    element.style.setProperty(key, value)
+    previous[key] = value
+  }
+}
+const setShell = motionWriter()
+const setStage = motionWriter()
+const setHole = motionWriter()
+
+function enter({ active, orbit, title, titleSource, card, turn, spin, grow, light }) {
   const section = sectionRef.value
   const shell = shellRef.value
   const stage = stageRef.value
@@ -800,43 +823,42 @@ function enter({ active, orbit, title, spread, originY, card, turn, spin, grow, 
   const inert = active || orbit > 0
   if (section.inert !== inert) section.inert = inert
   collapse(orbit)
+  // 只测一次落点。画布覆盖切口和标题，直接在同一坐标系中逐粒移动。
+  let cutY = 0
+  if (active && title > 0 && title < 1 && titleSource) {
+    headingRect ??= headRef.value.getBoundingClientRect()
+    cutY = titleSource.y - headingRect.top - headingRect.height / 2
+  }
+  stardust?.update((!active || title > 0) && titleSplit < 0.65, titleMotion.matches,
+    titleSplit, active ? title : 1, cutY, titleSource?.halfWidth)
   if (!active) return
 
   // 拖动滚动条或导航直接跳回 About 时，清掉上一次的开幕进度。
   if (curP !== 0 && !staticMode.value) renderScene(0)
-  shell.style.setProperty('--title', title)
-  shell.style.setProperty('--light', light)
-  shell.style.setProperty('--compact', 1 - spread)
-  if (title > 0 && spread < 1) {
-    const head = headRef.value.getBoundingClientRect()
-    const dy = originY - head.top - head.height / 2
-    shell.style.setProperty('--lift', `${dy * (1 - spread)}px`)
-  } else {
-    shell.style.setProperty('--lift', '0px')
-  }
+  setShell(shell, '--title', clamp01(title / 0.09))
+  setShell(shell, '--light', light)
 
   // 将真实帷幕缩至牌背大小，先转成竖牌，再绕与 About 主牌相同的 Y 轴翻面。
   stage.classList.toggle('is-back', !!card)
   if (!card) return
-  const sx = grow + (1 - grow) * card.offsetHeight / stage.offsetWidth
-  const sy = grow + (1 - grow) * card.offsetWidth / stage.offsetHeight
-  stage.style.setProperty('--pose', `perspective(1200px) rotateY(${turn}deg) rotate(${spin}deg) scale(${sx}, ${sy})`)
+  if (!entrySize) {
+    entrySize = {
+      cardW: card.offsetWidth, cardH: card.offsetHeight,
+      stageW: stage.offsetWidth, stageH: stage.offsetHeight
+    }
+  }
+  const { cardW, cardH, stageW, stageH } = entrySize
+  const sx = grow + (1 - grow) * cardH / stageW
+  const sy = grow + (1 - grow) * cardW / stageH
+  setStage(stage, '--pose', `perspective(1200px) rotateY(${turn}deg) rotate(${spin}deg) scale(${sx}, ${sy})`)
   const radius = 24 - 4 * grow
-  stage.style.setProperty('--corner', `${radius / sx}px / ${radius / sy}px`)
+  setStage(stage, '--corner', `${radius / sx}px / ${radius / sy}px`)
 }
 
-defineExpose({ sectionRef, enter })
-
-useScrollStage({
-  anchor: getAnchor,
-  travel: () => Math.max(1200, window.innerHeight * 1.6),
-  enabled: () => !staticMode.value && !terminalVisible.value,
-  ready: () => !sectionRef.value.inert,
-  progress: () => curP,
-  render: renderScene,
-})
+defineExpose({ sectionRef, enter, renderScene, resetEntryLayout, layoutRevision: () => layoutRevision })
 
 function measure() {
+  resetEntryLayout()
   const stage = stageRef.value
   if (!stage) return
   const w = stage.clientWidth
@@ -855,13 +877,13 @@ function renderScene(p) {
   // 帷幕一开始拉开，中轴白光即刻收束消失；合上时在最后一段平滑回现
   const beam = 1 - easeOutCubic(clamp01(open / 0.05))
   const seam = Math.max(0, Math.sin(clamp01((p - 0.02) / 0.22) * Math.PI))
-  stage.style.setProperty('--open', open.toFixed(4))
-  stage.style.setProperty('--seam', seam.toFixed(4))
+  setStage(stage, '--open', open.toFixed(4))
+  setStage(stage, '--seam', seam.toFixed(4))
   // 舞台底板随揭幕淡出，避免融合星体外圈残留卡片边框
   const panel = 1 - easeInOut(clamp01((open - 0.04) / 0.46))
-  stage.style.setProperty('--panel', panel.toFixed(4))
+  setStage(stage, '--panel', panel.toFixed(4))
   stage.classList.toggle('is-open', open > 0.995)
-  shell.style.setProperty('--beam', beam.toFixed(4))
+  setShell(shell, '--beam', beam.toFixed(4))
 
   const mergeT = clamp01((p - MERGE_START) / (MERGE_END - MERGE_START))
   const shrink = (1 - 0.26 * easeInOut(clamp01(p / MERGE_START))) * (1 - easeInOut(mergeT))
@@ -871,20 +893,21 @@ function renderScene(p) {
   const R0 = metrics.R0
   // 三球先滑轮向中心完成融合，融合结束后才开始淡出
   const ballFade = 1 - easeInOut(clamp01((p - MERGE_END) / 0.07))
+  const r = R0 * shrink
+  const s = (1 - 0.45 * easeInCubic(mergeT)).toFixed(4)
+  const opacity = clamp01(appear * ballFade).toFixed(3)
 
   for (let i = 0; i < planetEls.length; i++) {
     const el = planetEls[i]
     if (!el) continue
     const pl = planets[i]
     const ang = pl.phase + baseAng * pl.speed
-    const r = R0 * shrink
+    const sinAng = Math.sin(ang)
     const x = Math.cos(ang) * r
-    const y = Math.sin(ang) * r * 0.58
-    const s = 1 - 0.45 * easeInCubic(mergeT)
-    const op = appear * ballFade
-    el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${s.toFixed(4)})`
-    el.style.opacity = clamp01(op).toFixed(3)
-    el.style.zIndex = Math.sin(ang) > 0 ? '4' : '2'
+    const y = sinAng * r * 0.58
+    el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${s})`
+    el.style.opacity = opacity
+    el.style.zIndex = sinAng > 0 ? '4' : '2'
   }
 
   // 融合完成后，黑洞星体从中心径向扩散到全尺寸
@@ -900,7 +923,7 @@ function renderScene(p) {
   if (mergeReady.value !== ready) mergeReady.value = ready
 
   const ft = clamp01((p - (MERGE_END - 0.08)) / 0.16)
-  stage.style.setProperty('--merge-flash', Math.sin(ft * Math.PI).toFixed(4))
+  setStage(stage, '--merge-flash', Math.sin(ft * Math.PI).toFixed(4))
   updateBlackHole()
 }
 
@@ -913,11 +936,11 @@ function updateBlackHole() {
 
 function syncMotionMode() {
   syncGlass()
+  if (!isMobile && titleMotion.matches) stardust?.update(true, true)
   if (motionMedia?.matches) {
     staticMode.value = false
     blackHole?.setStatic(false)
     renderScene(0)
-    updateBlackHole()
   } else {
     collapse(0)
     staticMode.value = true
@@ -938,9 +961,11 @@ function onSceneResize() {
 }
 
 onMounted(() => {
-  if (bhRef.value) blackHole = createBlackHole(bhRef.value)
+  stardust = skillStardust(dustRef.value)
+  // 让首次光追直接使用最终档位，避免移动端和减弱动效模式先绘一张动态帧。
+  if (!isMobile) motionMedia = window.matchMedia('(prefers-reduced-motion: no-preference)')
+  if (bhRef.value) blackHole = createBlackHole(bhRef.value, { static: !motionMedia?.matches })
   measure()
-  renderScene(staticMode.value ? 1 : 0)
 
   // 跟踪舞台可见性：进入视口淡入上浮，离屏时暂停环境动画
   io = new IntersectionObserver(
@@ -964,18 +989,26 @@ onMounted(() => {
 
   window.addEventListener('keydown', onKeydown)
   if (isMobile) {
+    headingObserver = new IntersectionObserver(([entry]) => {
+      headingVisible = entry.isIntersecting
+      syncMobileTitle()
+    })
+    headingObserver.observe(headRef.value)
+    titleMotion.addEventListener('change', syncMobileTitle)
     syncMotionMode()
     return
   }
 
-  // 桌面端：滚动锁住舞台位置，输入驱动动画；移动端 / 减弱动效：展示融合后的星体静帧
-  motionMedia = window.matchMedia('(prefers-reduced-motion: no-preference)')
+  // 桌面按实际滚动距离开幕；移动端和减弱动效模式直接展示融合后的星体。
   motionMedia.addEventListener('change', syncMotionMode)
   syncMotionMode()
 })
 
 onBeforeUnmount(() => {
   disposed = true
+  stardust?.dispose()
+  headingObserver?.disconnect()
+  titleMotion.removeEventListener('change', syncMobileTitle)
   if (io) io.disconnect()
   io = null
   if (ro) ro.disconnect()
@@ -999,7 +1032,7 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
-/* ============ 舞台外壳：标题分列中轴两侧，舞台严格居中 ============ */
+/* ============ 舞台外壳与星砂标题 ============ */
 .skills-shell {
   position: relative;
   width: 100%;
@@ -1009,34 +1042,52 @@ onBeforeUnmount(() => {
 }
 
 .skills-head {
+  position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
   width: 100%;
-  margin-bottom: 1.4rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  letter-spacing: 0.5em;
-  color: var(--text-muted);
+  height: 1.06em;
+  font-size: clamp(25px, 3.2vw, 40px);
+  margin-bottom: 0.62em;
+  color: #79bfee;
+  pointer-events: none;
   user-select: none;
 }
 
 .skills-word {
-  flex: 1 1 0;
+  display: grid;
+  width: min(68%, 520px);
+  grid-template-columns: 1fr 1fr;
+  text-align: center;
+  font: 600 1.08em/1 Georgia, 'Times New Roman', serif;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
 }
 
-.dark .skills-head {
-  color: rgba(226, 236, 255, 0.78);
-  text-shadow: 0 0 18px rgba(125, 170, 255, 0.45);
+.skills-head:not(.has-stardust) .skills-word > span {
+  background: linear-gradient(#75caff, #b8ceff 52%, #ffacca);
+  background-clip: text;
+  color: transparent;
+}
+.dark .skills-head:not(.has-stardust) .skills-word > span {
+  background: none;
+  color: inherit;
 }
 
-.skills-word--left {
-  text-align: right;
-  padding-right: 1.7rem;
+.skill-stardust {
+  display: block;
+  position: absolute;
+  width: 100%;
+  height: 2em;
+  filter: drop-shadow(0 1px 1px rgb(70 92 151 / 24%));
 }
 
-.skills-word--right {
-  text-align: left;
-  padding-left: 1.7rem;
+.has-stardust .skills-word { visibility: hidden; }
+.dark .skills-head { color: #e3eeff; }
+
+.dark .skill-stardust {
+  filter: drop-shadow(0 1px 2px #10112f) drop-shadow(0 0 6px rgb(129 152 255 / 52%));
 }
 
 /* ============ 帷幕舞台 ============ */
@@ -1067,8 +1118,11 @@ onBeforeUnmount(() => {
   transform: translateY(0);
 }
 
-/* 桌面端：转场结束时，外壳从固定定位交回居中布局，舞台位置不变。 */
+/* 桌面只固定呈现层，#skills 始终留在文档流中作为导航锚点。 */
 @media (min-width: 769px) and (prefers-reduced-motion: no-preference) {
+  @property --shrink { syntax: '*'; inherits: false; }
+  @property --twist { syntax: '*'; inherits: false; }
+
   .skills {
     display: flex;
     align-items: center;
@@ -1080,19 +1134,22 @@ onBeforeUnmount(() => {
   .skills-head {
     position: absolute;
     bottom: 100%;
-    left: 1rem;
-    right: 1rem;
-    width: auto;
+    left: 50%;
+    width: 100vw;
+    transform: translateX(-50%);
+    /* 头像进度环底部至幕顶的可用高度随窗口变化。 */
+    font-size: clamp(26px, min(4vh, 3.65vw), 40px);
+    margin-bottom: clamp(7px, calc(25vh - 180px - 0.5em), 66px);
   }
 
   .skills .beam {
-    top: -2.75rem;
+    top: -0.5rem;
     bottom: -2.75rem;
   }
 
   .skills .curtain-stage {
     transition: none;
-    touch-action: none;
+    touch-action: pan-y pinch-zoom;
     /* 给标题和进度环留出空间，矮屏也不重叠。 */
     max-height: min(72vh, max(50vh, 100vh - 15rem));
     opacity: 1;
@@ -1103,35 +1160,24 @@ onBeforeUnmount(() => {
     visibility: hidden;
   }
 
-  .is-collapsing .skills-word--left { transform: translateX(calc(-1 * var(--split))); }
-  .is-collapsing .skills-word--right { transform: translateX(var(--split)); }
   .is-collapsing .black-hole {
     rotate: var(--twist);
     scale: var(--shrink);
   }
 
-  .is-collapsing .skills-shell,
-  .is-entering .skills-shell {
+  .skills:not(.is-gone) .skills-shell {
     position: fixed;
     inset: 0;
     margin: auto;
     height: fit-content;
+  }
+  .is-collapsing .skills-shell,
+  .is-entering .skills-shell {
     pointer-events: none;
   }
 
   .is-entering .skills-head {
     opacity: var(--title);
-  }
-
-  /* 两个词先在切口里合为一行，再以各自的内侧为轴分开。 */
-  .is-entering .skills-word {
-    transform-origin: right center;
-    transform: translateY(var(--lift)) scale(calc(1 - 0.18 * var(--compact)));
-  }
-
-  .is-entering .skills-word--right {
-    transform-origin: left center;
-    transform: translate(calc(-2.45rem * var(--compact)), var(--lift)) scale(calc(1 - 0.18 * var(--compact)));
   }
 
   /* 等待翻牌时不绘制不可见的实时玻璃，保留舞台尺寸供标题对齐。 */
@@ -2441,16 +2487,8 @@ onBeforeUnmount(() => {
   }
 
   .skills-head {
-    font-size: 0.78rem;
+    font-size: clamp(21px, 6.25vw, 30px);
     margin-bottom: 1rem;
-  }
-
-  .skills-word--left {
-    padding-right: 1.1rem;
-  }
-
-  .skills-word--right {
-    padding-left: 1.1rem;
   }
 
   .curtain-stage {

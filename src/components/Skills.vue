@@ -11,6 +11,8 @@
       <div ref="stageRef" class="curtain-stage" :class="{ visible: isVisible }">
         <div class="stage-interior">
           <!-- 三个不同风格的星球：故障 / 液态玻璃 / About 卡牌 -->
+          <!-- 拖尾光带：沿轨道画在三颗行星身后 -->
+          <canvas ref="trailRef" class="planet-trails" aria-hidden="true"></canvas>
           <div
             v-for="(planet, i) in isMobile ? [] : planets"
             :key="planet.id"
@@ -19,9 +21,7 @@
             :class="'planet--' + planet.id"
             aria-hidden="true"
           >
-            <div class="sphere">
-              <img class="ball-img" :src="planet.img" alt="" draggable="false" />
-            </div>
+            <div class="sphere"></div>
           </div>
 
           <!-- 融合后的黑洞星体（WebGL2 实时渲染） -->
@@ -202,7 +202,6 @@ import { ref, shallowRef, computed, nextTick, watch, onMounted, onBeforeUnmount 
 import { useScrollLock } from '../composables/useScrollLock'
 import { createBlackHole } from '../utils/blackHole'
 import { skillStardust } from '../utils/skillStardust'
-import { pictures } from '@/utils/siteMedia'
 
 import MobileGlassLink from './MobileGlassLink.vue'
 import { ChevronDown } from 'lucide-vue-next'
@@ -231,11 +230,295 @@ const mergeReady = ref(false)
 
 // 三颗不同材质的行星：初始相位错开，角速度略异，形成三体公转
 const planets = [
-  { id: 'glitch', phase: -Math.PI / 2, speed: 1.0, img: pictures.ballGlitch },
-  { id: 'glass', phase: Math.PI / 6, speed: 1.16, img: pictures.ballGlass },
-  { id: 'about', phase: (Math.PI * 5) / 6, speed: 0.88, img: pictures.ballCard }
+  { id: 'glitch', phase: -Math.PI / 2, speed: 1.0 },
+  { id: 'glass', phase: Math.PI / 6, speed: 1.16 },
+  { id: 'about', phase: (Math.PI * 5) / 6, speed: 0.88 }
 ]
 const planetEls = []
+
+// ============ 行星质感与拖尾 ============
+// 球体不再用图片：按大黑洞着色器逐像素烘一张小贴图（浅色 = liquidGlass 玻璃球，深色 = 黑球 + 光子环），
+// 拖尾沿公转轨道铺开，用多条带噪声包络的细光丝模拟吸积盘被甩出的纹理。
+const trailRef = ref(null)
+const TRAIL_SPAN = 1.55
+const TRAIL_SEGMENTS = 56
+const TRAIL_STRANDS = 11
+// 与 blackHole.js THEMES 对应：浅色 白/天蓝/粉，深色 蓝白/蓝紫
+const TRAIL_THEME = {
+  light: { core: [255, 255, 255], body: [98, 160, 252], glow: [255, 140, 208] },
+  dark: { core: [240, 243, 255], body: [104, 120, 255], glow: [96, 70, 255] }
+}
+let trailSize = { w: 0, h: 0, dpr: 1 }
+let trailLast = { r: 0, s: 1, opacity: 0 }
+let trailObserver = null
+
+const clampN = (v, a, b) => (v < a ? a : v > b ? b : v)
+function smooth(e0, e1, x) {
+  const t = clampN((x - e0) / (e1 - e0), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+const toSrgb = (v) => Math.pow(clampN(v, 0, 1), 1 / 2.2)
+function hash1(n) {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453
+  return s - Math.floor(s)
+}
+function noise1(t) {
+  const i = Math.floor(t)
+  const f = t - i
+  const s = f * f * (3 - 2 * f)
+  return hash1(i) * (1 - s) + hash1(i + 1) * s
+}
+
+// 球体贴图：边长 SPHERE_TEX，球径占 1 / SPHERE_FILL（余量留给外圈光子环与辉光）
+const SPHERE_TEX = 192
+const SPHERE_FILL = 1.44
+
+function paintSphere(dark) {
+  const S = SPHERE_TEX
+  const cvs = document.createElement('canvas')
+  cvs.width = S
+  cvs.height = S
+  const ctx = cvs.getContext('2d')
+  if (!ctx) return ''
+  const img = ctx.createImageData(S, S)
+  const data = img.data
+  const R = S / (SPHERE_FILL * 2)
+  const c = S / 2
+  // 画布 y 向下：主光在左上，粉色折射落在右下（对应 liquidGlass 的 normalize(-0.52, 0.85) 与 normalize(0.60, -0.80)）
+  const lx = -0.522
+  const ly = -0.853
+  const kx = 0.6
+  const ky = 0.8
+  // 浅色玻璃体颜色（sRGB，取自 THEMES.light 的 diskTint 天蓝与 diskTint2 粉）：玻璃体 / 粉折射 / 蓝粉虹彩边
+  const bodyBase = [146, 194, 250]
+  const pinkBase = [246, 190, 230]
+  const iridBlue = [188, 220, 255]
+  const iridPink = [246, 204, 240]
+  // THEMES.dark：shadowTint [0.004,0.008,0.032] / glowTint [0.74,0.80,1.36]
+  const shadowCol = [0.004, 0.008, 0.032]
+  const glowCol = [0.74, 0.8, 1.36]
+  const ringCol = [0.95, 0.97, 1.24]
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const dx = x + 0.5 - c
+      const dy = y + 0.5 - c
+      const dist = Math.hypot(dx, dy)
+      const g = dist / R
+      const idx = (y * S + x) * 4
+      const inv = 1 / Math.max(dist, 1e-4)
+      const ux = dx * inv
+      const uy = dy * inv
+      const light = ux * lx + uy * ly
+      if (!dark) {
+        if (g >= SPHERE_FILL) continue
+        // 半透明白光晕：贴边最亮、向外指数衰减；rimRing 是紧贴球缘的清晰白光环（对应深色的光子环）
+        const lit = 0.5 + 0.5 * smooth(-0.8, 0.8, light)
+        const edgeFade = 1 - smooth(SPHERE_FILL - 0.16, SPHERE_FILL - 0.015, g)
+        const haloA = 0.72 * Math.exp(-Math.max(0, g - 1) * 5.6) * smooth(0.72, 0.995, g) * lit * edgeFade
+        const rimRing = Math.exp(-Math.pow((g - 1.0) / 0.036, 2)) * (0.55 + 0.45 * lit)
+        if (g >= 1.0) {
+          const a = clampN(haloA + rimRing * 0.95 * edgeFade, 0, 1)
+          if (a <= 0.003) continue
+          data[idx] = 255
+          data[idx + 1] = 255
+          data[idx + 2] = 255
+          data[idx + 3] = Math.round(255 * a)
+          continue
+        }
+        // —— liquidGlass：乳蓝玻璃体，右下透粉，左上缘亮月牙与焦散带，越靠边越实 ——
+        const pink = smooth(0.05, 0.95, ux * kx + uy * ky)
+        const body = mix3(bodyBase, pinkBase, pink * 0.68)
+        const rim = smooth(0.55, 0.98, g)
+        const caustic = Math.exp(-Math.pow((g - 0.82) / 0.12, 2)) * (0.25 + 0.75 * smooth(-0.55, 0.85, light))
+        const spec = smooth(0.74, 0.9, g) * smooth(1.0, 0.88, g) * smooth(0.05, 0.9, light)
+        const hi = clampN(spec * 0.95 + caustic * 0.34 + rim * 0.14, 0, 1.05)
+        const k = 0.9 + 0.1 * (1 - g)
+        const irid = mix3(iridBlue, iridPink, 0.5 + 0.5 * ux)
+        const glassA = clampN(0.5 + 0.26 * Math.pow(g, 2.2) + hi * 0.4, 0, 0.97) * (1 - smooth(0.985, 1.05, g))
+        // 白光渗入玻璃：haloA 晕染边缘，rimRing 在贴边处压出一道清晰白环
+        const ringW = clampN(rimRing * 0.88, 0, 1)
+        const cover = clampN(haloA + ringW * 0.5, 0, 1) * (1 - glassA)
+        const a = clampN(glassA + cover, 0, 0.99)
+        const inv = 1 / Math.max(a, 1e-4)
+        for (let ch = 0; ch < 3; ch++) {
+          const v = (body[ch] * k + irid[ch] * rim * 0.18) / 255
+          let c = clampN(v + (1 - v) * hi * 0.95, 0, 1)
+          c += (1 - c) * ringW
+          data[idx + ch] = Math.round(255 * clampN((c * glassA + cover) * inv, 0, 1))
+        }
+        data[idx + 3] = Math.round(255 * a)
+      } else if (g <= 1.0) {
+        // —— 不透明阴影：近黑带极轻靛蓝抬升，向光侧略亮；贴边一圈内辉光 ——
+        const lift = 0.55 + 0.45 * Math.max(0, light)
+        const inner = Math.exp(-(1 - g) * 11) * (0.2 + 0.8 * smooth(-0.5, 0.9, light))
+        const a = 1 - smooth(0.995, 1.03, g)
+        data[idx] = Math.round(255 * toSrgb(shadowCol[0] * (0.6 + 1.6 * lift) + glowCol[0] * inner * 0.26))
+        data[idx + 1] = Math.round(255 * toSrgb(shadowCol[1] * (0.6 + 1.6 * lift) + glowCol[1] * inner * 0.26))
+        data[idx + 2] = Math.round(255 * toSrgb(shadowCol[2] * (0.6 + 1.6 * lift) + glowCol[2] * inner * 0.26))
+        data[idx + 3] = Math.round(255 * a)
+      } else {
+        // —— 阴影外：紧贴边缘的光子环 + 向外衰减的蓝紫辉光，向光侧更亮 ——
+        if (g >= SPHERE_FILL) continue
+        const ang = 0.34 + 0.66 * smooth(-0.75, 0.8, light)
+        const ring = Math.exp(-Math.pow((g - 1.035) / 0.028, 2)) * ang
+        const halo = Math.exp(-(g - 1) * 5.2) * (0.3 + 0.7 * smooth(-0.6, 0.9, light))
+        const edgeFade = 1 - smooth(SPHERE_FILL - 0.14, SPHERE_FILL - 0.01, g)
+        const a = clampN(ring * 1.15 + halo * 0.42, 0, 1) * edgeFade
+        if (a <= 0.003) continue
+        const col = mix3(glowCol, ringCol, clampN(ring * 1.25, 0, 1))
+        data[idx] = Math.round(255 * toSrgb(col[0]))
+        data[idx + 1] = Math.round(255 * toSrgb(col[1]))
+        data[idx + 2] = Math.round(255 * toSrgb(col[2]))
+        data[idx + 3] = Math.round(255 * a)
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  return cvs.toDataURL('image/png')
+}
+
+// 主题切换时把两张球体贴图写进舞台的 CSS 变量，.sphere::before 按主题取用
+function mountSphereTextures() {
+  const stage = stageRef.value
+  if (!stage) return
+  stage.style.setProperty('--ball-light', 'url("' + paintSphere(false) + '")')
+  stage.style.setProperty('--ball-dark', 'url("' + paintSphere(true) + '")')
+}
+
+function trailIsDark() {
+  const root = document.documentElement
+  const app = document.getElementById('app')
+  const shell = app && app.firstElementChild
+  return root.classList.contains('dark') || !!(shell && shell.classList.contains('dark'))
+}
+
+function sizeTrails() {
+  const canvas = trailRef.value
+  const stage = stageRef.value
+  if (!canvas || !stage) return
+  const w = stage.clientWidth
+  const h = stage.clientHeight
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  if (!w || !h) return
+  if (trailSize.w === w && trailSize.h === h && trailSize.dpr === dpr) return
+  trailSize = { w, h, dpr }
+  canvas.width = Math.round(w * dpr)
+  canvas.height = Math.round(h * dpr)
+}
+
+function mixRgb(a, b, t) {
+  return [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t), Math.round(a[2] + (b[2] - a[2]) * t)]
+}
+function trailRgba(c, a) {
+  return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + Math.round(a * 1000) / 1000 + ')'
+}
+
+function drawTrails(r, s, opacity) {
+  if (isMobile) return
+  trailLast = { r, s, opacity }
+  const canvas = trailRef.value
+  if (!canvas) return
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const { w, h, dpr } = trailSize
+  if (!w || !h) return
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  if (opacity <= 0.002 || r <= 0) return
+  const dark = trailIsDark()
+  const pal = TRAIL_THEME[dark ? 'dark' : 'light']
+  const ballD = (planetEls[0] && planetEls[0].offsetWidth) || 104
+  const ballR = ballD * 0.5 * s
+  const cx = w / 2
+  const cy = h / 2
+  const baseAng = curP * Math.PI * 3.1
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over'
+  ctx.lineCap = 'round'
+  const seg = (ax, ay, bx, by, lw, color, alpha) => {
+    if (alpha <= 0.002) return
+    ctx.beginPath()
+    ctx.moveTo(ax, ay)
+    ctx.lineTo(bx, by)
+    ctx.lineWidth = lw
+    ctx.strokeStyle = trailRgba(color, alpha)
+    ctx.stroke()
+  }
+  for (let i = 0; i < planets.length; i++) {
+    const pl = planets[i]
+    const ang = pl.phase + baseAng * pl.speed
+    const span = TRAIL_SPAN * pl.speed
+    // 每颗行星的细丝参数（固定种子，滚动时形态稳定）
+    const strands = []
+    for (let j = 0; j < TRAIL_STRANDS; j++) {
+      const seed = i * 17.3 + j * 5.7 + 2.1
+      const ra = hash1(seed * 1.37)
+      const rb = hash1(seed * 2.91 + 4.2)
+      strands.push({
+        off: ((j + 0.5) / TRAIL_STRANDS * 2 - 1) * (0.86 + 0.1 * ra) + (rb - 0.5) * 0.08,
+        reach: 0.55 + 0.45 * rb,
+        f1: 1.3 + ra * 2.2,
+        f2: 4.2 + rb * 4.6,
+        p1: ra * 19.0,
+        p2: rb * 31.0,
+        gain: 0.4 + 0.6 * ra
+      })
+    }
+    // 采样轨道点与法线
+    const pts = []
+    for (let k = 0; k <= TRAIL_SEGMENTS; k++) {
+      const u = k / TRAIL_SEGMENTS
+      const a = ang - span * u
+      const tx = -Math.sin(a) * r
+      const ty = Math.cos(a) * r * 0.58
+      const tl = Math.hypot(tx, ty) || 1
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.58, u, -ty / tl, tx / tl])
+    }
+    const fadeAt = (u) => Math.pow(1 - u, dark ? 1.9 : 1.55) * opacity
+    // 拖尾半宽：深色贴着球尾约 0.95 球半径再收尖；浅色整体更细、尖端收得更快，免得和浅色天空糊成一片
+    const hw = dark
+      ? (u) => ballR * (0.92 * Math.pow(1 - u, 0.85) + 0.06)
+      : (u) => ballR * (0.84 * Math.pow(1 - u, 0.9) + 0.05)
+    // 1) 辉光 + 主体光带 + 内芯热带
+    for (let k = 0; k < TRAIL_SEGMENTS; k++) {
+      const pa = pts[k]
+      const pb = pts[k + 1]
+      const um = (pa[2] + pb[2]) / 2
+      const fade = fadeAt(um)
+      if (fade < 0.003) continue
+      const h = hw(um)
+      const col = um < 0.4 ? mixRgb(pal.core, pal.body, um / 0.4) : mixRgb(pal.body, pal.glow, (um - 0.4) / 0.6)
+      // 外层辉光：浅色只留极淡的一圈，否则和主体同色叠在一起显胖
+      seg(pa[0], pa[1], pb[0], pb[1], dark ? h * 2.6 + 9 : h * 2.3 + 8, um < 0.5 ? pal.body : pal.glow, fade * (dark ? 0.04 : 0.03))
+      seg(pa[0], pa[1], pb[0], pb[1], h * 2, col, fade * (dark ? 0.09 : 0.17))
+      seg(pa[0], pa[1], pb[0], pb[1], h * (dark ? 0.6 : 0.56), mixRgb(pal.core, pal.body, Math.min(1, um * 1.4)), fade * (dark ? 0.15 : 0.34))
+    }
+    // 2) 细光丝：贴着轨道弯曲，各自有长短、粗细和明暗断续，像被拉长的盘面条纹
+    for (let j = 0; j < strands.length; j++) {
+      const st = strands[j]
+      const aoff = Math.abs(st.off)
+      const lw = ballD * ((0.016 * st.gain + 0.009) * s) + 0.5
+      const baseCol = aoff < 0.5 ? mixRgb(pal.core, pal.body, 0.25 + aoff * 1.2) : mixRgb(pal.body, pal.glow, (aoff - 0.5) * 1.6)
+      for (let k = 0; k < TRAIL_SEGMENTS; k++) {
+        const pa = pts[k]
+        const pb = pts[k + 1]
+        const um = (pa[2] + pb[2]) / 2
+        const uu = um / st.reach
+        if (uu >= 1) break
+        const fade = Math.pow(1 - uu, 1.35) * fadeAt(um) * st.gain
+        if (fade < 0.004) continue
+        const n = noise1(um * st.f1 * 9 + st.p1) * 0.65 + noise1(um * st.f2 * 9 + st.p2) * 0.35
+        const env = smooth(0.24, 0.76, n)
+        const ha = hw(pa[2]) * st.off
+        const hb = hw(pb[2]) * st.off
+        const col = um < 0.45 ? baseCol : mixRgb(baseCol, pal.glow, (um - 0.45) / 0.55)
+        seg(pa[0] + pa[3] * ha, pa[1] + pa[4] * ha, pb[0] + pb[3] * hb, pb[1] + pb[4] * hb, lw * (0.5 + (1 - uu) * 0.5), col, fade * env * (dark ? 0.85 : 0.82))
+      }
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over'
+}
 
 // ============ 右帷幕：与 Projects 相同的实时玻璃 ============
 const curtainComponent = shallowRef('div')
@@ -865,6 +1148,7 @@ function measure() {
   const h = stage.clientHeight
   if (!w || !h) return
   metrics = { w, h, R0: Math.min(w * 0.29, h * 0.46) }
+  sizeTrails()
 }
 
 function renderScene(p) {
@@ -894,8 +1178,10 @@ function renderScene(p) {
   // 三球先滑轮向中心完成融合，融合结束后才开始淡出
   const ballFade = 1 - easeInOut(clamp01((p - MERGE_END) / 0.07))
   const r = R0 * shrink
-  const s = (1 - 0.45 * easeInCubic(mergeT)).toFixed(4)
-  const opacity = clamp01(appear * ballFade).toFixed(3)
+  const sNum = 1 - 0.45 * easeInCubic(mergeT)
+  const s = sNum.toFixed(4)
+  const opacityNum = clamp01(appear * ballFade)
+  const opacity = opacityNum.toFixed(3)
 
   for (let i = 0; i < planetEls.length; i++) {
     const el = planetEls[i]
@@ -909,6 +1195,7 @@ function renderScene(p) {
     el.style.opacity = opacity
     el.style.zIndex = sinAng > 0 ? '4' : '2'
   }
+  drawTrails(r, sNum, opacityNum)
 
   // 融合完成后，黑洞星体从中心径向扩散到全尺寸
   const starT = clamp01((p - MERGE_END) / (1 - MERGE_END))
@@ -963,9 +1250,17 @@ function onSceneResize() {
 onMounted(() => {
   stardust = skillStardust(dustRef.value)
   // 让首次光追直接使用最终档位，避免移动端和减弱动效模式先绘一张动态帧。
+  // 桌面端按两套主题各烘一张球体贴图（浅色玻璃球 / 深色黑球）
+  if (!isMobile) mountSphereTextures()
   if (!isMobile) motionMedia = window.matchMedia('(prefers-reduced-motion: no-preference)')
   if (bhRef.value) blackHole = createBlackHole(bhRef.value, { static: !motionMedia?.matches })
   measure()
+
+  // 切换浅色/深色主题时立即重绘拖尾配色（拖尾并非 CSS 控制，需重新上色）。
+  trailObserver = new MutationObserver(() => {
+    if (trailLast.opacity > 0.002) drawTrails(trailLast.r, trailLast.s, trailLast.opacity)
+  })
+  trailObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
 
   // 跟踪舞台可见性：进入视口淡入上浮，离屏时暂停环境动画
   io = new IntersectionObserver(
@@ -1016,6 +1311,8 @@ onBeforeUnmount(() => {
   ro = null
   motionMedia?.removeEventListener('change', syncMotionMode)
   motionMedia = null
+  trailObserver?.disconnect()
+  trailObserver = null
   window.removeEventListener('keydown', onKeydown)
   if (blackHole) {
     blackHole.destroy()
@@ -1096,7 +1393,7 @@ onBeforeUnmount(() => {
   --seam: 0;
   --panel: 1;
   --merge-flash: 0;
-  --planet: clamp(92px, 15vw, 150px);
+  --planet: clamp(70px, 8.2vw, 98px);
 
   position: relative;
   width: 100%;
@@ -1242,27 +1539,41 @@ onBeforeUnmount(() => {
   isolation: isolate;
 }
 
-/* —— 三颗风格小球：直接使用 style-balls 图片 —— */
+/* 行星拖尾光带：画布夹在舞台背景与三颗球之间，逐帧由 renderScene 重绘 */
+.planet-trails {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* 行星球体：贴图由 paintSphere 按大黑洞着色器烘焙（浅色玻璃球 / 深色黑球 + 光子环），
+   伪元素比球体大一圈，把外圈辉光与光子环一并画进去。 */
 .planet .sphere {
   overflow: visible;
   background: none;
   box-shadow: none;
 }
 
-.ball-img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+.planet .sphere::before {
+  content: '';
+  position: absolute;
+  inset: -22%;
+  border-radius: 50%;
   pointer-events: none;
-  user-select: none;
-  -webkit-user-drag: none;
-  filter: drop-shadow(0 14px 24px rgba(24, 36, 58, 0.3));
+  background-image: var(--ball-light);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
 }
 
-.dark .ball-img {
-  filter: drop-shadow(0 14px 26px rgba(0, 0, 0, 0.55));
+.dark .planet .sphere::before {
+  background-image: var(--ball-dark);
 }
+
 
 /* ============ 深色玻璃内的流动星空（同 Projects） ============ */
 .glass-stars {

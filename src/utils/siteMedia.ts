@@ -6,14 +6,11 @@ import irisUrl from '@/assets/images/yuno-iris.webp'
 import karma from '@/assets/images/承因果.png'
 import destiny from '@/assets/images/受命于天.png'
 import nature from '@/assets/images/顺天命.png'
-import ballGlitch from '@/assets/images/style-balls/ball-glitch.webp'
-import ballGlass from '@/assets/images/style-balls/ball-liquid-glass.webp'
-import ballCard from '@/assets/images/style-balls/ball-card-magic.webp'
 import music from '@/assets/audio/background-music-loop.m4a'
 
 // 保持同一份源文件。开场解码与各页面共用同一地址，避免无缓存或强制重新验证时再次下载。
 // 这些 URL 与单页应用同寿命，路由卸载时仍需保留，关闭文档时由浏览器回收。
-export const pictures = { avatar, light, dark, chibi, karma, destiny, nature, ballGlitch, ballGlass, ballCard }
+export const pictures = { avatar, light, dark, chibi, karma, destiny, nature }
 export const iris = new Image()
 export let musicSource = music
 const owned = new Set<string>()

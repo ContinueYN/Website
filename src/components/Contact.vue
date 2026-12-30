@@ -205,6 +205,8 @@ const TITLE_MASK_FONT =
 const TITLE_CARD_MASK_W = 244.32
 const TITLE_CARD_MASK_H = 729.21
 const TITLE_COL_SCALE = 1.04158
+const TITLE_DRIFT = 24
+const glyphBaseline = (index: number) => 78 + index * 88
 const columns = [
   { word: 'CON~', x: 34, y: 56, start: 0 },
   { word: '~TACT', x: 106.16, y: 218.96, start: 3 },
@@ -212,7 +214,7 @@ const columns = [
 const titleGlyphs = (word: string) =>
   [...word]
     .map((ch, i) => {
-      const y = 78 + i * 88
+      const y = glyphBaseline(i)
       if (ch === '~') {
         // 波浪号放大并顺着阶梯的斜向旋转，作为 N 与 T 之间的连接符
         return `<text x='50' y='${y}' text-anchor='middle' font-size='108' transform='rotate(45 50 ${y - 32})'>${ch}</text>`
@@ -318,40 +320,66 @@ const reducedMotion =
 // 模拟器与组件同寿命，按水池、标题、字段的原顺序更新。
 const liquids: Liquid[] = []
 
-// 项目卡片和表单共用四颗水珠的起点，字段落位后再展开玻璃底板。
+// 取未受杯身缩放影响的布局坐标。标题和杯口都以视口为参照。
 function measureAssembly() {
   const card = cardRef.value!
-  const { left, top, width } = card.getBoundingClientRect()
+  const stageBox = card.parentElement!.getBoundingClientRect()
+  const width = card.offsetWidth, height = card.offsetHeight
+  const left = stageBox.right - width, top = stageBox.top
+  // 从蒙版最后一个 T 的基线反推首次露出液体的位置。只读未变换的布局，倒滚时也一致。
+  const title = card.previousElementSibling!
+  const mask = title.querySelector<HTMLElement>('.title-card')!
+  const titleBox = title.getBoundingClientRect()
+  const last = columns[columns.length - 1]!
+  const titleX = titleBox.left + mask.offsetLeft + (last.x + 50 * TITLE_COL_SCALE) * mask.offsetWidth / TITLE_CARD_MASK_W
+  const baseline = last.y + glyphBaseline(last.word.length - 1) * TITLE_COL_SCALE
+  const titleY = titleBox.top + mask.offsetTop + baseline * mask.offsetHeight / TITLE_CARD_MASK_H + TITLE_DRIFT
+  const cupH = Math.min(innerHeight * 0.36, height * 0.54, 310)
+  const cupW = Math.min(width * 0.52, cupH * 0.77)
+  const cup = { x: left + width / 2, y: innerHeight * 0.57, w: cupW, h: cupH }
   const midX = document.documentElement.clientWidth / 2
   const midY = window.innerHeight / 2
   const diameter = Math.min(...fields.map(({ key }) =>
     (rowRefs[key]!.firstElementChild as HTMLElement).offsetWidth))
   // 矮窗口下仍给两列和入场的弧线留出间距。
   const pitch = Math.max(1.56 * diameter, Math.min(midX * 0.39, midY * 0.54, 235))
-  const rows = fields.map(({ key }, i) => {
-    const row = rowRefs[key]!
-    const side = i === 0 || i === 3 ? -1 : 1
-    const vertical = i < 2 ? -1 : 1
-    return {
-      row, side, vertical, lastPose: NaN,
-      x: midX + side * pitch * 0.5 - (left + width / 2),
-      y: midY + vertical * pitch * 0.6 - (top + card.clientTop + row.offsetTop + row.offsetHeight / 2),
-    }
-  })
-  return { midX, midY, pitch, rows, diameter, viewportWidth: window.innerWidth }
+  const rows = fields.map(({ key }) => rowRefs[key]!)
+  return { midX, midY, pitch, rows, diameter, viewportWidth: window.innerWidth,
+    cup, width, height, cy: top + height / 2, titleX, titleY }
 }
 
 let assemblyLayout: ReturnType<typeof measureAssembly> | undefined
 let assemblyProgress = 1
-let reveal = 1
+const fillStart = 0.86
 function applyAssemblyFill(p: number) {
   assemblyProgress = p
-  reveal = phase(p, 0.325, 0.415)
   for (const [i, f] of fields.entries()) {
-    pillLiquids[f.key]?.setReveal(phase(p - 0.012 * i, 0.335, 0.535))
+    pillLiquids[f.key]?.setReveal(phase(p - 0.006 * i, 0.92, 0.98))
   }
-  titleLiquid?.setReveal(phase(p, 0.565, 0.86))
-  pool?.setReveal(phase(p, 0.86, 0.995))
+  titleLiquid?.setReveal(phase(p, 0.565, fillStart))
+  pool?.setReveal(phase(p, fillStart, 0.976))
+}
+
+function catchDrops(p: number, layout: ReturnType<typeof measureAssembly>) {
+  const { cup, width, height, cy, rows } = layout
+  const card = cardRef.value!
+  const appear = phase(p, 0.395, 0.52)
+  const unfold = phase(p, 0.902, 0.991)
+  const sx = mix(cup.w / width, 1, unfold)
+  const sy = mix(cup.h / height, 1, unfold)
+  const dy = (cup.y - cy) * (1 - unfold) + (1 - appear) * cup.h * 0.48
+  setMotionStyle(card, '--vessel', `translateY(${dy}px) scale(${sx},${sy})`)
+  setMotionStyle(card, '--glass', appear)
+  setMotionStyle(card, '--rim', 1 - unfold)
+  setMotionStyle(card, '--details', phase(p, 0.966, 1))
+  for (const [i, row] of rows.entries()) {
+    const show = phase(p - i * 0.006, 0.933, 0.982)
+    setMotionStyle(row, '--field-show', show)
+    setMotionStyle(row, '--readable', show)
+    setMotionStyle(row, '--drift', `translateY(${(1 - show) * 18}px) scale(${0.72 + 0.28 * show})`)
+  }
+  // 杯底的四颗水珠在水面覆盖时融入液池。此前继续由真实项目卡绘制。
+  return p < 0.91 ? { ...layout, joined: phase(p, 0.878, 0.91) } : undefined
 }
 
 function assemble(p: number, tide: number, offset: number, destination?: Point) {
@@ -375,38 +403,15 @@ function assemble(p: number, tide: number, offset: number, destination?: Point) 
   if (!assemblyLayout || assemblyLayout.viewportWidth !== window.innerWidth || assemblyLayout.midY !== window.innerHeight / 2) {
     assemblyLayout = measureAssembly()
   }
-  const { pitch, rows } = assemblyLayout
-  for (let i = 0; i < rows.length; i++) {
-    const state = rows[i]!
-    // 时间窗外的字段保持起点或落点，反向进入、重新测量后再算。
-    const t = Math.max(0.402, Math.min(0.61, p - i * 0.014))
-    if (state.lastPose === t) continue
-    state.lastPose = t
-    const { row, side, vertical, x, y } = state
-    const land = phase(t, 0.402, 0.589)
-    const arc = Math.sin(land * Math.PI)
-    const settle = Math.sin(Math.PI * phase(t, 0.555, 0.61))
-    const dx = x * (1 - land) + side * pitch * 0.24 * arc
-    const dy = y * (1 - land) + vertical * pitch * (side < 0 ? 0.26 : -0.035) * arc
-    const stretch = arc * 0.065 - settle * 0.048
-    row.style.setProperty('--drift', `translate3d(${dx}px,${dy}px,0) scale(${1 + stretch},${1 - stretch})`)
-    setMotionStyle(row, '--readable', phase(t, 0.493, 0.596))
-  }
-
-  // 最后一颗水珠落稳后，整张玻璃卡片从字段背后展开。
-  const shell = phase(p, 0.654, 0.86)
-  setMotionStyle(section, '--joined', reveal)
-  setMotionStyle(section, '--shell', phase(p, 0.654, 0.74))
-  setMotionStyle(section, '--unfold', `scale(${0.16 + 0.84 * shell}, ${0.62 + 0.38 * shell})`)
-  setMotionStyle(section, '--details', phase(p, 0.82, 0.926))
   if (titleLiquidHost) {
-    setMotionStyle(titleLiquidHost, '--title-drift', `${24 * (1 - phase(p, 0.565, 0.84))}px`)
+    setMotionStyle(titleLiquidHost, '--title-drift', `${TITLE_DRIFT * (1 - phase(p, 0.565, 0.84))}px`)
   }
-  return reveal < 1 ? { ...assemblyLayout, joined: reveal } : undefined
+  return catchDrops(p, assemblyLayout)
 }
 
 defineExpose({
   assemble,
+  fillStart,
   stage,
   cupPose: () => cupPose,
 })
@@ -731,7 +736,7 @@ const onResize = () => setLevel(expanded.value)
 
 // is-pinned 的卡片可能在视口内但完全透明，不能单靠 IntersectionObserver 判断。
 function syncTicker() {
-  if (!pool || !inView || !reveal || lastTide >= 0.69 || document.hidden || reducedMotion?.matches) {
+  if (!pool || !inView || assemblyProgress <= 0.565 || lastTide >= 0.69 || document.hidden || reducedMotion?.matches) {
     if (rafId) cancelAnimationFrame(rafId)
     rafId = 0
     return
@@ -1145,25 +1150,41 @@ const submitAction = async () => {
 
 .pouring { display: none; }
 
-/* 只缩放玻璃底板，保持四颗水珠的落点与实际输入框重合。 */
+/* 杯壁、杯底和液池共用表单的缩放中心；开口的椭圆随杯身展开而收平。 */
 .is-weaving .contact-card {
-  z-index: 0;
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
+  --lip: #fff;
+  --rim-fill: linear-gradient(#8bc3ef94, #ffdaec88);
+  --rim-edge: #6ba3cf;
+  transform: var(--vessel);
+  opacity: var(--glass);
+  border-top-left-radius: calc(3rem - 2.3rem * var(--rim));
+  border-top-right-radius: calc(3rem - 2.3rem * var(--rim));
+  border-color: color-mix(in srgb, var(--rim-edge) calc(75% * var(--rim)), var(--glass-border));
+}
+.dark .is-weaving .contact-card {
+  --lip: #c6ecff;
+  --rim-fill: linear-gradient(#051f49a8, #98d9ff44);
+  --rim-edge: #cceaff;
 }
 .is-weaving .contact-card::before {
-  inset: -1px;
-  border: 1px solid var(--glass-border);
-  border-radius: inherit;
-  background: var(--glass-bg);
-  box-shadow: var(--shadow-lg);
-  opacity: var(--shell);
-  transform: var(--unfold);
+  background: linear-gradient(90deg, #9bd9ff38, #e0f3ff14 7%, transparent 25% 78%, rgba(var(--accent-soft-rgb), .22) 96%, #d4f4ff4d);
+  box-shadow: inset 0 -10px 8px #b9e2ff42, inset 0 -2px 2px white, inset 0 0 24px #83c3ff55;
+  opacity: var(--rim);
+}
+.is-weaving .contact-card::after {
+  content: '';
+  position: absolute;
+  inset: -4% -1% auto;
+  height: 8%;
+  border-radius: 50%;
+  border: 3px solid var(--lip);
+  background: var(--rim-fill);
+  box-shadow: 0 0 12px #86cfff99, inset 0 4px 7px #c0eaff66;
+  opacity: var(--rim);
 }
 .is-weaving .field-row {
   transform: var(--drift);
-  opacity: var(--joined);
+  opacity: var(--field-show);
 }
 .is-weaving .morph-label { opacity: var(--readable); }
 .is-weaving .title-card {
@@ -1261,6 +1282,7 @@ const submitAction = async () => {
 }
 
 /* 液面由 canvas 实时绘制（utils/liquid.ts），这里只负责铺满容器 */
+.contact canvas[hidden] { display: none; }
 .card-pool,
 .liquid-canvas {
   position: absolute;
@@ -1333,8 +1355,8 @@ const submitAction = async () => {
   border-color: rgb(181 204 255 / 55%);
   background:
     radial-gradient(88% 74% at 32% 8%, rgb(178 208 255 / 38%), transparent 68%),
-    radial-gradient(70% 70% at 74% 98%, rgb(197 161 255 / 48%), transparent 76%),
-    radial-gradient(closest-side, var(--glass-bg), rgb(87 102 235 / 32%) 84%, rgb(135 164 255 / 54%));
+    radial-gradient(70% 70% at 74% 98%, rgb(184 224 255 / 48%), transparent 76%),
+    radial-gradient(closest-side, var(--glass-bg), rgb(69 139 226 / 32%) 84%, rgb(135 193 255 / 54%));
 }
 
 .morph::before,
@@ -1372,7 +1394,7 @@ const submitAction = async () => {
 
 .morph:not(.open) .morph-btn {
   z-index: 1;
-  text-shadow: 0 1px 5px var(--glass-bg);
+  text-shadow: 0 1px 2px var(--bg-card);
 }
 
 .morph.open {
@@ -1437,7 +1459,7 @@ const submitAction = async () => {
   font-size: 1.18rem;
   font-weight: 600;
   letter-spacing: 0.12em;
-  color: var(--text-primary);
+  color: var(--text-main);
   pointer-events: none;
   transition:
     inset 0.45s cubic-bezier(0.22, 1, 0.36, 1),
@@ -1449,12 +1471,12 @@ const submitAction = async () => {
 
 .morph.open .morph-label {
   inset: auto;
-  top: -0.98rem;
+  top: -1.1rem;
   left: 50%;
   transform: translateX(-50%);
-  font-size: 0.72rem;
-  letter-spacing: 0.22em;
-  color: var(--primary-color);
+  font-size: 0.82rem;
+  letter-spacing: 0.14em;
+  color: var(--text-main);
   white-space: nowrap;
 }
 
@@ -1499,6 +1521,8 @@ const submitAction = async () => {
 .morph.open .morph-input {
   opacity: 1;
   pointer-events: auto;
+  background: color-mix(in srgb, var(--bg-card) 60%, transparent);
+  color: var(--text-main);
 }
 
 .morph-textarea {
@@ -1532,8 +1556,8 @@ const submitAction = async () => {
 /* tinted 材质从宿主自身的 CSS 背景取色，所以底色写在这里 */
 .btn-send {
   margin-top: 0;
-  background: var(--primary-color);
-  color: #fff;
+  background: var(--accent-start) var(--gradient-primary);
+  color: var(--on-accent);
   font-family: inherit;
   letter-spacing: 0.06em;
 }
@@ -1597,6 +1621,13 @@ const submitAction = async () => {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+.title-card {
+  filter: saturate(1.15) brightness(.78) drop-shadow(0 1px 2px #ffffffb0);
+}
+.dark .title-card {
+  filter: brightness(1.55) drop-shadow(0 1px 2px #041432) drop-shadow(0 0 7px #68bcff50);
 }
 
 /* ============ 响应式 ============ */

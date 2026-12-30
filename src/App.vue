@@ -4,7 +4,6 @@
     <ArtBackground
       ref="background"
       :particle-count="isDark ? 120 : 60"
-      :connect-distance="isDark ? 150 : 100"
       :is-dark="isDark"
     />
 

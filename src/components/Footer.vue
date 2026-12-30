@@ -426,8 +426,8 @@ onBeforeUnmount(() => {
     height: 3px;
     bottom: calc(100% * var(--scan) - 1.5px);
     opacity: var(--pulse);
-    background: linear-gradient(90deg, transparent, #86ddff 22%, white 48% 52%, #dab7ff 78%, transparent);
-    filter: drop-shadow(0 0 4px #78caff) drop-shadow(0 0 9px #8d80ff);
+    background: linear-gradient(90deg, transparent, #86ddff 22%, white 48% 52%, var(--accent-pink) 67%, #ffd88a 81%, transparent);
+    filter: drop-shadow(0 0 4px #78caff) drop-shadow(0 0 9px #7cc4ff);
   }
   .is-summoning .footer-logo {
     opacity: var(--logo);

@@ -5,10 +5,19 @@
    ============================================================ */
 
 :root {
-  /* 主色：晨光青碧 */
-  --primary-color: #14b8a6;
-  --primary-dark: #0f766e;
-  --primary-light: #5eead4;
+  /* 晨曦：玻璃上的文字使用深一档的蓝、玫粉，装饰用天空原色。 */
+  --primary-color: #305f98;
+  --primary-dark: #234c7e;
+  --primary-light: #b7ddff;
+  --accent-start: #8fd3ff;
+  --accent-mid: #b7ddff;
+  --accent-pink: #ffb8d3;
+  --accent-end: #ff9cbd;
+  --accent-alt: #99416b;
+  --accent-rgb: 76, 148, 223;
+  --accent-soft-rgb: 255, 174, 207;
+  --on-accent: #172e51;
+  --gradient-ink: linear-gradient(110deg, var(--primary-dark), var(--primary-color) 40%, var(--accent-alt));
 
   /* 联系页液体：浅色模式浅蓝 */
   --liquid-light: #d2ecff;
@@ -22,7 +31,7 @@
   --text-main: #17222c;
 
   /* 背景渐变：晨光（自上而下 = 天空 → 湖面） */
-  --bg-primary: linear-gradient(180deg, #fdf9f0 0%, #e9f4f2 55%, #ffe9d6 100%);
+  --bg-primary: linear-gradient(180deg, #b7ddff 0%, #ffeaef 65%, #b4dafa 100%);
   --bg-card: rgba(255, 255, 255, 0.68);
 
   --about-card: linear-gradient(160deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.5) 45%, rgba(255, 255, 255, 0.56) 100%);
@@ -33,12 +42,11 @@
 
   /* 边框与阴影 */
   --border-color: rgba(23, 34, 44, 0.08);
-  --shadow: 0 8px 30px rgba(30, 64, 60, 0.1);
-  --shadow-lg: 0 20px 60px rgba(30, 64, 60, 0.16);
-  --shadow-glow: 0 4px 24px rgba(20, 184, 166, 0.28);
+  --shadow: 0 8px 30px rgba(30, 64, 100, 0.1);
+  --shadow-lg: 0 20px 60px rgba(30, 64, 100, 0.16);
+  --shadow-glow: 0 4px 24px rgba(var(--accent-rgb), 0.28);
 
-  /* 渐变：晨曦 → 鎏金 */
-  --gradient-primary: linear-gradient(120deg, #0e9f8e 0%, #22c3a6 45%, #f6b93b 100%);
+  --gradient-primary: linear-gradient(115deg, var(--accent-start), var(--accent-mid) 36%, var(--accent-pink) 70%, var(--accent-end));
 
   /* 字体：全部走本地系统字体，兼容严格 CSP（不下载、不外链） */
   --font-body:
@@ -62,14 +70,21 @@
 
 /* 深色模式 —— 银河夜 */
 .dark {
-  --primary-color: #a78bfa;
-  --primary-dark: #8b5cf6;
-  --primary-light: #c4b5fd;
+  --primary-color: #91cfff;
+  --primary-dark: #71b9ff;
+  --primary-light: #dceaff;
+  --accent-start: #7cc4ff;
+  --accent-mid: #dceaff;
+  --accent-pink: #e6b4ef;
+  --accent-end: #ffd88a;
+  --accent-alt: var(--accent-pink);
+  --accent-rgb: 117, 190, 255;
+  --accent-soft-rgb: 205, 230, 255;
 
-  /* 联系页液体：深色模式星空配色（星光蓝白 → 靛蓝紫 → 深空） */
-  --liquid-light: #cfe0ff;
-  --liquid-main: #585ee8;
-  --liquid-dark: #16114a;
+  /* 联系页液体：月白 → 星蓝 → 深空 */
+  --liquid-light: #e2f4ff;
+  --liquid-main: #448ee0;
+  --liquid-dark: #0b2556;
 
   --text-primary: #e8ebf7;
   --text-secondary: #a9b1d2;
@@ -88,10 +103,10 @@
   --border-color: rgba(255, 255, 255, 0.1);
   --shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.5);
-  --shadow-glow: 0 4px 24px rgba(167, 139, 250, 0.3);
+  --shadow-glow: 0 4px 24px rgba(var(--accent-rgb), 0.3);
 
-  /* 渐变：紫罗兰 → 鎏金（梵高的夜空） */
-  --gradient-primary: linear-gradient(120deg, #8b5cf6 0%, #a78bfa 45%, #fbbf24 100%);
+  --gradient-primary: linear-gradient(115deg, var(--accent-start), var(--accent-mid) 40%, var(--accent-pink) 69%, var(--accent-end));
+  --gradient-ink: var(--gradient-primary);
 }
 
 html {
@@ -149,13 +164,20 @@ p {
 }
 
 ::selection {
-  background: rgba(20, 184, 166, 0.25);
+  background: rgba(var(--accent-rgb), 0.28);
   color: var(--text-main);
 }
 
-.dark ::selection {
-  background: rgba(167, 139, 250, 0.3);
-  color: var(--text-main);
+/* 保留文章数据的分类名；列表和文章页共用同一组色调。 */
+.tone-teal, .tone-violet {
+  --cat-color: var(--primary-color);
+  --card-grad: linear-gradient(90deg, var(--accent-start), var(--accent-mid));
+  --card-glow: color-mix(in srgb, var(--cat-color) 45%, transparent);
+  --cat-bg: color-mix(in srgb, var(--cat-color) 11%, transparent);
+}
+.tone-violet {
+  --cat-color: var(--accent-alt);
+  --card-grad: linear-gradient(90deg, var(--accent-mid), var(--accent-pink), var(--accent-end));
 }
 
 /* 容器 */
@@ -192,8 +214,8 @@ p {
   cursor: pointer;
   transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
   background: var(--gradient-primary);
-  color: #fff;
-  box-shadow: 0 6px 24px rgba(20, 184, 166, 0.3);
+  color: var(--on-accent);
+  box-shadow: 0 6px 24px rgba(var(--accent-rgb), 0.3);
   background-size: 160% 160%;
   background-position: 0% 50%;
 }
@@ -201,15 +223,7 @@ p {
 .btn:hover {
   transform: translateY(-3px);
   background-position: 100% 50%;
-  box-shadow: 0 12px 36px rgba(20, 184, 166, 0.42);
-}
-
-.dark .btn {
-  box-shadow: 0 6px 24px rgba(139, 92, 246, 0.35);
-}
-
-.dark .btn:hover {
-  box-shadow: 0 12px 36px rgba(139, 92, 246, 0.5);
+  box-shadow: 0 12px 36px rgba(var(--accent-rgb), 0.42);
 }
 
 /* 动画 */

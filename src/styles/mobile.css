@@ -4,12 +4,12 @@
   --mobile-top: calc(64px + env(safe-area-inset-top, 0px));
   --mobile-bottom: calc(94px + env(safe-area-inset-bottom, 0px));
   --mobile-height: calc(100dvh - var(--mobile-top) - var(--mobile-bottom));
-  --mobile-accent: #075e59;
+  --mobile-accent: var(--primary-dark);
   --text-secondary: #405a65;
   --text-muted: #516878;
   --glass-tint: #f8ffff;
-  --lens-tint: rgb(246 255 254 / 46%);
-  --lens-accent: rgb(50 206 186 / 15%);
+  --lens-tint: rgb(246 250 255 / 46%);
+  --lens-accent: rgba(var(--accent-soft-rgb), .19);
   --lens-edge: rgb(255 255 255 / 64%);
   --lens-glint: rgb(255 255 255 / 95%);
   --lens-depth: rgb(16 63 84 / 19%);
@@ -35,12 +35,12 @@
   overflow-x: clip;
 }
 .dark .mobile-layout {
-  --mobile-accent: #efeaff;
+  --mobile-accent: var(--primary-light);
   --text-secondary: #cbd2ea;
   --text-muted: #b2bcdd;
   --glass-tint: #181638;
   --lens-tint: rgb(20 23 53 / 55%);
-  --lens-accent: rgb(143 134 255 / 23%);
+  --lens-accent: rgba(var(--accent-rgb), .23);
   --lens-edge: rgb(208 216 255 / 23%);
   --lens-glint: rgb(240 242 255 / 56%);
   --lens-depth: rgb(4 5 32 / 50%);
@@ -96,7 +96,7 @@
   border-radius: 50%;
   backdrop-filter: blur(8px) saturate(170%) url(#lg-refract-round);
 }
-.mobile-layout .mobile-page :is(.back-tag, .card-tag, .post-tag, .card-cat, .hero-cat) {
+.mobile-layout .mobile-page :is(.card-tag, .post-tag, .card-cat, .hero-cat) {
   background: linear-gradient(145deg, #ffffff26, var(--lens-accent));
   color: var(--mobile-accent);
   border: 1px solid var(--lens-edge);

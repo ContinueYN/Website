@@ -29,7 +29,7 @@ export function drawPortal(canvas: HTMLCanvasElement, p: number, height: number)
   const ctx = layer
   const night = document.documentElement.classList.contains('dark')
   const ice = night ? '#a6edff' : '#0889a8'
-  const violet = night ? '#d2adff' : '#785dd1'
+  const accent = night ? '#ffd88a' : '#cb6396'
   const white = night ? '#f3ffff' : '#2388d6'
   const radius = min(174, height * 0.56, width * 0.4)
   const power = phase(p, 0.56, 0.735) * (1 - phase(p, 0.87, 0.97))
@@ -82,10 +82,10 @@ export function drawPortal(canvas: HTMLCanvasElement, p: number, height: number)
   ctx.globalAlpha = opacity * phase(p, 0.435, 0.556)
   const draw = phase(p, 0.415, 0.635)
   arc(166, draw, spin, ice, 2.8)
-  arc(159, draw, -spin - tau * draw, violet, 1.3)
+  arc(159, draw, -spin - tau * draw, accent, 1.3)
   arc(127, phase(p, 0.465, 0.66), -spin, white, 2.2)
   arc(120, draw, spin + Math.PI, ice, 1.2)
-  arc(65, phase(p, 0.39, 0.53), -spin, violet, 2)
+  arc(65, phase(p, 0.39, 0.53), -spin, accent, 2)
   arc(51, draw, spin, ice, 1.7)
   // 反向旋转的刻符与细刻度。用笔画而非字体，避免缺字方框。
   ctx.save()
@@ -95,7 +95,7 @@ export function drawPortal(canvas: HTMLCanvasElement, p: number, height: number)
     const lit = phase(p, 0.476 + i * 0.0035, 0.515 + i * 0.0035)
     if (!lit) continue
     ctx.globalAlpha = lit * opacity
-    ctx.strokeStyle = i % 4 ? ice : violet
+    ctx.strokeStyle = i % 4 ? ice : accent
     ctx.lineWidth = 1.8
     ctx.beginPath()
     ctx.moveTo(-4, -136); ctx.lineTo(-4, -152); ctx.lineTo(4, -145)
@@ -110,7 +110,7 @@ export function drawPortal(canvas: HTMLCanvasElement, p: number, height: number)
     ctx.rotate(Math.PI / 4)
     const amount = phase(p, 0.48 + i * 0.04, 0.66 + i * 0.025)
     if (!amount) continue
-    ctx.strokeStyle = i ? violet : ice
+    ctx.strokeStyle = i ? accent : ice
     ctx.lineWidth = 2.1
     ctx.beginPath()
     for (let j = 0; j < 4; j++) {
@@ -128,8 +128,8 @@ export function drawPortal(canvas: HTMLCanvasElement, p: number, height: number)
     glow(0, top * 0.34, 148 * beam, -top * 0.77, night ? '#88caff' : '#5acaff', 0.21 + 0.33 * flash)
     const light = ctx.createLinearGradient(0, 0, 0, top)
     light.addColorStop(0, ice)
-    light.addColorStop(0.64, violet + '77')
-    light.addColorStop(1, violet + '00')
+    light.addColorStop(0.64, accent + '77')
+    light.addColorStop(1, accent + '00')
     ctx.strokeStyle = light
     for (let i = 0; i < 29; i++) {
       const a = tau * i / 29 - spin * 0.24
@@ -144,7 +144,7 @@ export function drawPortal(canvas: HTMLCanvasElement, p: number, height: number)
       const y = top * t
       const r = (1.2 + i % 4) * sin(Math.PI * t)
       ctx.globalAlpha = opacity * beam * sin(Math.PI * t)
-      ctx.fillStyle = i % 3 ? white : violet
+      ctx.fillStyle = i % 3 ? white : accent
       ctx.beginPath(); ctx.moveTo(x, y - 1.65 * r); ctx.lineTo(x + r * 0.4, y)
       ctx.lineTo(x, y + r * 1.65); ctx.lineTo(x - r * 0.4, y); ctx.fill()
     }

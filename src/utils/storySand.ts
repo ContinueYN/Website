@@ -3,8 +3,6 @@ import { release } from './pour'
 import { sandStream, type Flow } from './sandStream'
 
 interface Props {
-  glass: HTMLElement
-  lead: HTMLElement
   stage: HTMLElement
   layoutRevision: () => number
   cupPose: () => CupPose | undefined
@@ -13,68 +11,6 @@ interface Props {
 const { sin, cos, PI, min, max } = Math
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const unit = () => min(1.24, innerWidth / 1110, innerHeight / 810)
-
-interface Dune {
-  x: number
-  y: number
-  span: number
-  depth: number
-  slope: number
-  scatter: number
-}
-
-// 两层错开的风沙横穿整个画面。迎风坡缓，背风面陡，减速后松散的砂粒从脊线滑落。
-function sweep(dune: Dune, travel: number, opacity: number, flows: Flow[]) {
-  const { x, y, span, depth, slope, scatter } = dune
-  const u = unit()
-  const bank = 0.74*sin(1.75*travel - 1.32)
-  const phase1 = 2.1*travel, phase2 = 0.55*travel
-  for (const veil of [0, 1]) {
-    const amplitude = u*(21 + 19*veil) + depth*0.18
-    const stretch = 0.5 + 0.058*veil
-    const shift = 0.042*veil
-    flows.push({
-      motion: 'wind',
-      path(t) {
-        const s = 2*t - 1
-        const ripple = sin(2.65*PI*t - phase1 + veil) + 0.36*sin(5.7*PI*t - phase2)
-        const crest = 0.16 - 1.18*s*s*(1 + bank*s)
-        return {
-          x: x - span * (s*stretch - shift),
-          y: y + depth*crest + s*slope + amplitude*ripple
-            + u*(scatter*(86 + 48*t) - veil*20),
-        }
-      },
-      travel: travel * (1 - 0.27*veil),
-      seed: 1 + veil,
-      width: u * (42 - 13*veil + 46*scatter),
-      gravity: u * (143 + 97*scatter),
-      count: veil ? 6600 : 11800,
-      opacity: opacity * (veil ? 0.75 : 1),
-    })
-  }
-}
-
-// 翻到侧面时改跟主牌，砂粒随翻面松散下落，正面朝向观众时完全消失。
-function deal({ glass, lead }: Props, p: number, angle: number, flows: Flow[]) {
-  const u = unit()
-  const box = (angle < 90 ? glass : lead).getBoundingClientRect()
-  const enter = phase(p, 0.085, 0.377)
-  const turn = phase(p, 0.235, 0.52)
-  const fade = phase(angle, 36, 180)
-  const scatter = 0.36 * fade
-  const span = max(box.width*1.52, 814*u)
-  const center = box.left + box.width/2
-  sweep({
-    x: mix(innerWidth - 0.08*span, center, enter) + (76 - 115*scatter)*u,
-    y: mix(innerHeight*0.27, min(box.bottom - 30*u, innerHeight - 145*u), enter)
-      - 31*u*sin(turn*PI),
-    span: span + 148*u*scatter,
-    depth: u*(192 + 63*sin(PI*turn)),
-    slope: 100*u*cos(PI*turn),
-    scatter,
-  }, 2.15*p, phase(p,0.085,0.2)*(1-fade), flows)
-}
 
 // 塌缩时舞台固定，只有黑洞在旋转、缩放。复用舞台的尺寸失效通知，避免每帧强制布局。
 function measureVortex(stage: HTMLElement, hole: HTMLElement, orb: HTMLElement | null, revision: number) {
@@ -195,12 +131,11 @@ function supportCup(cup: CupPose, p: number, flows: Flow[]) {
 export function storySand(canvas: HTMLCanvasElement, props: Props) {
   const sand = sandStream(canvas)
   let base: ReturnType<typeof measureVortex> | undefined
-  function render(enabled: boolean, home: number, heroAngle: number, orbit: number, tide: number) {
+  function render(enabled: boolean, orbit: number, tide: number) {
     const flows: Flow[] = []
     if (!enabled || orbit <= 0 || orbit >= 0.292) base = undefined
     if (enabled) {
-      if (home > 0.085 && heroAngle < 180) deal(props, home, heroAngle, flows)
-      else if (orbit > 0 && orbit < 0.292) {
+      if (orbit > 0 && orbit < 0.292) {
         const hole = base?.hole ?? props.stage.querySelector<HTMLElement>('.black-hole')!
         const orb = hole.querySelector<HTMLElement>('.bh-orb')
         const revision = props.layoutRevision()

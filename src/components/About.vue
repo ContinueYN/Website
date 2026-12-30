@@ -50,6 +50,7 @@
           </div>
           <div class="back-divider"></div>
           <p class="back-details">{{ card.details }}</p>
+          <span class="back-seal" aria-hidden="true">余诺</span>
         </div>
       </div>
       <div
@@ -124,45 +125,45 @@ const cards = ref([
     title: '雅好',
     suit: '♥',
     suitRed: true,
-    description: '敲键之暇，寄兴所好',
-    tags: ['动漫游艺', '丝竹之乐', '格物新器'],
-    details: '敲键之暇，吾常寓目于动漫游艺之境：剧之演出、戏之交互，每启吾设计之妙悟；一入丝竹，万虑俱消，首页之曲，即出吾之私藏。至若新出之 AI 利器、开源之奇物，必先试为快——盖好玩之物，多多益善，从不嫌多。'
+    description: '寄情声影，寓兴机巧',
+    tags: ['丹青幻境', '弦歌自娱', '格物探微'],
+    details: '余喜观画中之戏，人物悲欢，山川明灭，方寸间可游万里。间亦与画中人共历险夷。客初至此，所闻之曲，皆余所珍也。每得新器，必亲试之，非独爱其巧，亦欲究其所以巧焉。'
   },
   {
     text: '秉性',
     title: '秉性',
     suit: '♠',
     suitRed: false,
-    description: '好奇为引，然诺为骨，兼有求全之癖',
-    tags: ['好奇若渴', '秋毫必察', '一诺千金'],
-    details: '吾以「余诺」为号——「余」者，吾也；「诺」者，言也；合而为一，即「吾之诺言」。故平生最重然诺：凡有所诺，必力践之，此吾最珍之德也。遇未闻之物，奇心辄动，新技在前，必亲手一验而后快；行事则秋毫必察，为一像素之偏、一过渡之涩，屡改不厌。胸中常乐，纵代码生虫，亦安然入梦。'
+    description: '重然诺以立身，察毫末以尽心',
+    tags: ['一诺千金', '好奇求索', '细入毫芒'],
+    details: '余自号余诺。余者，吾也；诺者，所许于人也。故不轻诺，既诺则必践之。性好穷理，遇有所疑，辄求其故。至若一画之偏，一色之差，动静之间稍有未谐，必反复推敲，俟心安而后已。'
   },
   {
     text: '历练',
     title: '历练',
     suit: '♣',
     suitRed: false,
-    description: '始于「Hello World」一行，臻于 AI 全栈之境',
-    tags: ['无师自通', '躬行实践', '与 AI 偕行'],
-    details: '吾之起点，纯出自学：自「Hello World」一行始，赖文档、开源之社与亲手所营之项目，寸积铢累，乃有所成。使吾真正蜕变者，乃化虚想为完器之功——需求、设计、开发、部署，环环皆曾踬踣，步步亦皆有所得。今吾专志于 AI 原生之道，以新法构筑应用。所营何物，请移步下方 Projects，一探究竟。'
+    description: '始于寸积，成于躬行',
+    tags: ['自学不辍', '博采众长', '躬行致知'],
+    details: '余之学，初无定师。始习机巧之术，所成者，仅一行问候之辞耳。乃遍读诸家所记，参其所传之法，遇疑辄试。后每有所作，自一念之萌，至成器示人，皆躬亲之。今尤好究器物何以能学、能辨。'
   },
   {
     text: '吾道',
     title: '吾道',
     suit: '♦',
     suitRed: true,
-    description: '尽人事于当下，听天命于将来',
+    description: '尽吾所能，安吾所遇',
     tags: ['承因果', '尽人事', '顺天命'],
-    details: '顶牌三语，即吾座右之铭也。承因果者，种何因、结何果，所写每行代码、所下每次抉择，俱自有数；尽人事者，凡事竭尽全力，不使留「本可以」之憾；顺天命者，成败荣辱，付诸时日。信因果者，其行事也必敬。'
+    details: '余尝以三语自警：承因果，尽人事，顺天命。凡有所择，必承其果而不诿；凡有所为，必竭其力而无憾。故事未至则不妄忧，事既至则不苟且，事已往则不萦怀。'
   },
   {
     text: '远志',
     title: '远志',
     suit: '♠',
     suitRed: false,
-    description: '日就月将，作有温度之数字之作',
-    tags: ['深耕不辍', '回馈开源', '薪火相传'],
-    details: '近者，愿于 AI 应用之道愈掘愈深，与更具挑战之役，每成一作，必打磨至吾心悦诚服；远者，愿以代码回馈开源之社，录平生所踣之坑，编次分享，俾后来者少行弯路。夫成长无捷径，然所行步步，皆作数也。'
+    description: '日就月将，与人共进',
+    tags: ['精进不辍', '不私所得', '薪火相传'],
+    details: '余愿穷机巧之妙，使所造之器，能解人之困，亦能悦人之心。凡有所获，不敢自秘，愿以所著之稿与同好共之。昔日所经之险、所行之迂，亦欲一一录之，俾后来者有所循焉。'
   }
 ])
 
@@ -170,7 +171,7 @@ const cards = ref([
 // 点击卡牌：克隆一张固定定位的牌挂到牌堆容器内（与原牌同处一个层叠上下文），
 // 先保持原层级收窄、滑到牌堆顶部上方（此过程被上层牌自然遮挡，不会突然盖住相邻牌），
 // 到顶瞬间再快速切到最上层（此处已脱离所有牌的重叠，层级转换不可见），
-// 随后降下并在途中展开恢复卡片形状、翻面，落到当前视口中心（牌堆容器中心并钳制在视口内）。
+// 随后降下并在途中展开恢复卡片形状、翻面，落到当前视口中心。
 // 点任意处：timeline.reverse() 从当前进度原路倒放，半途中断同样连续。
 const NARROW_D = 0.1
 const RISE_D = 0.16
@@ -356,29 +357,12 @@ const drawCard = (index) => {
   // 旋转刚体的包围盒中心恒等于牌面中心：克隆以此定位，起始姿态与原牌视觉完全一致
   const sourceCx = rect.left + rect.width / 2
   const sourceCy = rect.top + rect.height / 2
-  const startX = sourceCx - W / 2
-  const startY = sourceCy - H / 2
-  // 落点：牌堆容器中心（抽出来悬在牌堆上方翻开），并钳制在视口内——
-  // 无论页面滚到哪、窗口多小，翻开的牌始终完整可见。
-  // 注意 scale 围绕元素中心缩放：x/y 定位的是未缩放的左上角，
-  // 中心 = x + W/2，故落点换算用 W/2 而非缩放后的半宽
-  const pile = document.querySelector('#about .container')
-  const pileRect = pile ? pile.getBoundingClientRect() : null
   const margin = 16
-  const halfW = (W * targetScale) / 2
-  const halfH = (H * targetScale) / 2
-  const landCx = clamp(
-    pileRect ? pileRect.left + pileRect.width / 2 : window.innerWidth / 2,
-    margin + halfW,
-    window.innerWidth - margin - halfW
-  )
-  const landCy = clamp(
-    pileRect ? pileRect.top + pileRect.height / 2 : window.innerHeight / 2,
-    margin + halfH,
-    window.innerHeight - margin - halfH
-  )
-  const endX = landCx - W / 2
-  const endY = landCy - H / 2
+  // 阅读卡按最终尺寸排字，飞行过程只做缩小；落定时完全撤掉合成层和透视。
+  const readW = Math.round(W * targetScale), readH = Math.round(H * targetScale)
+  const left = Math.round((innerWidth - readW) / 2), top = Math.round((innerHeight - readH) / 2)
+  const originX = left + readW / 2, originY = top + readH / 2
+  const baseX = W / readW, baseY = H / readH
 
   // —— 顶部换层点：收窄后的牌完全越出牌堆顶部，且避开顶部标题/导航 ——
   let pileTop = Infinity
@@ -447,14 +431,14 @@ const drawCard = (index) => {
       }
     }
   }
-  const apexX = apexCx - W / 2
-  const apexY = apexCy - H / 2
+  const apexX = apexCx - originX
+  const apexY = apexCy - originY
 
   const sourceZ = original.style.zIndex || String(original.nums ?? index ?? 0)
 
   flightClone = original.cloneNode(true)
   flightClone.classList.add('about-flight-card')
-  flightClone.style.cssText = ''
+  flightClone.style.cssText = `left:${left}px;top:${top}px;width:${readW}px;height:${readH}px`
   flightClone.style.zIndex = sourceZ
   flightClone.addEventListener('click', returnCard)
   // 挂在原牌同一父容器内：升空阶段沿用原 z-index，与其他牌的遮挡关系与原牌一致
@@ -466,14 +450,15 @@ const drawCard = (index) => {
   showFlight.value = true
   lockScroll()
   window.addEventListener('keydown', onFlightKeydown)
+  window.addEventListener('resize', cleanupFlight)
 
   gsap.set(flightClone, {
-    x: startX,
-    y: startY,
+    x: sourceCx - originX,
+    y: sourceCy - originY,
     rotation: startAngle,
     rotationY: 0,
-    scaleX: 1,
-    scaleY: 1,
+    scaleX: baseX,
+    scaleY: baseY,
     transformPerspective: 1200,
     transformOrigin: '50% 50%'
   })
@@ -493,6 +478,7 @@ const drawCard = (index) => {
   flightTl = gsap.timeline({
     defaults: { ease: 'power1.inOut' },
     onUpdate: updateLayer,
+    onComplete: () => flightClone?.classList.add('is-reading'),
     onReverseComplete: restoreCard
   })
 
@@ -501,11 +487,11 @@ const drawCard = (index) => {
     flightClone.style.zIndex = '3600'
     flightTl
       .to(flightClone, {
-        x: endX,
-        y: endY,
+        x: 0,
+        y: 0,
         rotation: 0,
-        scaleX: targetScale,
-        scaleY: targetScale,
+        scaleX: 1,
+        scaleY: 1,
         duration: 0.45,
         ease: 'power1.inOut'
       }, 0)
@@ -514,8 +500,8 @@ const drawCard = (index) => {
     flightTl
       // ① 收窄：仍在原层级内（被上层牌自然遮挡），不会突然盖住相邻牌
       .to(flightClone, {
-        scaleX: narrowSx,
-        scaleY: narrowSy,
+        scaleX: narrowSx * baseX,
+        scaleY: narrowSy * baseY,
         duration: NARROW_D,
         ease: 'power1.in'
       }, 0)
@@ -530,14 +516,14 @@ const drawCard = (index) => {
       // ③ 到顶瞬间快速切换层级（由 onUpdate 在越过 apexTime 时写入 z-index）
       // ④ 降下来：展开恢复卡片形状、摆正、翻面，落到当前视口中心
       .to(flightClone, {
-        x: endX,
-        y: endY,
+        x: 0,
+        y: 0,
         duration: FALL_D,
         ease: 'power2.out'
       }, apexTime)
       .to(flightClone, {
-        scaleX: targetScale,
-        scaleY: targetScale,
+        scaleX: 1,
+        scaleY: 1,
         duration: FALL_D,
         ease: 'power2.out'
       }, apexTime)
@@ -566,6 +552,7 @@ const drawCard = (index) => {
 const returnCard = () => {
   if (!flightTl || flightReturning) return
   flightReturning = true
+  flightClone?.classList.remove('is-reading')
   if (overlayFade) {
     overlayFade.kill()
     overlayFade = null
@@ -599,6 +586,7 @@ const restoreCard = () => {
   showFlight.value = false
   unlockScroll()
   window.removeEventListener('keydown', onFlightKeydown)
+  window.removeEventListener('resize', cleanupFlight)
 }
 
 const onFlightKeydown = (e) => {
@@ -606,7 +594,9 @@ const onFlightKeydown = (e) => {
 }
 
 const cleanupFlight = () => {
+  window.removeEventListener('resize', cleanupFlight)
   window.removeEventListener('keydown', onFlightKeydown)
+  flightReturning = false
   if (overlayFade) {
     overlayFade.kill()
     overlayFade = null
@@ -908,8 +898,8 @@ onBeforeUnmount(() => {
 .header {
   position: absolute;
   font-size: 4rem;
-  font-family: Impact, sans-serif;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-weight: 700;
   margin-bottom: 5rem;
   color: var(--text-main);
   letter-spacing: 0.5rem;
@@ -1011,13 +1001,13 @@ onBeforeUnmount(() => {
 /* 悬停时叠加的 About 图层错位出红/蓝图影（RGB 分离感）；
    点击故障期间由 JS 内联 transform 接管，互不冲突 */
 .header-container:hover .header:nth-child(2) {
-  color: rgba(255, 0, 80, 0.55);
-  transform: translateX(3px);
+  color: rgba(255, 0, 80, 0.34);
+  transform: translateX(1px);
 }
 
 .header-container:hover .header:nth-child(3) {
-  color: rgba(0, 200, 255, 0.55);
-  transform: translateX(-3px);
+  color: rgba(0, 200, 255, 0.34);
+  transform: translateX(-1px);
 }
 
 .container {
@@ -1083,66 +1073,82 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 1.3rem 1.35rem 1.15rem;
+  padding: 10% 10% 8%;
+  container-type: inline-size;
+  --paper: rgb(255 252 245 / 91%);
+  --ink: #26374a;
+  --note: #485d73;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  isolation: isolate;
 }
 
-/* 三级字体层级：
-   ① 标题 —— 书法体（STKaiti/KaiTi），大字距、渐变鎏金
-   ② 副题 —— 现代无衬线，中字重、宽字距，主色点睛
-   ③ 正文 —— 宋体，舒展行高 + 书法体首字下沉，适合长文阅读 */
+.dark .card-back {
+  --paper: rgb(15 30 56 / 94%);
+  --ink: #f3f4ed;
+  --note: #bed4eb;
+}
+
+/* 玻璃只铺在字下，阅读时正文不参与滤镜或缩放。 */
+.card-back::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(125deg, rgba(var(--accent-rgb), .1), transparent 35% 70%, rgba(var(--accent-soft-rgb), .12)), var(--paper);
+  box-shadow: inset 0 0 0 1px var(--glass-border), inset 0 0 28px rgba(var(--accent-rgb), .12);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.card-back::after {
+  content: '';
+  position: absolute;
+  inset: 12px;
+  border: 1px solid color-mix(in srgb, var(--note) 24%, transparent);
+  border-radius: 14px;
+  pointer-events: none;
+}
 
 .back-title {
   font-family: var(--font-calligraphy);
-  font-size: 2.4rem;
+  font-size: clamp(1.8rem, 12cqw, 3.25rem);
   font-weight: 700;
   line-height: 1.05;
   letter-spacing: 0.16em;
   text-indent: 0.16em;
   text-align: center;
-  background: var(--gradient-primary);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 0 0.9rem rgba(20, 184, 166, 0.32));
-  margin-bottom: 0.15rem;
+  color: var(--ink);
+  margin-bottom: 3cqw;
 }
 
 .back-desc {
-  font-family: var(--font-ui);
-  font-size: 0.9rem;
-  font-weight: 600;
+  font-family: var(--font-calligraphy);
+  font-size: clamp(.94rem, 5.2cqw, 1.46rem);
+  font-weight: 500;
   line-height: 1.55;
-  letter-spacing: 0.11em;
-  color: var(--primary-dark);
+  letter-spacing: 0.06em;
+  color: var(--ink);
   text-align: center;
   padding: 0 0.25rem;
-  margin-bottom: 0.5rem;
+  margin-bottom: 4cqw;
 }
 
 .back-tags {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 0.32rem;
-  margin-bottom: 0.6rem;
+  margin-bottom: 4cqw;
 }
 
 .back-tag {
-  padding: 0.2rem 0.62rem;
-  font-family: var(--font-ui);
-  font-size: 0.66rem;
-  font-weight: 600;
-  line-height: 1.4;
-  letter-spacing: 0.06em;
-  color: var(--primary-dark);
-  background: rgba(20, 184, 166, 0.1);
-  border: 1px solid rgba(20, 184, 166, 0.36);
-  border-radius: 2rem;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.65),
-    0 0 8px rgba(20, 184, 166, 0.14);
+  font: 500 clamp(.75rem, 3.9cqw, 1.1rem)/1.5 var(--font-serif-body);
+  letter-spacing: .08em;
+  color: var(--note);
   white-space: nowrap;
 }
+.back-tag + .back-tag::before { content: '·'; margin: 0 .66em; }
 
 .back-divider {
   position: relative;
@@ -1157,7 +1163,7 @@ onBeforeUnmount(() => {
     var(--primary-color) 72%,
     transparent 100%
   );
-  margin-bottom: 0.55rem;
+  margin-bottom: 5cqw;
 }
 
 .back-divider::after {
@@ -1169,18 +1175,19 @@ onBeforeUnmount(() => {
   height: 5px;
   transform: translate(-50%, -50%) rotate(45deg);
   background: var(--primary-color);
-  box-shadow: 0 0 8px rgba(20, 184, 166, 0.5);
 }
 
 .back-details {
   font-family: var(--font-serif-body);
-  font-size: 0.89rem;
+  font-size: clamp(1rem, 5.6cqw, 1.5rem);
   font-weight: 400;
   line-height: 1.78;
   letter-spacing: 0.025em;
-  color: var(--text-secondary);
+  color: var(--ink);
   text-align: justify;
-  flex: 1;
+  text-indent: 2em;
+  line-break: strict;
+  align-self: stretch;
   min-height: 0;
   overflow-y: auto;
   padding: 0 0.1rem;
@@ -1191,42 +1198,18 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-/* 首字下沉：书法体大字，主色点题 */
-.back-details::first-letter {
-  font-family: var(--font-calligraphy);
-  font-size: 2.5em;
-  font-weight: 700;
-  line-height: 0.9;
-  float: left;
-  margin: 0.08em 0.14em 0 0;
-  color: var(--primary-dark);
-  text-shadow: 0 2px 10px rgba(20, 184, 166, 0.22);
-}
-
-.dark .back-title {
-  filter: drop-shadow(0 0 0.9rem rgba(167, 139, 250, 0.45));
-}
-
-.dark .back-desc {
-  color: var(--primary-light);
-}
-
-.dark .back-tag {
-  color: var(--primary-light);
-  background: rgba(167, 139, 250, 0.14);
-  border-color: rgba(196, 181, 253, 0.4);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 0 10px rgba(167, 139, 250, 0.2);
-}
-
-.dark .back-divider::after {
-  box-shadow: 0 0 10px rgba(167, 139, 250, 0.55);
-}
-
-.dark .back-details::first-letter {
-  color: var(--primary-light);
-  text-shadow: 0 2px 12px rgba(167, 139, 250, 0.4);
+.back-seal {
+  flex: none;
+  align-self: flex-end;
+  margin-top: auto;
+  writing-mode: vertical-rl;
+  font: 700 clamp(.87rem, 4.3cqw, 1.17rem)/1 var(--font-calligraphy);
+  color: #fff6de;
+  background: #af372d;
+  padding: .35em .26em;
+  border: 1px solid #af372d;
+  border-radius: 4px 2px 5px 3px;
+  box-shadow: inset 0 0 0 1px #f7d7b5;
 }
 
 .poker .card-content {
@@ -1288,10 +1271,10 @@ onBeforeUnmount(() => {
 
 .poker .vertical-text span {
   font-size: 10vmin;
-  font-weight: 900;
+  font-family: var(--font-calligraphy);
+  font-weight: 700;
   /* 浅色模式牌面为白色，文字用黑色保证可读 */
   color: #17222c;
-  text-shadow: 0 0 1vmin rgba(255, 255, 255, 0.45);
   line-height: 1;
   display: block;
 }
@@ -1299,7 +1282,6 @@ onBeforeUnmount(() => {
 /* 深色模式覆盖为白字：作用域只给末段 span 加 [data-v]，.dark(html) 作为祖先限定符直接可用 */
 .dark .poker .vertical-text span {
   color: #fff;
-  text-shadow: 0 0 1vmin rgba(0, 0, 0, 0.5);
 }
 
 /* 顶牌上的书法条幅装饰（装裱卷轴风，跟随主题色） */
@@ -1507,11 +1489,8 @@ onBeforeUnmount(() => {
     padding: 1.35rem 1.3rem 1.2rem;
     border-radius: inherit;
     border: 1px solid var(--lens-edge);
-    background: var(--lens-fill);
+    background: transparent;
     box-shadow: var(--lens-shadow);
-    -webkit-backdrop-filter: var(--lens-blur);
-    backdrop-filter: var(--lens-blur);
-    backdrop-filter: blur(10px) saturate(165%) url(#lg-refract-card);
   }
 
   /* 后四张只画折光边和浅色底，不叠加模糊，也不让字迹穿过前景牌。 */
@@ -1524,6 +1503,8 @@ onBeforeUnmount(() => {
     pointer-events: none;
   }
   .poker[aria-hidden="true"] .card-back > * { visibility: hidden; }
+  .poker[aria-hidden="true"] .card-back::before,
+  .poker[aria-hidden="true"] .card-back::after { display: none; }
 
   .suit-corner {
     top: 1.05rem;
@@ -1542,20 +1523,14 @@ onBeforeUnmount(() => {
   }
 
   .back-desc {
-    font-size: 0.82rem;
+    font-size: 0.96rem;
     line-height: 1.6;
     letter-spacing: 0.06em;
     margin-bottom: 0.6rem;
   }
 
   .back-tags {
-    gap: 0.35rem;
     margin-bottom: 0.7rem;
-  }
-
-  .back-tag {
-    font-size: 0.68rem;
-    padding: 0.22rem 0.65rem;
   }
 
   .back-divider {
@@ -1569,18 +1544,8 @@ onBeforeUnmount(() => {
   }
 
   .back-details {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 0 0.1rem;
-    color: var(--text-primary);
-    font-size: clamp(0.82rem, 3.8vw, 0.96rem);
+    font-size: clamp(.94rem, 4.2vw, 1.04rem);
     line-height: 1.72;
-    text-align: justify;
-  }
-
-  .back-details::first-letter {
-    font-size: 2.2em;
   }
 
 }
@@ -1592,12 +1557,12 @@ onBeforeUnmount(() => {
   }
 
   .back-desc {
-    font-size: 0.78rem;
+    font-size: 0.9rem;
     margin-bottom: 0.5rem;
   }
 
   .back-details {
-    font-size: 0.72rem;
+    font-size: 0.94rem;
     line-height: 1.62;
   }
 }
@@ -1606,12 +1571,10 @@ onBeforeUnmount(() => {
 <style>
 /* 抽牌飞行的克隆牌挂在牌堆容器内（与原牌同一父级，便于沿用原层级），需全局样式。
    克隆同时保有 .poker 类，scoped 的 .poker[data-v] 特异度更高，
-   position/left 等必须 !important 才能压过 absolute 定位——否则固定定位失效，
+   position 必须 !important 才能压过 absolute 定位——否则固定定位失效，
    坐标按视口算、渲染按文档流走，页面滚得越多牌偏得越远 */
 .about-flight-card {
   position: fixed !important;
-  left: 0 !important;
-  top: 0 !important;
   margin: 0;
   z-index: 3600;
   cursor: pointer;
@@ -1620,6 +1583,14 @@ onBeforeUnmount(() => {
      叠 CSS transition 会逐帧插值拖尾，动画发粘失真 */
   transition: none !important;
 }
+
+.about-flight-card.is-reading {
+  transform: none !important;
+  transform-style: flat !important;
+  will-change: auto;
+}
+.about-flight-card.is-reading .card-front { visibility: hidden; }
+.about-flight-card.is-reading .card-back { transform: none; backface-visibility: visible; }
 
 /* 飞行/翻面展示态不吃牌堆的悬停增亮与光晕（指针划过翻开的牌会闪，
    与翻面效果冲突），改用恒定的悬浮投影 */

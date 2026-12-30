@@ -18,16 +18,12 @@
             <div
               v-for="(project, index) in projects"
               :key="project.id"
-              class="project-card" data-gleam
+              class="project-card"
             >
-              <component
-                :is="cardComponent"
+              <article
                 class="card-content"
-                :class="{ 'is-menu-open': openMenuId === project.id, 'is-live-glass': isLiveGlass, 'is-open': expandedCards[project.id] }"
-                v-bind="cardProps"
+                :class="{ 'is-menu-open': openMenuId === project.id, 'is-open': expandedCards[project.id] }"
               >
-                <span class="glass-stars" aria-hidden="true"></span>
-
                 <!-- 移动端默认折叠成横向长条，点三角标下拉展开为完整卡片 -->
                 <button
                   v-if="isMobile"
@@ -37,7 +33,7 @@
                   :aria-controls="`project-detail-${project.id}`"
                   @click="toggleCard(project.id)"
                 >
-                  <span class="card-bar-index">{{ String(index + 1).padStart(2, '0') }}</span>
+                  <ProjectMark :motif="project.motif" />
                   <span class="card-bar-title">{{ project.title }}</span>
                   <span class="card-bar-tri" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="currentColor"><path d="M5.4 8.6h13.2a.7.7 0 0 1 .54 1.15l-6.6 7.4a.9.9 0 0 1-1.35 0l-6.6-7.4a.7.7 0 0 1 .54-1.15Z"/></svg>
@@ -54,26 +50,33 @@
                       <span class="card-index">{{ String(index + 1).padStart(2, '0') }}</span>
                       <span class="card-total">/ {{ String(projects.length).padStart(2, '0') }}</span>
                       <span class="card-top-line" aria-hidden="true"></span>
-                      <span class="card-kicker">PROJECT</span>
+                      <span class="card-kicker" lang="en">{{ project.category }}</span>
                     </div>
                     <header class="card-head">
+                      <ProjectMark v-if="!isMobile" :motif="project.motif" />
                       <h3 class="card-title">{{ project.title }}</h3>
                       <p class="card-summary">{{ project.summary }}</p>
+                      <p class="summary-en" lang="en">{{ project.en.summary }}</p>
                     </header>
                     <div class="card-points">
                       <div class="card-point">
-                        <span class="point-label">所解决的痛点</span>
+                        <span class="point-label">设计缘起 <span lang="en">Challenge</span></span>
                         <p class="point-text">{{ project.problem }}</p>
+                        <p class="point-en" lang="en">{{ project.en.problem }}</p>
                       </div>
                       <div class="card-point card-point--highlight">
-                        <span class="point-label point-label--highlight">核心亮点</span>
+                        <span class="point-label point-label--highlight">核心亮点 <span lang="en">Highlight</span></span>
                         <p class="point-text">{{ project.highlight }}</p>
+                        <p class="point-en" lang="en">{{ project.en.highlight }}</p>
                       </div>
                     </div>
-                    <div class="card-foot" aria-hidden="true"></div>
+                    <div class="card-foot" aria-hidden="true">
+                      <span class="tech-marks"><i v-for="tech in project.technologies" :key="tech"></i></span>
+                      {{ String(project.technologies.length).padStart(2, '0') }} TECH
+                    </div>
                     <div class="project-menu" :class="{ 'is-open': openMenuId === project.id }">
                       <component
-                        :is="cardComponent"
+                        :is="panelComponent"
                         class="more-panel"
                         :class="{ 'is-live-glass': isLiveGlass }"
                         :id="`project-more-${project.id}`"
@@ -83,7 +86,7 @@
                         <div class="drawer-clip">
                           <div class="drawer-body" :aria-hidden="openMenuId !== project.id">
                             <div class="drawer-head">
-                              <span class="drawer-label">技术栈</span>
+                              <span class="drawer-label">技术栈 · <span lang="en">Tech stack</span></span>
                               <span class="drawer-count">{{ String(project.technologies.length).padStart(2, '0') }}</span>
                             </div>
                             <ul class="tech-grid">
@@ -132,7 +135,7 @@
                   </div>
                 </div>
 
-              </component>
+              </article>
             </div>
           </div>
         </div>
@@ -144,6 +147,18 @@
             <span class="text-repeat">PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ PROJECT //\\ </span>
           </div>
         </div>
+        <svg v-if="!isMobile" ref="meltRef" class="headline-water" aria-hidden="true">
+          <defs>
+            <linearGradient id="headline-water-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop stop-color="var(--liquid-light)" />
+              <stop offset=".28" stop-color="var(--liquid-main)" />
+              <stop offset=".76" stop-color="var(--liquid-dark)" />
+              <stop offset="1" stop-color="var(--accent-start)" />
+            </linearGradient>
+          </defs>
+          <path ref="puddleRef" fill="url(#headline-water-fill)" stroke="var(--liquid-light)" stroke-width="1.3" />
+          <path ref="glintRef" fill="none" stroke="white" stroke-linecap="round" stroke-width="2" opacity=".8" />
+        </svg>
       </div>
     </div>
   </section>
@@ -154,6 +169,7 @@ import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import gsap from 'gsap'
 import { smoothstep } from '@/utils/heroShatter'
 import { mobileQuery } from '@/composables/useDevice'
+import ProjectMark from './ProjectMark.vue'
 
 const isMobile = mobileQuery.matches
 
@@ -161,43 +177,28 @@ const horizontalSectionRef = ref(null)
 const horizontalTrackRef = ref(null)
 const scrollingTextLeftRef = ref(null)
 const scrollingTextRightRef = ref(null)
+const meltRef = ref(null)
+const puddleRef = ref(null)
+const glintRef = ref(null)
 
-// —— 实时液体玻璃卡片 ——
-// 卡片默认走样式表里的 SVG 折射；桌面端挂载后再异步拉取组件库的 GlassCard，
-// 用它的 WebGL 实时重绘替代贴膜式模糊，避免组件库进入首屏关键路径；
-// 移动端与减少动效保持原有轻量玻璃。
-const cardComponent = shallowRef('div')
-const isLiveGlass = computed(() => cardComponent.value !== 'div')
-const liveGlassOptics = {
-  bendDepth: 1,
-  bendCurve: 8,
-  dark: {
-    tint: 0.42,
-    tintColor: '#191545',
-    borderColor: '#c4b5fd',
-    borderAlpha: 0.38,
-    outlineColor: '#7dd3fc',
-    outlineAlpha: 0.12,
-  },
-}
-const cardProps = computed(() =>
-  cardComponent.value === 'div' ? {} : { live: true, tint: 0.26, blur: 5, optics: liveGlassOptics }
-)
+// 仅 More 抽屉使用实时折射，外层作品卡始终按静态版面渲染。
+const panelComponent = shallowRef('div')
+const isLiveGlass = computed(() => panelComponent.value !== 'div')
 // 抽屉沿用 GlassButton 的清透质感：低染色、薄磨砂，整块面板从胶囊放大时折射同步重算
 const panelGlassOptics = {
   bendDepth: 1,
   bendCurve: 8,
   dark: {
     tint: 0.22,
-    tintColor: '#1b1648',
-    borderColor: '#c4b5fd',
+    tintColor: '#112848',
+    borderColor: '#cde6ff',
     borderAlpha: 0.34,
     outlineColor: '#7dd3fc',
     outlineAlpha: 0.12,
   },
 }
 const panelProps = computed(() =>
-  cardComponent.value === 'div' ? {} : { live: true, tint: 0.08, blur: 3, optics: panelGlassOptics }
+  isLiveGlass.value ? { live: true, tint: 0.08, blur: 3, optics: panelGlassOptics } : {}
 )
 
 let glassCardPromise = null
@@ -220,11 +221,11 @@ function loadGlassCard() {
 async function syncGlass() {
   if (disposed) return
   if (!glassMedia?.matches) {
-    cardComponent.value = 'div'
+    panelComponent.value = 'div'
     return
   }
   const GlassCard = await loadGlassCard()
-  if (!disposed && glassMedia.matches) cardComponent.value = GlassCard
+  if (!disposed && glassMedia.matches) panelComponent.value = GlassCard
 }
 
 const glassMedia = isMobile ? null : window.matchMedia('(prefers-reduced-motion: no-preference)')
@@ -272,6 +273,12 @@ const projects = ref([
   {
     id: 1,
     title: 'GomokuMind',
+    category: 'Strategy', motif: 'gomoku',
+    en: {
+      summary: 'Gomoku strategy analysis and coaching',
+      problem: 'Five algorithms are hard to compare without a common set of positions.',
+      highlight: 'Test the same positions, play against the AI and compare win rates on a chart.'
+    },
     summary: '五子棋策略评估与辅助系统',
     problem: '五种博弈算法各有优劣，缺少统一的对照视角，难以看清各自强弱边界。',
     highlight: '同题竞技、人机对弈与胜率可视化，棋力差异一目了然。',
@@ -281,6 +288,12 @@ const projects = ref([
   {
     id: 2,
     title: 'SynapseMind',
+    category: 'Intelligence', motif: 'synapse',
+    en: {
+      summary: 'AI learning diagnostics',
+      problem: 'AI can answer a question but often misses where the learner first got stuck.',
+      highlight: 'A state machine pinpoints the missing step in 2–6 questions, with evidence and a confidence score.'
+    },
     summary: 'AI 学习诊断系统',
     problem: '大模型能答疑，却难以定位学习者真正卡住的最早一环。',
     highlight: '用显式状态机在 2–6 轮单问对话中锁定失效的认知动作，输出带证据与置信度的诊断卡。',
@@ -290,6 +303,12 @@ const projects = ref([
   {
     id: 3,
     title: 'ChatRegistry AI',
+    category: 'Communication', motif: 'chat',
+    en: {
+      summary: 'Full-stack AI chat and user management',
+      problem: 'Switching models complicates chat history, streaming and reasoning displays.',
+      highlight: 'One chat interface handles streamed replies, follow-ups, reasoning and Markdown.'
+    },
     summary: '全栈 AI 聊天与用户管理',
     problem: '多模型接入与会话管理繁琐，流式体验和推理过程难以兼顾。',
     highlight: '流式对话、多轮会话、思维链与 Markdown 渲染一体化，接入即用。',
@@ -299,6 +318,12 @@ const projects = ref([
   {
     id: 4,
     title: 'Portfolio 3.0',
+    category: 'Experience', motif: 'orbit',
+    en: {
+      summary: 'Interactive portfolio and blog',
+      problem: 'Generic templates leave little room for a personal style or a closer look at each project.',
+      highlight: 'Scroll through a starry landscape with particle effects and an interactive 3D character.'
+    },
     summary: '个人作品集与博客',
     problem: '千篇一律的模板难以呈现个人气质与作品细节。',
     highlight: '滚动叙事、粒子星空与可交互 3D 角色共筑沉浸式浏览体验。',
@@ -308,6 +333,12 @@ const projects = ref([
   {
     id: 5,
     title: '诗之古河',
+    category: 'Poetry', motif: 'river',
+    en: {
+      summary: 'The River of Verse · Poetry and calligraphy in 3D',
+      problem: 'Flat images lose the texture and form of traditional Chinese poetry collections.',
+      highlight: 'Read poems on Tang-style scrolls, silk album leaves or bamboo slips in 3D.'
+    },
     summary: '古诗书法立体展示',
     problem: '古诗与书法停留在平面，装帧之美难以被感知。',
     highlight: '唐风卷轴、绢本册页与竹简自由切换，让诗句在立体空间里流动。',
@@ -317,6 +348,12 @@ const projects = ref([
   {
     id: 6,
     title: 'MyWebsite',
+    category: 'Platform', motif: 'pages',
+    en: {
+      summary: 'Full-stack portfolio and blogging platform',
+      problem: 'Separate tools make it tedious to manage articles and showcase projects.',
+      highlight: 'Manage posts, publish articles and present projects from a single platform.'
+    },
     summary: '个人作品集与博客全栈应用',
     problem: '作品展示与内容管理割裂，维护需要来回切换工具。',
     highlight: '博客内容管理与作品展示首尾闭环，一站式完成发布与呈现。',
@@ -326,6 +363,12 @@ const projects = ref([
   {
     id: 7,
     title: 'PetBattleGame',
+    category: 'Game', motif: 'pixel',
+    en: {
+      summary: 'Turn-based creature battles for desktop',
+      problem: 'Hard-coded stats and abilities make it difficult to add creatures or balance battles.',
+      highlight: 'Data files define 19 creatures, 18 types and 73 skills for campaign and local matches.'
+    },
     summary: '回合制精灵对战桌面游戏',
     problem: '数值与技能体系庞杂，硬编码让扩展和平衡举步维艰。',
     highlight: '19 只精灵、18 种属性与 73 个技能全部数据驱动，闯关与本地对战皆可玩。',
@@ -335,6 +378,12 @@ const projects = ref([
   {
     id: 8,
     title: 'DSH for VS Code',
+    category: 'Developer tools', motif: 'terminal',
+    en: {
+      summary: 'DeepSeek Harness for Visual Studio Code',
+      problem: 'A standalone chat model cannot inspect or edit a local project directly.',
+      highlight: 'An editor panel and local bridge support file edits, project search, commands and diff previews.'
+    },
     summary: 'DeepSeek Harness 的 VS Code 插件',
     problem: '模型只能聊天，无法直接读懂并操作本地工程。',
     highlight: '内嵌面板与本地桥接，让模型可读写文件、全库搜索、执行命令并预览 diff。',
@@ -358,7 +407,8 @@ function flightGeometry(assembling = false) {
   const origins = (assembling ? cards : cards.slice(0, 2)).map(card => bounds.left + card.offsetLeft + w / 2)
   const lines = assembling ? [scrollingTextLeftRef.value, scrollingTextRightRef.value].map(el => {
     const line = el.parentElement
-    return { line, dy: vh / 2 - line.offsetTop - line.offsetHeight / 2 }
+    const center = line.offsetTop + line.offsetHeight / 2
+    return { line, center, height: el.offsetHeight }
   }) : null
   flightLayout = {
     vw, vh, track, cards, w, h, lines, origins, position: progress,
@@ -430,30 +480,95 @@ function orbitCards(p, section) {
   })
 }
 
-function foldHeadlines(p, layout) {
-  const fold = phase(p, 0, 0.256)
-  const opacity = 1 - phase(p, 0.075, 0.222)
-  for (const { line, dy } of layout.lines) {
-    if (fold !== layout.fold) {
-      line.style.transform = `translateY(${dy * fold * 0.78}px) perspective(900px) rotateX(${-70 * fold}deg) scale(${1 - 0.42 * fold})`
-    }
-    if (opacity !== layout.lineOpacity) line.style.opacity = String(opacity)
-  }
-  layout.fold = fold
-  layout.lineOpacity = opacity
-}
-
 const mix = (a, b, t) => a + (b - a) * t
 
-// 八张项目卡先排成两行，再两两汇入四个字段，交接时保持水珠的大小和中心一致。
+// 下行抬到 CONTACT 起笔处，上行落到它上方；两行合拢后绕同一条接缝翻面。
+function meltHeadlines(p, layout, box) {
+  const [top, bottom] = layout.lines
+  const water = meltRef.value
+  if (!bottom.height) {
+    water.style.opacity = '0'
+    return
+  }
+  const join = phase(p, 0, 0.205)
+  const turn = phase(p, 0.205, 0.366)
+  const melt = phase(p, 0.253, 0.361)
+  const gap = bottom.height * 0.76
+  const lowerY = Math.min(bottom.center, box.titleY)
+  const seam = lowerY - gap / 2
+  if (layout.turn !== turn || layout.join !== join || layout.seam !== seam) {
+    for (const row of layout.lines) {
+      const upper = row === top
+      const y = (lowerY - (upper ? gap : 0) - row.center) * join
+      row.line.style.transformOrigin = `50% calc(50% + ${(upper ? 1 : -1) * gap / 2}px)`
+      row.line.style.transform = `translateY(${y}px) perspective(850px) rotateX(${turn * 100}deg)`
+      row.line.style.opacity = String(1 - melt)
+    }
+    layout.turn = turn
+    layout.join = join
+    layout.seam = seam
+    // 给上移的标题留出一行文字的空间，四颗水珠从调整后的牌位出发。
+    layout.cardLimit = lowerY - gap - bottom.height / 2 - 12
+  }
+  const gather = phase(p, 0.378, 0.556)
+  const flow = phase(p, 0.525, 0.664)
+  water.style.opacity = String(melt * (1 - phase(p, 0.61, 0.664)))
+  if (!melt || flow === 1) return
+
+  // 水洼的上下轮廓使用不同波形，收束后沿弧线接到 TACT 末字的液面。
+  const x = mix(layout.vw / 2, box.titleX, gather)
+  const head = mix(seam, box.titleY - 6, phase(p, 0.525, 0.615))
+  const tail = mix(seam, box.titleY - 6, phase(p, 0.565, 0.664))
+  const y = (head + tail) / 2
+  const w = mix(layout.vw * 0.49, 15, gather) * (1 - 0.65 * flow)
+  const h = mix(Math.min(24, gap * 0.32), 16, gather) * melt + Math.abs(tail - head) / 2
+  const bend = Math.sin(flow * Math.PI) * 18
+  const edge = (i, sign) => {
+    const t = i / 40 - 1
+    const wave = 1 + (1 - gather) * (0.18 * Math.sin(19*t + sign*4 + p*36) + 0.09 * Math.cos(42*t - p*28))
+    const dy = Math.sqrt(1 - t*t) * wave * sign
+    return `${(x + t*w + bend*(1-dy*dy)).toFixed(1)} ${(y + dy*h).toFixed(1)}`
+  }
+  let path = 'M', glints = ''
+  for (let i = 0; i <= 80; i++) {
+    const point = edge(i, -1)
+    path += point + ' '
+    if (i % 17 < 9 && i > 0) glints += (i === 1 || i % 17 === 0 ? 'M' : 'L') + point
+  }
+  for (let i = 80; i >= 0; i--) path += edge(i, 1) + ' '
+  puddleRef.value.setAttribute('d', path + 'Z')
+  glintRef.value.setAttribute('d', glints)
+  glintRef.value.setAttribute('transform', `translate(0 ${h * 0.24})`)
+}
+
+// 真实卡片的四个内侧节点继续飞行。先移到杯口上方，再错峰落入杯底。
+function dropPose(p, box, index, startX, startY) {
+  const { cup, diameter } = box
+  const size = cup.w * 0.203
+  const lane = index - 1.5
+  const align = phase(p, 0.355, 0.501)
+  const fall = phase(p - index * 0.039, 0.505, 0.684)
+  const bounce = Math.sin(Math.PI * phase(p - index * 0.039, 0.684, 0.729))
+  const mouth = cup.y - cup.h / 2
+  const x = mix(startX, cup.x + lane * cup.w * mix(0.249, 0.215, fall), align)
+  const y = mix(startY, mouth - cup.h * 0.36, align) + cup.h * (1.24 * fall - 0.05 * bounce)
+  const d = mix(diameter, size, align)
+  const stretch = 0.19 * Math.sin(fall * Math.PI) - 0.15 * bounce
+  return { x, y, width: d * (1 - stretch), height: d * (1 + stretch) }
+}
+
+// 八张项目卡先排成两行，再两两汇成四颗水珠，沿杯口落入杯底。
 function assembleCards(p, box, layout) {
-  const { midX, pitch, diameter, joined } = box
+  const { midX, diameter, joined } = box
   const { cards, cardStyles, track, trackStyles, w, h, rise, origins } = layout
+  const limit = layout.cardLimit
+  const pitch = limit ? Math.min(box.pitch, (limit - 96) / 2.1) : box.pitch
+  const lift = limit ? Math.max(0, box.midY + pitch * 1.05 - limit) : 0
   const scale = mix(1, pitch * 0.64 / w, phase(p, 0, 0.235))
   const round = phase(p, 0.223, 0.354)
   const sx = mix(scale, diameter / w, round)
   const sy = mix(scale, diameter / h, round)
-  const r = mix(28 * scale, diameter / 2, round)
+  const r = mix(18 * scale, diameter / 2, round)
   const borderRadius = `${r / sx}px / ${r / sy}px`
   const outerOpacity = (1 - joined) * (1 - phase(p, 0.29, 0.354))
   writeStyle(track, trackStyles, '--skin', phase(p, 0.015, 0.11))
@@ -465,12 +580,21 @@ function assembleCards(p, box, layout) {
     const delay = (cards.length - 1 - i) * 0.004
     const gather = phase(p, delay, 0.217 + delay)
     const column = mix(fan, Math.sign(fan) * 0.5, round)
-    const dx = (midX + pitch * column - origins[i]) * gather
-    const dy = (vertical * pitch * 0.6 - rise) * gather
+    let dx = (midX + pitch * column - origins[i]) * gather
+    let dy = (vertical * pitch * 0.6 - rise - lift) * gather
+    let scaleX = sx, scaleY = sy
+    if (p > 0.354 && Math.abs(fan) < 1) {
+      const index = (fan < 0 ? 0 : 2) + (vertical < 0 ? 0 : 1)
+      const bead = dropPose(p, box, index, origins[i] + dx, box.midY + rise + dy)
+      dx = bead.x - origins[i]
+      dy = bead.y - box.midY - rise
+      scaleX = bead.width / w
+      scaleY = bead.height / h
+    }
     const roll = -fan * vertical * 7 * gather * (1 - round)
     const last = cardStyles[i]
     writeStyle(card, last, 'border-radius', borderRadius)
-    writeStyle(card, last, 'transform', `translate3d(${dx}px,${dy}px,0) rotate(${roll}deg) scale(${sx},${sy})`)
+    writeStyle(card, last, 'transform', `translate3d(${dx}px,${dy}px,0) rotate(${roll}deg) scale(${scaleX},${scaleY})`)
     writeStyle(card, last, 'opacity', Math.abs(fan) > 1 ? outerOpacity : 1 - joined)
     writeStyle(card, last, 'z-index', i + 1)
   })
@@ -483,8 +607,7 @@ function arrive(p, assembly, box) {
     section.inert = waiting
     if (waiting) closeMenu()
   }
-  const paused = p < 1 || assembly >= 0.29
-  if (marquee && marquee.paused() !== paused) marquee.paused(paused)
+  if (marquee && marquee.paused() !== waiting) marquee.paused(waiting)
   const flying = p > 0.19 && p < 1
   const joining = !!box
   // 跳转导航可能一帧跨过两个轨道，先清掉上一段写入的卡片样式。
@@ -497,6 +620,7 @@ function arrive(p, assembly, box) {
     for (const prop of ['--skin', '--material']) track.style.removeProperty(prop)
     for (const line of [scrollingTextLeftRef.value, scrollingTextRightRef.value]) {
       line.parentElement.style.transform = ''
+      line.parentElement.style.transformOrigin = ''
       line.parentElement.style.opacity = ''
     }
     for (const card of track.children) {
@@ -512,7 +636,7 @@ function arrive(p, assembly, box) {
   } else if (joining) {
     if (!section.classList.contains('is-assembling')) section.classList.add('is-assembling')
     const layout = flightGeometry(true)
-    foldHeadlines(assembly, layout)
+    meltHeadlines(assembly, layout, box)
     assembleCards(assembly, box, layout)
   }
 }
@@ -541,7 +665,7 @@ onMounted(() => {
 
   if (isMobile) return
 
-  // 桌面端非减弱动效下，异步升级为实时液体玻璃卡片
+  // 桌面端非减弱动效下，异步升级 More 面板。
   glassMedia?.addEventListener('change', syncGlass)
   syncGlass()
 
@@ -585,6 +709,18 @@ onBeforeUnmount(() => {
 }
 
 /* 连续滚动文字（上下框住卡片行） */
+.headline-water { display: none; }
+.is-assembling .sticky-wrapper { z-index: 2; }
+.is-assembling .headline-water {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.headline-water path { filter: drop-shadow(0 2px 5px #63baff77); }
+
 .scrolling-text-container {
   position: relative;
   width: 100%;
@@ -609,23 +745,23 @@ onBeforeUnmount(() => {
   will-change: transform;
 }
 
-.scrolling-left {
-  transform: translateX(0);
-}
-
-.scrolling-right {
-  transform: translateX(-50%);
-}
-
+/* 水平位移只由 GSAP 控制，渐变在文本副本边界同色。 */
 .text-repeat {
   display: inline-block;
   font-size: var(--marquee-font-size);
-  font-weight: 900;
+  font-weight: 750;
   color: transparent;
-  -webkit-text-stroke: 1px var(--primary-color);
+  background: linear-gradient(90deg, #377ab9, #6f93cb 22%, #ce6399 50%, #6f93cb 78%, #377ab9) 0 50% / 20% 100% repeat-x;
+  background-clip: text;
+  -webkit-background-clip: text;
   text-transform: uppercase;
-  letter-spacing: 0.5rem;
+  letter-spacing: 0.12em;
   padding-right: 2rem;
+}
+
+.dark .text-repeat {
+  background-image: linear-gradient(90deg, var(--accent-start), var(--accent-mid) 20%,
+    var(--accent-pink) 36%, var(--accent-end) 50%, var(--accent-pink) 64%, var(--accent-mid) 80%, var(--accent-start));
 }
 
 /* 横向滚动部分 */
@@ -665,8 +801,9 @@ onBeforeUnmount(() => {
   width: max-content;
 }
 
-/* 项目卡片：静态玻璃面板，卡片本身不承载点击、悬停或倾斜交互 */
+/* 外层留给轨道与入杯的几何变换，内层负责阅读时的悬停反馈。 */
 .project-card {
+  border-radius: 18px;
   width: var(--card-width);
   height: 500px;
   flex-shrink: 0;
@@ -721,9 +858,8 @@ onBeforeUnmount(() => {
     border-color: transparent;
   }
 
-  /* 折射采样只适用于正放的牌；倾斜前把画布交给同色的静态玻璃。 */
+  /* 抽屉折射只在牌面正放时更新。 */
   .is-assembling .project-card {
-    background: color-mix(in srgb, var(--glass-bg) calc(var(--skin) * (1 - var(--material)) * 100%), transparent);
     will-change: transform;
   }
 
@@ -742,6 +878,7 @@ onBeforeUnmount(() => {
     border-radius: inherit;
     background:
       radial-gradient(ellipse 14% 6% at 29% 20%, rgb(255 255 255 / 88%), transparent),
+      radial-gradient(ellipse 46% 32% at 78% 80%, rgba(var(--accent-soft-rgb), .42), transparent),
       radial-gradient(ellipse at 35% 25%, var(--glass-bg) 15%, transparent 68%),
       radial-gradient(closest-side, var(--glass-bg), color-mix(in srgb, var(--liquid-main) 55%, transparent) 86%,
         color-mix(in srgb, var(--liquid-dark) 66%, transparent));
@@ -766,15 +903,12 @@ onBeforeUnmount(() => {
 
   .is-orbiting .project-card {
     will-change: transform, opacity;
-    border-radius: 28px;
-    background: rgb(245 250 255 / calc(0.72 * (1 - var(--landed))));
     box-shadow: 0 0 0 3px rgb(133 173 210 / calc(0.8 * (1 - var(--landed))));
   }
 
   .dark .is-orbiting .project-card {
-    background: rgb(21 19 66 / calc(0.86 * (1 - var(--landed))));
-    box-shadow: 0 0 0 3px rgb(193 190 255 / calc(0.82 * (1 - var(--landed)))),
-                0 0 32px rgb(141 131 255 / calc(0.45 * (1 - var(--landed))));
+    box-shadow: 0 0 0 3px rgb(193 225 255 / calc(0.82 * (1 - var(--landed)))),
+                0 0 32px rgb(123 196 255 / calc(0.45 * (1 - var(--landed))));
   }
 
   .horizontal-track {
@@ -790,92 +924,55 @@ onBeforeUnmount(() => {
 }
 
 .card-content {
-  --card-accent: #0b8f80;
-  --card-accent-soft: rgba(15, 159, 142, 0.12);
-  --card-accent-border: rgba(15, 159, 142, 0.28);
-  --card-line: rgba(23, 34, 44, 0.09);
+  --card-paper: #f8faff;
+  --card-accent: #355f97;
+  --mark-ink: #b34f78;
+  --card-line: #29497230;
   --card-pad-x: 2rem;
-  --card-pad-b: 1.6rem;
+  --card-pad-b: 1.25rem;
+  --translation: #53627a;
+  --card-edge: linear-gradient(125deg, #fff, #aecfea 51%, #f3ccdc);
+  --card-shade: 0 22px 54px -24px #223f6847, 0 5px 14px -7px #2c476434;
   --more-h: 2.5rem;
 
   width: 100%;
   height: 100%;
-  padding: 1.85rem var(--card-pad-x) var(--card-pad-b);
-  border-radius: 28px;
+  padding: 1.55rem var(--card-pad-x) var(--card-pad-b);
+  border-radius: inherit;
+  border: 1px solid transparent;
   display: flex;
   flex-direction: column;
   position: relative;
   overflow: visible;
   isolation: isolate;
 
-  /* Liquid Glass：透光冷白渐变 + 斜向镜面光带 + 真实边缘折射 + 多层内阴影 */
+  /* 不透明纸面和独立的细边，滚动时不需要重新采样背景。 */
   background:
-    radial-gradient(130% 115% at 12% 4%, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.14) 38%, rgba(255, 255, 255, 0) 64%),
-    linear-gradient(
-      118deg,
-      rgba(255, 255, 255, 0) 22%,
-      rgba(255, 255, 255, 0.24) 36%,
-      rgba(255, 255, 255, 0.04) 47%,
-      rgba(255, 255, 255, 0.14) 59%,
-      rgba(255, 255, 255, 0) 74%
-    ),
-    linear-gradient(
-      140deg,
-      rgba(255, 255, 255, 0.32) 0%,
-      rgba(255, 255, 255, 0.09) 48%,
-      rgba(255, 255, 255, 0.2) 100%
-    );
-  /* 先写纯模糊的降级声明，再叠加 SVG 位移折射 */
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
-  backdrop-filter: blur(22px) saturate(185%);
-  backdrop-filter: blur(18px) saturate(185%) url(#lg-refract-card);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.9),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.28),
-    inset 0 0 32px rgba(255, 255, 255, 0.12),
-    0 30px 68px -22px rgba(31, 45, 61, 0.44),
-    0 10px 24px -12px rgba(31, 45, 61, 0.16);
+    radial-gradient(ellipse 100% 55% at 0 0, rgba(var(--accent-rgb), .13), transparent 80%) padding-box,
+    radial-gradient(ellipse 100% 46% at 100% 100%, var(--corner-tint, #ffdce98c), transparent 80%) padding-box,
+    linear-gradient(var(--card-paper), var(--card-paper)) padding-box,
+    var(--card-edge) border-box;
+  box-shadow: var(--card-shade);
 }
 
 .dark .card-content {
-  --card-accent: #b6a2ff;
-  --card-accent-soft: rgba(167, 139, 250, 0.16);
-  --card-accent-border: rgba(196, 181, 253, 0.34);
-  --card-line: rgba(255, 255, 255, 0.11);
-
-  background:
-    radial-gradient(130% 115% at 12% 4%, rgba(196, 181, 253, 0.2) 0%, rgba(196, 181, 253, 0.06) 38%, rgba(196, 181, 253, 0) 64%),
-    linear-gradient(
-      118deg,
-      rgba(255, 255, 255, 0) 22%,
-      rgba(125, 211, 252, 0.12) 36%,
-      rgba(255, 255, 255, 0.02) 47%,
-      rgba(196, 181, 253, 0.1) 59%,
-      rgba(255, 255, 255, 0) 74%
-    ),
-    linear-gradient(
-      140deg,
-      rgba(27, 23, 72, 0.72) 0%,
-      rgba(17, 14, 48, 0.78) 48%,
-      rgba(42, 27, 90, 0.72) 100%
-    );
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.4),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.08),
-    inset 0 0 34px rgba(125, 211, 252, 0.12),
-    0 32px 72px -22px rgba(0, 0, 0, 0.72),
-    0 10px 24px -12px rgba(0, 0, 0, 0.36);
+  --card-paper: #101a32;
+  --corner-tint: #563b692e;
+  --translation: #b6c4db;
+  --card-accent: #9dcfff;
+  --mark-ink: var(--accent-end);
+  --card-line: #a7c7ed38;
+  --card-edge: linear-gradient(135deg, #93bfe6, #44597a 32%, #324565 68%, #9d82ad);
+  --card-shade: 0 24px 54px -22px #010612a6, 0 6px 18px -8px #03071980;
 }
 
-/* 实时玻璃宿主必须是纯色底：引擎要读取宿主的背景色作为取样，
-   渐变背景会被判定为不可绘制而退回静态外观；就绪后由组件库接管透明底并绘制玻璃 */
-.card-content.is-live-glass {
-  background: rgba(255, 255, 255, 0.26);
+.project-card:nth-child(even) .card-content {
+  --mark-ink: #305f98;
+  --card-accent: #924465;
 }
-
-.dark .card-content.is-live-glass {
-  --glass-tint: #191545;
-  background: rgba(25, 21, 69, 0.42);
+.dark .project-card:nth-child(even) .card-content {
+  --mark-ink: var(--accent-mid);
+  --card-accent: var(--accent-pink);
 }
 
 /* 深色玻璃内的流动星空：星云彩晕缓慢游移，星点分两层闪烁漂移 */
@@ -889,7 +986,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
   background-image:
     radial-gradient(2px 2px at 32% 32%, rgba(255, 255, 255, 0.85), transparent 65%),
-    radial-gradient(1.8px 1.8px at 64% 28%, rgba(196, 181, 253, 0.8), transparent 65%),
+    radial-gradient(1.8px 1.8px at 64% 28%, rgba(var(--accent-soft-rgb), 0.8), transparent 65%),
     radial-gradient(1.8px 1.8px at 48% 62%, rgba(125, 211, 252, 0.75), transparent 65%),
     radial-gradient(2px 2px at 74% 74%, rgba(255, 255, 255, 0.7), transparent 65%),
     radial-gradient(1.6px 1.6px at 26% 74%, rgba(253, 230, 138, 0.7), transparent 65%);
@@ -910,9 +1007,9 @@ onBeforeUnmount(() => {
 
 .glass-stars::before {
   background:
-    radial-gradient(40% 34% at 20% 26%, rgba(109, 76, 224, 0.4) 0%, rgba(109, 76, 224, 0) 68%),
+    radial-gradient(40% 34% at 20% 26%, rgba(46, 117, 210, 0.4) 0%, rgba(46, 117, 210, 0) 68%),
     radial-gradient(34% 40% at 82% 18%, rgba(56, 189, 248, 0.3) 0%, rgba(56, 189, 248, 0) 70%),
-    radial-gradient(46% 38% at 64% 84%, rgba(168, 85, 247, 0.34) 0%, rgba(168, 85, 247, 0) 70%),
+    radial-gradient(46% 38% at 64% 84%, rgba(104, 180, 240, 0.34) 0%, rgba(104, 180, 240, 0) 70%),
     radial-gradient(30% 30% at 8% 86%, rgba(236, 72, 153, 0.22) 0%, rgba(236, 72, 153, 0) 70%);
   animation: glassNebulaFlow 20s ease-in-out infinite alternate;
 }
@@ -922,16 +1019,16 @@ onBeforeUnmount(() => {
     radial-gradient(1.8px 1.8px at 33% 24%, rgba(255, 255, 255, 0.95), transparent 60%),
     radial-gradient(1.2px 1.2px at 24% 38%, rgba(191, 219, 254, 0.85), transparent 60%),
     radial-gradient(1.4px 1.4px at 41% 52%, rgba(255, 255, 255, 0.75), transparent 60%),
-    radial-gradient(1px 1px at 36% 68%, rgba(233, 213, 255, 0.85), transparent 60%),
+    radial-gradient(1px 1px at 36% 68%, rgba(255, 230, 175, 0.85), transparent 60%),
     radial-gradient(1.6px 1.6px at 52% 28%, rgba(253, 230, 138, 0.8), transparent 60%),
     radial-gradient(1.1px 1.1px at 58% 44%, rgba(255, 255, 255, 0.8), transparent 60%),
     radial-gradient(1.3px 1.3px at 64% 62%, rgba(165, 243, 252, 0.85), transparent 60%),
     radial-gradient(1px 1px at 49% 78%, rgba(255, 255, 255, 0.7), transparent 60%),
     radial-gradient(1.7px 1.7px at 71% 34%, rgba(255, 255, 255, 0.9), transparent 60%),
-    radial-gradient(1.2px 1.2px at 76% 54%, rgba(233, 213, 255, 0.8), transparent 60%),
+    radial-gradient(1.2px 1.2px at 76% 54%, rgba(255, 230, 175, 0.8), transparent 60%),
     radial-gradient(1px 1px at 68% 76%, rgba(191, 219, 254, 0.75), transparent 60%),
     radial-gradient(1.5px 1.5px at 30% 60%, rgba(255, 255, 255, 0.7), transparent 60%),
-    radial-gradient(1px 1px at 44% 36%, rgba(245, 208, 254, 0.8), transparent 60%),
+    radial-gradient(1px 1px at 44% 36%, rgba(255, 228, 183, 0.8), transparent 60%),
     radial-gradient(1.1px 1.1px at 56% 70%, rgba(255, 255, 255, 0.7), transparent 60%),
     radial-gradient(1.4px 1.4px at 22% 50%, rgba(165, 243, 252, 0.7), transparent 60%),
     radial-gradient(1px 1px at 80% 42%, rgba(255, 255, 255, 0.75), transparent 60%),
@@ -939,7 +1036,7 @@ onBeforeUnmount(() => {
     radial-gradient(1px 1px at 38% 80%, rgba(255, 255, 255, 0.65), transparent 60%),
     radial-gradient(1.2px 1.2px at 72% 68%, rgba(191, 219, 254, 0.75), transparent 60%),
     radial-gradient(1.6px 1.6px at 46% 46%, rgba(255, 255, 255, 0.82), transparent 60%),
-    radial-gradient(1px 1px at 26% 28%, rgba(233, 213, 255, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 26% 28%, rgba(255, 230, 175, 0.7), transparent 60%),
     radial-gradient(1.1px 1.1px at 82% 78%, rgba(255, 255, 255, 0.65), transparent 60%),
     radial-gradient(1px 1px at 54% 58%, rgba(255, 255, 255, 0.6), transparent 60%);
   background-repeat: no-repeat;
@@ -962,41 +1059,6 @@ onBeforeUnmount(() => {
 @keyframes glassStarTwinkle {
   0% { opacity: 0.55; }
   100% { opacity: 1; }
-}
-
-/* 玻璃切边高光：1px 渐变亮环（遮罩挖空中间，只留边缘） */
-.card-content::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  border-radius: inherit;
-  padding: 1px;
-  pointer-events: none;
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.96) 0%,
-    rgba(255, 255, 255, 0.3) 26%,
-    rgba(255, 255, 255, 0) 48%,
-    rgba(255, 255, 255, 0.16) 68%,
-    rgba(255, 255, 255, 0.6) 100%
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  opacity: 0.88;
-}
-
-.dark .card-content::after {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.82) 0%,
-    rgba(255, 255, 255, 0.2) 26%,
-    rgba(255, 255, 255, 0) 48%,
-    rgba(196, 181, 253, 0.16) 68%,
-    rgba(196, 181, 253, 0.46) 100%
-  );
 }
 
 /* 抽屉展开时的细网格底纹：居中于下方按钮，边缘渐隐（呼应 Liquid Glass 演示） */
@@ -1029,22 +1091,23 @@ onBeforeUnmount(() => {
   z-index: 1;
 }
 
-/* —— 顶部题注：序号 / 分隔线 / PROJECT —— */
+/* 编号、分类和题图共用标题区的左右边线。 */
 .card-top {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  margin-bottom: 0.95rem;
+  margin-bottom: 1rem;
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: 0.72rem;
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0.16em;
-  color: var(--text-muted);
+  color: var(--translation);
 }
 
 .card-index {
   color: var(--card-accent);
+  font-size: 1rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -1058,38 +1121,76 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   height: 1px;
   margin: 0 0.35rem;
-  background: currentColor;
-  opacity: 0.22;
+  background: var(--card-line);
+}
+.card-top-line::before {
+  content: '';
+  display: block;
+  height: 1px;
+  width: 100%;
+  background: var(--card-accent);
+  transform-origin: left;
+  transform: scaleX(.16);
 }
 
 .card-kicker {
-  opacity: 0.8;
+  font-size: .68rem;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--card-accent);
 }
 
 /* —— 牌面文字：标题 / 定位 / 所解决的痛点 / 核心亮点 —— */
 .card-head {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
-  margin-bottom: 1.5rem;
+  gap: .24rem;
+  padding-bottom: .92rem;
+  border-bottom: 1px solid var(--card-line);
+  margin-bottom: .95rem;
   transition: opacity 0.28s ease, filter 0.28s ease;
+}
+
+.card-head .project-mark {
+  position: absolute;
+  width: 4.25rem;
+  height: 4.25rem;
+  top: -.15rem;
+  right: -.25rem;
+}
+
+@media (min-width: 769px) and (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .horizontal-scroll-section:not([inert]) .card-content,
+  .horizontal-scroll-section:not([inert]) .card-top-line::before {
+    transition: transform .32s cubic-bezier(.22, 1, .36, 1);
+  }
+  .horizontal-scroll-section:not([inert]) .project-card:is(:hover, :focus-within) .card-content {
+    transform: translateY(-5px);
+  }
+  .horizontal-scroll-section:not([inert]) .project-card:is(:hover, :focus-within) .card-top-line::before {
+    transform: scaleX(.65);
+  }
 }
 
 .card-title {
   font-family: var(--font-display);
-  font-size: 1.85rem;
+  font-size: 1.96rem;
   font-weight: 700;
   line-height: 1.12;
-  letter-spacing: 0.005em;
-  color: var(--text-primary);
+  letter-spacing: -.025em;
+  color: var(--text-main);
   text-wrap: balance;
 }
 
+@media (min-width: 769px) {
+  .card-head > :is(.card-title, .card-summary) { padding-right: 4.25rem; }
+}
+
 .card-summary {
-  font-size: 0.84rem;
+  font-size: 0.93rem;
   font-weight: 600;
   line-height: 1.5;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.05em;
   color: var(--card-accent);
 }
 
@@ -1102,13 +1203,11 @@ onBeforeUnmount(() => {
 .card-point {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: .25rem;
 }
 
 .card-point + .card-point {
-  margin-top: 1.05rem;
-  padding-top: 1.05rem;
-  border-top: 1px solid var(--card-line);
+  margin-top: 1.06rem;
 }
 
 .point-label {
@@ -1116,34 +1215,43 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 0.5rem;
   align-self: flex-start;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   font-weight: 700;
   line-height: 1;
-  letter-spacing: 0.2em;
-  color: var(--text-muted);
-}
-
-.point-label::before {
-  content: '';
-  width: 0.75rem;
-  height: 1px;
-  background: currentColor;
-  opacity: 0.55;
-}
-
-.point-label--highlight {
+  letter-spacing: 0.1em;
   color: var(--card-accent);
 }
 
-.point-text {
-  font-size: 0.9rem;
-  line-height: 1.72;
-  color: var(--text-secondary);
-  text-wrap: pretty;
+.point-label [lang="en"] {
+  font: 600 .67rem/1.2 var(--font-mono);
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  opacity: .88;
 }
 
-.card-point--highlight .point-text {
+.summary-en, .point-en {
+  font: 400 .84rem/1.38 var(--font-ui);
+  color: var(--translation);
+  letter-spacing: .005em;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.summary-en { font-size: .82rem; }
+
+.point-label::before {
+  content: '01';
+  font: 500 .69rem/1 var(--font-mono);
+  letter-spacing: .03em;
+  border-right: 1px solid var(--card-line);
+  padding-right: .48rem;
+}
+.point-label--highlight::before { content: '02'; }
+
+.point-text {
+  font-size: 0.95rem;
+  line-height: 1.58;
   color: var(--text-primary);
+  text-wrap: pretty;
 }
 
 /* 抽屉展开时淡化主文案，让玻璃抽屉成为视觉焦点 */
@@ -1155,11 +1263,26 @@ onBeforeUnmount(() => {
 
 .card-foot {
   margin-top: auto;
-  padding-top: 1rem;
-  min-height: calc(var(--more-h) + 1rem);
+  padding-top: .65rem;
+  min-height: calc(var(--more-h) + .65rem);
+  border-top: 1px solid var(--card-line);
   display: flex;
-  justify-content: flex-start;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .65rem;
+  color: var(--translation);
+  font: 500 .69rem/1 var(--font-mono);
+  letter-spacing: .09em;
   pointer-events: none;
+  transition: opacity .2s ease;
+}
+.card-content.is-menu-open .card-foot { opacity: 0; }
+.tech-marks { display: flex; gap: 3px; }
+.tech-marks i {
+  width: 2px;
+  height: 10px;
+  background: var(--card-accent);
+  transform: skewX(-18deg);
 }
 
 .project-menu {
@@ -1203,8 +1326,8 @@ onBeforeUnmount(() => {
     linear-gradient(
       152deg,
       rgba(255, 255, 255, 0.56) 0%,
-      rgba(170, 246, 234, 0.32) 32%,
-      rgba(28, 176, 158, 0.38) 68%,
+      rgba(180, 219, 255, 0.32) 32%,
+      rgba(242, 128, 176, 0.38) 68%,
       rgba(255, 255, 255, 0.44) 100%
     );
   -webkit-backdrop-filter: blur(24px) saturate(190%);
@@ -1380,13 +1503,13 @@ onBeforeUnmount(() => {
 
 .dark .more-panel {
   background:
-    radial-gradient(125% 95% at 10% -8%, rgba(196, 181, 253, 0.24) 0%, rgba(196, 181, 253, 0.06) 38%, rgba(196, 181, 253, 0) 64%),
+    radial-gradient(125% 95% at 10% -8%, rgba(var(--accent-soft-rgb), 0.24) 0%, rgba(var(--accent-soft-rgb), 0.06) 38%, rgba(var(--accent-soft-rgb), 0) 64%),
     radial-gradient(60% 90% at 12% 100%, rgba(125, 211, 252, 0.2), rgba(255, 255, 255, 0) 70%),
     linear-gradient(
       152deg,
-      rgba(27, 23, 72, 0.72) 0%,
+      rgba(17, 40, 72, 0.72) 0%,
       rgba(17, 14, 48, 0.78) 48%,
-      rgba(42, 27, 90, 0.72) 100%
+      rgba(19, 49, 90, 0.72) 100%
     );
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.4),
@@ -1396,13 +1519,13 @@ onBeforeUnmount(() => {
 
 .dark .more-panel::before {
   background:
-    radial-gradient(62% 44% at 16% 2%, rgba(196, 181, 253, 0.3), rgba(255, 255, 255, 0) 70%),
+    radial-gradient(62% 44% at 16% 2%, rgba(var(--accent-soft-rgb), 0.3), rgba(255, 255, 255, 0) 70%),
     linear-gradient(
       118deg,
       rgba(255, 255, 255, 0) 22%,
       rgba(255, 255, 255, 0.14) 36%,
       rgba(255, 255, 255, 0.02) 46%,
-      rgba(196, 181, 253, 0.1) 58%,
+      rgba(var(--accent-soft-rgb), 0.1) 58%,
       rgba(255, 255, 255, 0) 72%
     );
 }
@@ -1413,8 +1536,8 @@ onBeforeUnmount(() => {
     rgba(255, 255, 255, 0.82) 0%,
     rgba(255, 255, 255, 0.2) 26%,
     rgba(255, 255, 255, 0) 48%,
-    rgba(196, 181, 253, 0.16) 68%,
-    rgba(196, 181, 253, 0.46) 100%
+    rgba(var(--accent-soft-rgb), 0.16) 68%,
+    rgba(var(--accent-soft-rgb), 0.46) 100%
   );
 }
 
@@ -1426,7 +1549,7 @@ onBeforeUnmount(() => {
   border-color: rgba(255, 255, 255, 0.24);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    inset 0 0 14px rgba(196, 181, 253, 0.18);
+    inset 0 0 14px rgba(var(--accent-soft-rgb), 0.18);
 }
 
 .dark .project-menu:not(.is-open):hover .more-trigger::before {
@@ -1455,8 +1578,8 @@ onBeforeUnmount(() => {
 }
 
 .dark .more-panel.is-live-glass {
-  --glass-tint: #1b1648;
-  background: rgba(27, 22, 72, 0.22);
+  --glass-tint: #112848;
+  background: rgba(17, 40, 72, 0.22);
 }
 
 .project-menu.is-open .more-panel.is-live-glass {
@@ -1517,48 +1640,32 @@ onBeforeUnmount(() => {
 }
 
 
-/* 深色模式玻璃透光偏暗：提亮卡片与抽屉内的文字层级，避免和背景糊在一起 */
-.dark .card-content .card-title,
-.dark .card-content .card-point--highlight .point-text,
+/* 实时玻璃抽屉的文字颜色独立于外卡。 */
 .dark .card-content .tech-name,
 .dark .card-content .github-repo,
 .dark .card-content .github-mark {
   color: #f4f5fc;
 }
 
-.dark .card-content .card-top,
 .dark .card-content .drawer-count,
 .dark .card-content .github-caption {
   color: #aab2d4;
 }
 
-.dark .card-content .point-label,
 .dark .card-content .drawer-label {
   color: #c3cae6;
 }
 
-.dark .card-content .point-text,
 .dark .card-content .drawer-arrow {
   color: #d2d7ef;
 }
 
-.dark .card-content .card-index,
-.dark .card-content .card-summary,
-.dark .card-content .point-label--highlight,
 .dark .card-content .tech-index {
-  color: #e4dcff;
+  color: #deefff;
 }
 
 .dark .card-content .tech-index {
   opacity: 1;
-}
-
-.dark .card-content .card-total {
-  opacity: 0.85;
-}
-
-.dark .card-content .card-kicker {
-  opacity: 0.95;
 }
 
 /* 抽屉头：技术栈 + 数量 */
@@ -1779,6 +1886,7 @@ onBeforeUnmount(() => {
   .card-content::before,
   .card-head,
   .card-points,
+  .card-foot,
   .more-trigger::before,
   .more-panel::before,
   .more-panel::after,
@@ -1875,7 +1983,7 @@ onBeforeUnmount(() => {
   }
 
   .project-card {
-    border-radius: 24px;
+    border-radius: 18px;
     width: 100%;
     height: auto;
   }
@@ -1884,14 +1992,10 @@ onBeforeUnmount(() => {
     height: auto;
     min-height: 0;
     padding: 1.15rem var(--card-pad-x);
-    border-radius: 24px;
     transition: padding 0.42s cubic-bezier(0.4, 0, 0.2, 1);
     --card-pad-x: clamp(1rem, 5vw, 1.5rem);
     --card-pad-b: 1.4rem;
     --more-h: 44px;
-    background: var(--lens-fill);
-    border: 1px solid var(--lens-edge);
-    box-shadow: var(--lens-shadow);
   }
 
   /* 展开后恢复原卡片的内边距 */
@@ -1922,16 +2026,10 @@ onBeforeUnmount(() => {
     -webkit-tap-highlight-color: transparent;
   }
 
-  .card-bar-index {
+  .card-bar .project-mark {
     flex: none;
-    padding: 0.3rem 0.55rem;
-    border-radius: 999px;
-    border: 1px solid var(--lens-edge);
-    background: linear-gradient(145deg, #ffffff26, var(--lens-accent));
-    box-shadow: inset 0 1px 1px #ffffff40;
-    font: 700 0.66rem/1 var(--font-mono);
-    letter-spacing: 0.1em;
-    color: var(--mobile-accent);
+    width: 2.5rem;
+    height: 2.5rem;
   }
 
   .card-bar-title {
@@ -1950,7 +2048,9 @@ onBeforeUnmount(() => {
   }
 
   .card-content.is-open .card-bar-title {
-    font-size: 1.6rem;
+    font-size: 1.38rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .card-bar-tri {
@@ -1994,11 +2094,12 @@ onBeforeUnmount(() => {
     overflow: hidden;
   }
 
-  /* 序号与标题已由折叠条承载，展开区不再重复 */
-  .card-detail .card-top,
+  /* 标题已由折叠条承载，展开后再显示编号与分类。 */
   .card-detail .card-title {
     display: none;
   }
+
+  .card-foot { margin-top: 1rem; }
 
   /* More 抽屉定位在 .card-content 上，折叠时单独隐藏 */
   .card-content:not(.is-open) .project-menu {
@@ -2010,11 +2111,11 @@ onBeforeUnmount(() => {
   }
 
   .card-summary {
-    font-size: 0.82rem;
+    font-size: 0.93rem;
   }
 
   .point-text {
-    font-size: 0.88rem;
+    font-size: 0.95rem;
   }
 
   .project-menu {

@@ -113,11 +113,17 @@ function cancelLoop() {
 }
 
 // 两段都沿用真实滚动轴和原动画曲线。滚轮只决定进入哪一段，不决定播放速度。
+const dealStart = 0.67
 let cues = []
 let playing = null
 let lastGesture = -Infinity
 let gestureDirection = 0
+let entryFrame = 0
+let entryVisibleAt = -Infinity
 function cancelAdvance() {
+  cancelAnimationFrame(entryFrame)
+  entryFrame = 0
+  entryVisibleAt = -Infinity
   lastGesture = -Infinity
   if (!playing) return
   playing = null
@@ -125,12 +131,13 @@ function cancelAdvance() {
   frame = 0
 }
 
-function advance(dy, y = window.scrollY) {
+function advance(dy, fresh, source, y = window.scrollY) {
   if (!dy || loopP !== null || resizeFrame || !animated) return false
   const now = performance.now()
   const dir = Math.sign(dy)
   // 吞掉连滚和触控板的同向惯性，避免完成瞬间冲进下一幕。
-  if (playing || (dir === gestureDirection && now - lastGesture < 150)) {
+  const settling = entryFrame || (source === 'wheel' && now - entryVisibleAt < 200)
+  if (playing || (dir === gestureDirection && (settling || (!fresh && now - lastGesture < 180)))) {
     lastGesture = now
     return true
   }
@@ -141,6 +148,25 @@ function advance(dy, y = window.scrollY) {
   if (!cue) return false
   gestureDirection = dir
   lastGesture = now
+  // 到达边界只提交起始帧。丢弃这次输入的余量，下一次独立手势才允许播放。
+  const entry = dir > 0 ? cue.start : cue.end
+  if ((entry - y) * dir > 1 || (!fresh && Math.abs(y - entry) <= 1)) {
+    cancelAnimationFrame(frame)
+    frame = 0
+    progress = target = entry
+    window.scrollTo({ top: entry, behavior: 'instant' })
+    lastY = window.scrollY
+    render(entry)
+    // 大步跳转可能同时唤醒多个画布，等首帧提交后再接受下一轮输入。
+    cancelAnimationFrame(entryFrame)
+    entryFrame = requestAnimationFrame(() => {
+      entryFrame = requestAnimationFrame(() => {
+        entryFrame = 0
+        entryVisibleAt = performance.now()
+      })
+    })
+    return true
+  }
   playCue(cue, dir, now)
   return true
 }
@@ -211,7 +237,7 @@ function renderHero(p, back, angle) {
     glass.style.transform = `translate(${dx * k}px, ${dy * k}px) perspective(1200px) rotateY(${turn}deg) rotate(${90 * k}deg) scale(${sx}, ${sy})`
   } else {
     const tilt = smoothstep(range(p, 0.55, 0.695))
-    about.value.dealCards(turn, tilt, range(p, 0.67, 0.94), range(p, 0.79, 0.97))
+    about.value.dealCards(turn, tilt, range(p, dealStart, 0.94), range(p, 0.79, 0.97))
   }
 }
 
@@ -230,7 +256,6 @@ function render(y) {
   const offset = Math.min(overflow, Math.max(0, y - contactY))
   const tide = animated ? range(y, contactY + overflow + 120, footerY) : 0
 
-  // 首次翻牌和风沙退场共用同一个角度，倒滚时也同步。
   const heroAngle = 180 * smoothstep(range(home, 0.385, 0.525))
   const flip = 180 * smoothstep(range(p, 0.45, 0.65))
   const back = flip >= 90
@@ -277,8 +302,8 @@ function render(y) {
   if (previous.assembly !== assembly || previous.orbit !== orbit) {
     projects.value.arrive(animated ? orbit : 1, assembly, card)
   }
-  // About 到 Skills 只使用标题自身的星砂画布。
-  paintSand?.(animated, home, heroAngle, orbit, tide)
+  // 全屏流沙只在黑洞收缩和托杯时使用。
+  if (previous.orbit !== orbit || previous.tide !== tide) paintSand?.(animated, orbit, tide)
   previous = { home, p, back, opening, orbit, slide, assembly, offset, tide }
 }
 
@@ -319,6 +344,7 @@ function tick(now) {
 function storyPosition() {
   // 浏览器缩放后，scrollY 和布局坐标可能相差不到一个像素。
   for (const anchor of anchors) if (Math.abs(lastY - anchor) <= 1) return anchor
+  for (const cue of cues) if (Math.abs(lastY - cue.start) <= 1) return cue.start
   return Math.min(footerY, Math.max(0, lastY))
 }
 
@@ -326,9 +352,9 @@ function onScroll() {
   if (animated !== motion.matches || (resizeFrame && playing)) return
   // 自己写入的滚动位置会被浏览器取整，保留未取整的动画进度。
   if (lastY === window.scrollY) return
-  if (input.touchScrolling() && advance(window.scrollY - lastY, lastY)) {
-    // 原生滑动已写入位置。自动播放结束后的惯性尾帧没有 tick 帮忙归位。
-    if (!playing) window.scrollTo({ top: lastY, behavior: 'instant' })
+  if (input.nativeScrolling() && advance(window.scrollY - lastY, false, 'native', lastY)) {
+    // 触屏惯性、按键平滑滚动或不可取消的滚轮事件可能已写入原生位置。
+    if (window.scrollY !== lastY) window.scrollTo({ top: lastY, behavior: 'instant' })
     return
   }
   if (playing) cancelAdvance()
@@ -361,7 +387,7 @@ function measure() {
   frame = 0
   const before = anchors
   const switching = animated !== motion.matches
-  const y = lastY
+  const y = animated ? storyPosition() : lastY
   const wasAnimated = animated
   animated = motion.matches
   sizeTracks()
@@ -373,8 +399,8 @@ function measure() {
   skillsEnd = skillsY + skillsTravel
   projectsEnd = projectsY + projectsTravel
   cues = animated ? [
-    { start: aboutY * 0.67, end: aboutY, ms: 1250 },
-    { start: projectsEnd + (contactY - projectsEnd) * 0.86, end: contactY, ms: 1100 },
+    { start: aboutY * dealStart, end: aboutY, ms: 1250 },
+    { start: projectsEnd + (contactY - projectsEnd) * contact.value.fillStart, end: contactY, ms: 1650 },
   ] : []
   footerY = animated ? contactY + innerHeight + runway.value.offsetHeight
     : runway.value.getBoundingClientRect().top + scrollY
@@ -436,8 +462,6 @@ function onMotionChange() {
 
 onMounted(() => {
   paintSand = storySand(sand.value, {
-    glass: hero.value.ghostRef,
-    lead: about.value.topCard,
     stage: skills.value.sectionRef.querySelector('.curtain-stage'),
     layoutRevision: skills.value.layoutRevision,
     cupPose: contact.value.cupPose,
@@ -461,6 +485,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
+  cancelAnimationFrame(entryFrame)
   paintSand?.dispose()
   paintSand = undefined
   cancelLoop()

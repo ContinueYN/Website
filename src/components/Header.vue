@@ -150,7 +150,7 @@ const updateLens = () => {
 }
 
 // 展开期间标签按 stagger 逐个滑出：逐帧重测，让透镜贴着目标标签移动
-const animateLens = (ms = 900) => {
+const animateLens = (ms = 520) => {
   cancelAnimationFrame(lensRaf)
   const start = performance.now()
   const tick = () => {
@@ -259,7 +259,7 @@ const onResize = () => {
 watch(dockOpen, (open) => {
   if (open) {
     detectActiveFromScroll()
-    animateLens(900)
+    animateLens()
     window.addEventListener('scroll', onScroll, { passive: true })
   } else {
     window.removeEventListener('scroll', onScroll)
@@ -328,6 +328,7 @@ onBeforeUnmount(() => {
 /* ---------- dock 容器：宽度和居中都由内容驱动，
    标签延展时每帧重排 margin auto 始终保持顶部居中，向两边对称生长 ---------- */
 .nav-dock {
+  --dock-slide: .38s cubic-bezier(.22, 1, .36, 1);
   position: relative;
   width: fit-content;
   margin: 0.9rem auto 0;
@@ -341,7 +342,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 0.3rem;
   border-radius: 999px;
-  transition: padding 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: padding var(--dock-slide);
 }
 
 .nav-dock.open .dock-bar {
@@ -363,7 +364,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08),
               inset 0 1px 0 rgba(255, 255, 255, 0.35);
   opacity: 0;
-  transition: opacity 0.45s ease;
+  transition: opacity .25s ease;
   pointer-events: none;
 }
 
@@ -404,9 +405,9 @@ onBeforeUnmount(() => {
   -webkit-backdrop-filter: blur(8px) saturate(1.8);
   backdrop-filter: blur(8px) saturate(1.8);
   transition:
-    transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-    width 0.45s cubic-bezier(0.22, 1, 0.36, 1),
-    height 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    transform var(--dock-slide),
+    width var(--dock-slide),
+    height var(--dock-slide),
     opacity 0.3s ease;
   will-change: transform, width;
 }
@@ -476,12 +477,11 @@ onBeforeUnmount(() => {
   font-weight: 500;
   font-size: 0.95rem;
   transition:
-    max-width 0.55s cubic-bezier(0.22, 1, 0.36, 1),
-    padding 0.55s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.32s ease,
-    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1),
-    color 0.25s ease,
-    filter 0.3s ease;
+    max-width var(--dock-slide),
+    padding var(--dock-slide),
+    opacity .24s ease,
+    transform var(--dock-slide),
+    color 0.25s ease;
 }
 
 /* 左侧标签从圆钮方向滑出，右侧镜像，形成"向两边延展"的动势 */
@@ -501,48 +501,30 @@ onBeforeUnmount(() => {
   pointer-events: auto;
 }
 
-/* 电脑端：标签默认重模糊成"点"，指针扫过才对焦显示文字；
-   触屏没有 hover，保持清晰可读。filter 不参与弹出 stagger（延迟恒 0） */
-@media (hover: hover) {
-  .nav-dock.open .dock-link {
-    filter: blur(5px);
-  }
-
-  .nav-dock.open .dock-link:hover,
-  .nav-dock.open .dock-link:focus-visible {
-    filter: blur(0);
-  }
-}
-
 /* 逐个弹出：紧邻圆钮的先出现，最外侧最后，两侧对称 */
 .nav-dock.open .dock-group.left .dock-link:nth-child(3),
 .nav-dock.open .dock-group.right .dock-link:nth-child(1) {
-  transition-delay: 0.05s, 0.05s, 0.09s, 0.05s, 0s, 0s;
+  transition-delay: 0s, 0s, .04s, 0s, 0s;
 }
 
 .nav-dock.open .dock-group.left .dock-link:nth-child(2),
 .nav-dock.open .dock-group.right .dock-link:nth-child(2) {
-  transition-delay: 0.12s, 0.12s, 0.16s, 0.12s, 0s, 0s;
+  transition-delay: .04s, .04s, .08s, .04s, 0s;
 }
 
 .nav-dock.open .dock-group.left .dock-link:nth-child(1),
 .nav-dock.open .dock-group.right .dock-link:nth-child(3) {
-  transition-delay: 0.19s, 0.19s, 0.23s, 0.19s, 0s, 0s;
+  transition-delay: .08s, .08s, .12s, .08s, 0s;
 }
 
-.nav-dock.open .dock-link:hover {
-  color: var(--primary-color);
-}
-
-/* 当前选中标签：透镜在主色下保持清晰可读 */
+.nav-dock.open .dock-link:hover,
+.nav-dock.open .dock-link:focus-visible,
 .nav-dock.open .dock-link.is-active {
-  color: var(--primary-color);
+  color: var(--primary-dark);
 }
 
-@media (hover: hover) {
-  .nav-dock.open .dock-link.is-active {
-    filter: blur(0);
-  }
+.dark .nav-dock.open .dock-link:is(:hover, :focus-visible, .is-active) {
+  color: var(--primary-light);
 }
 
 /* ---------- 诗句面板：从横条下方"滴落"的液态玻璃 ----------
@@ -559,7 +541,7 @@ onBeforeUnmount(() => {
   max-width: 86vw;
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.14s;
+  transition: grid-template-rows var(--dock-slide) .1s;
 }
 
 .nav-dock.open .dock-panel {
@@ -592,17 +574,14 @@ onBeforeUnmount(() => {
   transform-origin: 50% 0;
   opacity: 0;
   transform: translateY(-12px) scaleY(0.92);
-  filter: blur(5px);
   transition:
-    opacity 0.4s ease 0.18s,
-    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.18s,
-    filter 0.45s ease 0.18s;
+    opacity .24s ease .12s,
+    transform var(--dock-slide) .12s;
 }
 
 .nav-dock.open .dock-panel-card {
   opacity: 1;
   transform: none;
-  filter: none;
 }
 
 .dock-poem {

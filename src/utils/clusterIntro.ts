@@ -45,6 +45,7 @@ export interface ClusterIntroOptions {
   onReveal: () => void
   /** 首帧渲染完成回调（宿主让加载遮罩淡出，露出已开始旋转的小球） */
   onReady?: () => void
+  onInteractive?: (enabled: boolean) => void
   onRenderFailure?: (error: unknown) => void
   /**
    * intro（默认）：开场流程，小球自旋等待点击。
@@ -55,6 +56,7 @@ export interface ClusterIntroOptions {
 }
 
 export interface ClusterIntroHandle {
+  enter: () => void
   /** 开始退场：马赛克原位径向溶解为透明，露出下方页面 */
   startDissolve: () => void
   dispose: () => void
@@ -526,6 +528,7 @@ function mountCluster(container: HTMLElement, opts: ClusterIntroOptions, rendere
   /** 点击后碎片先严丝合缝拼成完整球，定格一拍再平铺开 */
   function startAssemble() {
     if (state !== 'spin') return
+    opts.onInteractive?.(false)
     state = 'assemble'
     hovering = false
     // effectStrength 交给 updateHover 的阻尼衰减（state !== 'spin' 时目标为 0）
@@ -608,6 +611,7 @@ function mountCluster(container: HTMLElement, opts: ClusterIntroOptions, rendere
           // 碎片恰好封合成完整球：定格一拍，随后裂开成自旋的碎片球
           assembleTimer = window.setTimeout(() => {
             state = 'spin'
+            opts.onInteractive?.(true)
             gsap.to(assembleGain, {
               value: 0,
               duration: RETURN_CRACK_DURATION,
@@ -775,6 +779,7 @@ function mountCluster(container: HTMLElement, opts: ClusterIntroOptions, rendere
       // 首帧真正渲染完成后（小球已可见）再通知宿主，避免提前判为加载完成
       readyNotified = true
       opts.onReady?.()
+      if (state === 'spin') opts.onInteractive?.(true)
     }
   })
 
@@ -822,5 +827,5 @@ function mountCluster(container: HTMLElement, opts: ClusterIntroOptions, rendere
     renderer.domElement.remove()
   }
 
-  return { startDissolve, dispose }
+  return { enter: startAssemble, startDissolve, dispose }
 }

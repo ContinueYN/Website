@@ -126,9 +126,9 @@ const twilight = {
   dust: ['#ff75ac', '#ffbad3', '#ff95be', '#f36e9f', '#fff6fb', '#298fd2', '#86ceff', '#56baff', '#79cdfa', '#edfbff'],
 }
 const midnight = {
-  top: '#fff3ce', mid: '#d9f6ff', base: '#aca2ff', edge: '#171139',
-  stars: ['#98defb', '#ffdc97', '#e1caff', '#96a4ff', '#ffffff'], light: '#ffdfa1',
-  dust: ['#5336d8', '#6971ff', '#91acff', '#ffbc48', '#eefaff', '#4789ff', '#3658ea', '#aadfff', '#ffc55a', '#ebf8ff'],
+  top: '#fff3ce', mid: '#d9f6ff', base: '#7cc4ff', edge: '#101c39',
+  stars: ['#98defb', '#ffdc97', '#dceaff', '#e6b4ef', '#ffffff'], light: '#ffdfa1',
+  dust: ['#418ae2', '#69b1ff', '#91caff', '#ffbc48', '#eefaff', '#4789ff', '#e6b4ef', '#aadfff', '#ffc55a', '#ebf8ff'],
 }
 type Colors = typeof twilight
 type Context = CanvasRenderingContext2D

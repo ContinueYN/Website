@@ -528,8 +528,8 @@ const liveGlassOptics = {
   bendCurve: 8,
   dark: {
     tint: 0.42,
-    tintColor: '#191545',
-    borderColor: '#c4b5fd',
+    tintColor: '#102445',
+    borderColor: '#cde6ff',
     borderAlpha: 0.38,
     outlineColor: '#7dd3fc',
     outlineAlpha: 0.12,
@@ -1496,7 +1496,7 @@ onBeforeUnmount(() => {
   }
 
   .dark .is-entering .curtain-right {
-    background: rgb(25 21 69 / calc(0.64 * (1 - var(--light))));
+    background: rgb(16 36 69 / calc(0.64 * (1 - var(--light))));
   }
 
   .is-entering .curtain-glass :deep(canvas) {
@@ -1586,7 +1586,7 @@ onBeforeUnmount(() => {
   pointer-events: none;
   background-image:
     radial-gradient(2px 2px at 32% 32%, rgba(255, 255, 255, 0.85), transparent 65%),
-    radial-gradient(1.8px 1.8px at 64% 28%, rgba(196, 181, 253, 0.8), transparent 65%),
+    radial-gradient(1.8px 1.8px at 64% 28%, rgba(var(--accent-soft-rgb), 0.8), transparent 65%),
     radial-gradient(1.8px 1.8px at 48% 62%, rgba(125, 211, 252, 0.75), transparent 65%),
     radial-gradient(2px 2px at 74% 74%, rgba(255, 255, 255, 0.7), transparent 65%),
     radial-gradient(1.6px 1.6px at 26% 74%, rgba(253, 230, 138, 0.7), transparent 65%);
@@ -1607,9 +1607,9 @@ onBeforeUnmount(() => {
 
 .glass-stars::before {
   background:
-    radial-gradient(40% 34% at 20% 26%, rgba(109, 76, 224, 0.4) 0%, rgba(109, 76, 224, 0) 68%),
+    radial-gradient(40% 34% at 20% 26%, rgba(46, 117, 210, 0.4) 0%, rgba(46, 117, 210, 0) 68%),
     radial-gradient(34% 40% at 82% 18%, rgba(56, 189, 248, 0.3) 0%, rgba(56, 189, 248, 0) 70%),
-    radial-gradient(46% 38% at 64% 84%, rgba(168, 85, 247, 0.34) 0%, rgba(168, 85, 247, 0) 70%),
+    radial-gradient(46% 38% at 64% 84%, rgba(104, 180, 240, 0.34) 0%, rgba(104, 180, 240, 0) 70%),
     radial-gradient(30% 30% at 8% 86%, rgba(236, 72, 153, 0.22) 0%, rgba(236, 72, 153, 0) 70%);
   animation: glassNebulaFlow 20s ease-in-out infinite alternate;
 }
@@ -1619,16 +1619,16 @@ onBeforeUnmount(() => {
     radial-gradient(1.8px 1.8px at 33% 24%, rgba(255, 255, 255, 0.95), transparent 60%),
     radial-gradient(1.2px 1.2px at 24% 38%, rgba(191, 219, 254, 0.85), transparent 60%),
     radial-gradient(1.4px 1.4px at 41% 52%, rgba(255, 255, 255, 0.75), transparent 60%),
-    radial-gradient(1px 1px at 36% 68%, rgba(233, 213, 255, 0.85), transparent 60%),
+    radial-gradient(1px 1px at 36% 68%, rgba(255, 230, 175, 0.85), transparent 60%),
     radial-gradient(1.6px 1.6px at 52% 28%, rgba(253, 230, 138, 0.8), transparent 60%),
     radial-gradient(1.1px 1.1px at 58% 44%, rgba(255, 255, 255, 0.8), transparent 60%),
     radial-gradient(1.3px 1.3px at 64% 62%, rgba(165, 243, 252, 0.85), transparent 60%),
     radial-gradient(1px 1px at 49% 78%, rgba(255, 255, 255, 0.7), transparent 60%),
     radial-gradient(1.7px 1.7px at 71% 34%, rgba(255, 255, 255, 0.9), transparent 60%),
-    radial-gradient(1.2px 1.2px at 76% 54%, rgba(233, 213, 255, 0.8), transparent 60%),
+    radial-gradient(1.2px 1.2px at 76% 54%, rgba(255, 230, 175, 0.8), transparent 60%),
     radial-gradient(1px 1px at 68% 76%, rgba(191, 219, 254, 0.75), transparent 60%),
     radial-gradient(1.5px 1.5px at 30% 60%, rgba(255, 255, 255, 0.7), transparent 60%),
-    radial-gradient(1px 1px at 44% 36%, rgba(245, 208, 254, 0.8), transparent 60%),
+    radial-gradient(1px 1px at 44% 36%, rgba(255, 228, 183, 0.8), transparent 60%),
     radial-gradient(1.1px 1.1px at 56% 70%, rgba(255, 255, 255, 0.7), transparent 60%),
     radial-gradient(1.4px 1.4px at 22% 50%, rgba(165, 243, 252, 0.7), transparent 60%),
     radial-gradient(1px 1px at 80% 42%, rgba(255, 255, 255, 0.75), transparent 60%),
@@ -1636,7 +1636,7 @@ onBeforeUnmount(() => {
     radial-gradient(1px 1px at 38% 80%, rgba(255, 255, 255, 0.65), transparent 60%),
     radial-gradient(1.2px 1.2px at 72% 68%, rgba(191, 219, 254, 0.75), transparent 60%),
     radial-gradient(1.6px 1.6px at 46% 46%, rgba(255, 255, 255, 0.82), transparent 60%),
-    radial-gradient(1px 1px at 26% 28%, rgba(233, 213, 255, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 26% 28%, rgba(255, 230, 175, 0.7), transparent 60%),
     radial-gradient(1.1px 1.1px at 82% 78%, rgba(255, 255, 255, 0.65), transparent 60%),
     radial-gradient(1px 1px at 54% 58%, rgba(255, 255, 255, 0.6), transparent 60%);
   background-repeat: no-repeat;
@@ -1739,7 +1739,7 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   border: 4vmin solid rgba(236, 243, 255, 0.88);
   filter: blur(14px);
-  box-shadow: 0 0 60px rgba(120, 140, 255, 0.85), inset 0 0 46px rgba(150, 130, 255, 0.6);
+  box-shadow: 0 0 60px rgba(120, 140, 255, 0.85), inset 0 0 46px rgba(140, 201, 255, 0.6);
   -webkit-mask-image: linear-gradient(180deg, #000 52%, transparent 82%);
   mask-image: linear-gradient(180deg, #000 52%, transparent 82%);
 }
@@ -1758,10 +1758,20 @@ onBeforeUnmount(() => {
   background: radial-gradient(
     50% 62% at 50% 50%,
     rgba(238, 232, 255, 0.8),
-    rgba(170, 146, 255, 0.38) 34%,
+    rgba(255, 218, 155, 0.38) 34%,
     transparent 68%
   );
   mix-blend-mode: screen;
+}
+
+.dark .bh-flash {
+  background: radial-gradient(
+    50% 62% at 50% 50%,
+    rgba(222, 204, 255, 0.78),
+    rgba(161, 99, 255, 0.54) 34%,
+    rgba(115, 62, 244, 0.22) 51%,
+    transparent 68%
+  );
 }
 
 /* ============ 点击入口 ============ */
@@ -1809,14 +1819,25 @@ onBeforeUnmount(() => {
   );
   mix-blend-mode: normal;
   opacity: 0;
-  transition: opacity 0.4s ease;
+  transition: opacity .28s ease, transform .42s cubic-bezier(.22, 1, .36, 1);
+}
+
+/* 光环向黑洞中心收紧，只在终端可用时响应。 */
+.merge-aura::before {
+  content: '';
+  position: absolute;
+  inset: 18% 16%;
+  border-radius: 50%;
+  transform: rotate(-15deg) scaleY(.52);
+  border: 1px solid color-mix(in srgb, var(--accent-pink) 64%, transparent);
+  box-shadow: 0 0 12px rgba(var(--accent-rgb), .2);
 }
 
 .dark .merge-aura {
   background: radial-gradient(
     ellipse at 50% 50%,
-    rgba(208, 198, 255, 0.34),
-    rgba(152, 132, 255, 0.14) 42%,
+    rgba(222, 204, 255, 0.34),
+    rgba(161, 99, 255, 0.19) 42%,
     transparent 70%
   );
   mix-blend-mode: screen;
@@ -1825,6 +1846,7 @@ onBeforeUnmount(() => {
 .merge-trigger.is-ready:hover + .merge-aura,
 .merge-trigger.is-ready:focus-visible + .merge-aura {
   opacity: 1;
+  transform: translate(-50%, -50%) scale(.85);
 }
 
 /* ============ 左右帷幕 ============ */
@@ -1852,30 +1874,30 @@ onBeforeUnmount(() => {
   border: 1px solid var(--glass-border);
   border-right: none;
   background:
-    radial-gradient(120% 95% at 18% 24%, rgba(94, 234, 212, 0.5) 0%, rgba(94, 234, 212, 0) 58%),
-    radial-gradient(100% 90% at 86% 84%, rgba(20, 184, 166, 0.34) 0%, rgba(20, 184, 166, 0) 62%),
+    radial-gradient(120% 95% at 18% 24%, rgba(var(--accent-soft-rgb), 0.5) 0%, rgba(var(--accent-soft-rgb), 0) 58%),
+    radial-gradient(100% 90% at 86% 84%, rgba(var(--accent-rgb), 0.34) 0%, rgba(var(--accent-rgb), 0) 62%),
     repeating-linear-gradient(105deg, rgba(255, 255, 255, 0.5) 0 2px, transparent 2px 14px),
     repeating-linear-gradient(-75deg, rgba(255, 255, 255, 0.26) 0 2px, transparent 2px 10px),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(214, 248, 242, 0.72) 48%, rgba(178, 240, 230, 0.66) 100%);
+    linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(215, 234, 255, 0.72) 48%, rgba(255, 197, 220, 0.66) 100%);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.9),
     inset 0 -1px 1px rgba(255, 255, 255, 0.35),
-    0 22px 46px -20px rgba(20, 70, 66, 0.38);
+    0 22px 46px -20px rgba(36, 75, 114, 0.38);
 }
 
 .dark .curtain-left {
   background:
-    radial-gradient(120% 95% at 18% 24%, rgba(139, 92, 246, 0.42) 0%, rgba(139, 92, 246, 0) 58%),
+    radial-gradient(120% 95% at 18% 24%, rgba(var(--accent-rgb), 0.42) 0%, rgba(var(--accent-rgb), 0) 58%),
     radial-gradient(100% 90% at 86% 84%, rgba(56, 189, 248, 0.26) 0%, rgba(56, 189, 248, 0) 62%),
     repeating-linear-gradient(105deg, rgba(255, 255, 255, 0.08) 0 2px, transparent 2px 14px),
     repeating-linear-gradient(-75deg, rgba(255, 255, 255, 0.05) 0 2px, transparent 2px 10px),
-    linear-gradient(135deg, rgba(64, 48, 148, 0.72) 0%, rgba(24, 26, 74, 0.8) 52%, rgba(16, 21, 51, 0.86) 100%);
+    linear-gradient(135deg, rgba(28, 78, 145, 0.72) 0%, rgba(24, 26, 74, 0.8) 52%, rgba(16, 21, 51, 0.86) 100%);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.24),
     0 22px 50px -20px rgba(0, 0, 0, 0.7);
 }
 
-/* 原样式里的薄荷色斜向折面 */
+/* 蓝粉斜向折面 */
 .curtain-fold {
   position: absolute;
   pointer-events: none;
@@ -1890,9 +1912,9 @@ onBeforeUnmount(() => {
   background: linear-gradient(
     100deg,
     transparent 34%,
-    rgba(20, 184, 166, 0.5) 47%,
-    rgba(94, 234, 212, 0.68) 50%,
-    rgba(20, 184, 166, 0.4) 53%,
+    rgba(var(--accent-rgb), 0.5) 47%,
+    rgba(var(--accent-soft-rgb), 0.68) 50%,
+    rgba(var(--accent-rgb), 0.4) 53%,
     transparent 66%
   );
   transform: rotate(8deg);
@@ -1906,8 +1928,8 @@ onBeforeUnmount(() => {
   background: linear-gradient(
     76deg,
     transparent 38%,
-    rgba(94, 234, 212, 0.4) 49%,
-    rgba(20, 184, 166, 0.34) 52%,
+    rgba(var(--accent-soft-rgb), 0.4) 49%,
+    rgba(var(--accent-rgb), 0.34) 52%,
     transparent 64%
   );
   transform: rotate(-6deg);
@@ -1954,16 +1976,16 @@ onBeforeUnmount(() => {
 
 .dark .curtain-right .curtain-glass {
   background:
-    radial-gradient(130% 115% at 12% 4%, rgba(196, 181, 253, 0.2) 0%, rgba(196, 181, 253, 0.06) 38%, rgba(196, 181, 253, 0) 64%),
+    radial-gradient(130% 115% at 12% 4%, rgba(var(--accent-soft-rgb), 0.2) 0%, rgba(var(--accent-soft-rgb), 0.06) 38%, rgba(var(--accent-soft-rgb), 0) 64%),
     linear-gradient(
       118deg,
       rgba(255, 255, 255, 0) 22%,
       rgba(125, 211, 252, 0.12) 36%,
       rgba(255, 255, 255, 0.02) 47%,
-      rgba(196, 181, 253, 0.1) 59%,
+      rgba(var(--accent-soft-rgb), 0.1) 59%,
       rgba(255, 255, 255, 0) 74%
     ),
-    linear-gradient(140deg, rgba(27, 23, 72, 0.72) 0%, rgba(17, 14, 48, 0.78) 48%, rgba(42, 27, 90, 0.72) 100%);
+    linear-gradient(140deg, rgba(17, 40, 72, 0.72) 0%, rgba(17, 14, 48, 0.78) 48%, rgba(19, 49, 90, 0.72) 100%);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.4),
     inset 0 -1px 1px rgba(255, 255, 255, 0.08),
@@ -1978,8 +2000,8 @@ onBeforeUnmount(() => {
 }
 
 .dark .curtain-right .curtain-glass.is-live-glass {
-  --glass-tint: #191545;
-  background: rgba(25, 21, 69, 0.42);
+  --glass-tint: #102445;
+  background: rgba(16, 36, 69, 0.42);
 }
 
 /* 玻璃切边高光：1px 渐变亮环 */
@@ -2012,8 +2034,8 @@ onBeforeUnmount(() => {
     rgba(255, 255, 255, 0.82) 0%,
     rgba(255, 255, 255, 0.2) 26%,
     rgba(255, 255, 255, 0) 48%,
-    rgba(196, 181, 253, 0.16) 68%,
-    rgba(196, 181, 253, 0.46) 100%
+    rgba(var(--accent-soft-rgb), 0.16) 68%,
+    rgba(var(--accent-soft-rgb), 0.46) 100%
   );
 }
 
@@ -2085,11 +2107,11 @@ onBeforeUnmount(() => {
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(210, 248, 255, 0.16) 10%,
+    rgba(210, 239, 255, 0.16) 10%,
     rgba(255, 255, 255, 0.8) 44%,
     #ffffff 50%,
     rgba(255, 255, 255, 0.8) 56%,
-    rgba(210, 248, 255, 0.16) 90%,
+    rgba(210, 239, 255, 0.16) 90%,
     rgba(255, 255, 255, 0) 100%
   );
   filter: blur(3.5px);
@@ -2101,11 +2123,11 @@ onBeforeUnmount(() => {
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0) 0%,
-    rgba(200, 245, 240, 0.1) 12%,
+    rgba(200, 230, 255, 0.1) 12%,
     rgba(220, 248, 255, 0.4) 44%,
     rgba(255, 255, 255, 0.62) 50%,
     rgba(220, 248, 255, 0.4) 56%,
-    rgba(200, 245, 240, 0.1) 88%,
+    rgba(200, 230, 255, 0.1) 88%,
     rgba(255, 255, 255, 0) 100%
   );
   filter: blur(16px);
@@ -2152,8 +2174,8 @@ onBeforeUnmount(() => {
 /* ================================================================ */
 .term-root {
   /* 浅色：灰白亚克力板 + 浅蓝→浅粉渐变，深色字保证可读性 */
-  --ta: #0b6e78;
-  --ta-deep: #085962;
+  --ta: var(--primary-color);
+  --ta-deep: var(--primary-dark);
   --t-fg: #34444d;
   --t-bright: #12222b;
   --t-dim: #5c6c76;
@@ -2244,7 +2266,7 @@ onBeforeUnmount(() => {
   --t-bg-2: #070818;
   --t-mask: rgba(4, 5, 16, 0.62);
   --t-mask-bf: blur(6px) saturate(120%);
-  --t-glow: rgba(34, 24, 80, 0.55);
+  --t-glow: rgba(20, 41, 80, 0.55);
   --t-shadow: rgba(4, 4, 16, 0.6);
   --t-win-bg:
     radial-gradient(90% 55% at 50% 0%, color-mix(in srgb, var(--ta) 9%, transparent), transparent 70%),

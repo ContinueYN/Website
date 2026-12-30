@@ -198,12 +198,13 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   text-align: center;
   overflow: hidden;
   background:
-    radial-gradient(1200px 500px at 50% -10%, var(--hero-halo, rgba(20, 184, 166, 0.14)) 0%, transparent 70%),
+    radial-gradient(ellipse 540px 345px at 50% 53%, var(--bg-card) 16%, transparent 88%),
+    radial-gradient(1200px 500px at 50% -10%, var(--hero-halo, rgba(var(--accent-rgb), 0.14)) 0%, transparent 70%),
     transparent;
 }
 
 .dark .blog-hero {
-  --hero-halo: rgba(139, 92, 246, 0.16);
+  --hero-halo: rgba(var(--accent-rgb), 0.16);
 }
 
 .hero-inner {
@@ -215,9 +216,8 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   font-size: 0.9rem;
   letter-spacing: 0.45em;
   text-indent: 0.45em;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   margin-bottom: 1.2rem;
-  opacity: 0.85;
 }
 
 .hero-title {
@@ -231,7 +231,7 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
 }
 
 .grad {
-  background: var(--gradient-primary);
+  background: var(--gradient-ink);
   background-size: 200% 200%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -246,7 +246,7 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
 
 .hero-subtitle {
   font-size: 1.15rem;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   max-width: 560px;
   margin: 0 auto 2.6rem;
 }
@@ -275,7 +275,7 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   font-family: var(--font-display);
   font-size: 1.7rem;
   font-weight: 700;
-  background: var(--gradient-primary);
+  background: var(--gradient-ink);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -305,7 +305,7 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   height: 340px;
   top: -120px;
   left: -80px;
-  background: radial-gradient(circle, rgba(20, 184, 166, 0.16) 0%, transparent 65%);
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.16) 0%, transparent 65%);
 }
 
 .orb-b {
@@ -322,12 +322,12 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   bottom: -90px;
   left: 50%;
   transform: translateX(-50%);
-  background: radial-gradient(circle, rgba(167, 139, 250, 0.14) 0%, transparent 65%);
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.14) 0%, transparent 65%);
 }
 
-.dark .orb-a { background: radial-gradient(circle, rgba(139, 92, 246, 0.2) 0%, transparent 65%); }
+.dark .orb-a { background: radial-gradient(circle, rgba(var(--accent-rgb), 0.2) 0%, transparent 65%); }
 .dark .orb-b { background: radial-gradient(circle, rgba(251, 191, 36, 0.14) 0%, transparent 65%); }
-.dark .orb-c { background: radial-gradient(circle, rgba(167, 139, 250, 0.18) 0%, transparent 65%); }
+.dark .orb-c { background: radial-gradient(circle, rgba(var(--accent-rgb), 0.18) 0%, transparent 65%); }
 
 /* 漂浮星星（二次元点缀，纯文本 + 漂浮动画） */
 .star {
@@ -387,9 +387,9 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
 .cat-btn.active {
   background: var(--gradient-primary);
   background-size: 160% 160%;
-  color: #fff;
+  color: var(--on-accent);
   border-color: transparent;
-  box-shadow: 0 6px 20px var(--shadow-glow);
+  box-shadow: var(--shadow-glow);
   transform: translateY(-2px);
 }
 
@@ -410,16 +410,15 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
 .post-card {
   position: relative;
   border-radius: 1.25rem;
-  background: var(--bg-card);
+  background: linear-gradient(var(--glass-bg), var(--glass-bg)), var(--bg-card);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--glass-border);
   box-shadow: var(--shadow);
   cursor: pointer;
   overflow: hidden;
-  padding: 1.8rem 1.8rem 1.5rem;
+  padding: 1.8rem 1.8rem 1.6rem;
   transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease, border-color 0.35s ease;
-  will-change: transform;
 }
 
 .post-card:hover {
@@ -445,49 +444,21 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
 }
 
 /* 分类色调：浅色模式用淡雅水彩色调 */
-.tone-teal {
-  --card-grad: linear-gradient(90deg, #2dd4bf, #99f6e4);
-  --card-glow: rgba(45, 212, 191, 0.4);
-  --cat-bg: rgba(45, 212, 191, 0.09);
-  --cat-color: #0d9488;
-}
-
-.tone-violet {
-  --card-grad: linear-gradient(90deg, #a78bfa, #ddd6fe);
-  --card-glow: rgba(167, 139, 250, 0.4);
-  --cat-bg: rgba(167, 139, 250, 0.09);
-  --cat-color: #8b5cf6;
-}
-
 .tone-pink {
   --card-grad: linear-gradient(90deg, #f9a8d4, #fce7f3);
   --card-glow: rgba(249, 168, 212, 0.45);
   --cat-bg: rgba(249, 168, 212, 0.11);
-  --cat-color: #ec4899;
+  --cat-color: #a42d65;
 }
 
 .tone-gold {
   --card-grad: linear-gradient(90deg, #fcd34d, #fef3c7);
   --card-glow: rgba(252, 211, 77, 0.45);
   --cat-bg: rgba(252, 211, 77, 0.11);
-  --cat-color: #d97706;
+  --cat-color: #8e5013;
 }
 
 /* 深色模式：恢复饱和色调，保证夜空下的存在感 */
-.dark .tone-teal {
-  --card-grad: linear-gradient(90deg, #14b8a6, #5eead4);
-  --card-glow: rgba(20, 184, 166, 0.65);
-  --cat-bg: rgba(20, 184, 166, 0.15);
-  --cat-color: #5eead4;
-}
-
-.dark .tone-violet {
-  --card-grad: linear-gradient(90deg, #8b5cf6, #c4b5fd);
-  --card-glow: rgba(139, 92, 246, 0.65);
-  --cat-bg: rgba(139, 92, 246, 0.15);
-  --cat-color: #c4b5fd;
-}
-
 .dark .tone-pink {
   --card-grad: linear-gradient(90deg, #f472b6, #fbcfe8);
   --card-glow: rgba(244, 114, 182, 0.6);
@@ -547,7 +518,9 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   justify-content: space-between;
   margin-bottom: 0.9rem;
   font-size: 0.8rem;
-  color: var(--text-muted);
+  color: var(--text-secondary);
+  padding-left: 1rem;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 标题 */
@@ -555,7 +528,7 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   font-family: var(--font-display);
   font-size: 1.35rem;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.46;
   color: var(--text-primary);
   margin-bottom: 0.75rem;
   transition: color 0.25s ease;
@@ -567,8 +540,8 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
 
 /* 摘要 */
 .card-excerpt {
-  font-size: 0.92rem;
-  line-height: 1.7;
+  font-size: .97rem;
+  line-height: 1.8;
   color: var(--text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 3;

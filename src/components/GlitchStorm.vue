@@ -153,7 +153,7 @@ onBeforeUnmount(() => {
 .glitch-base {
   position: absolute;
   inset: 0;
-  background: linear-gradient(135deg, #87ceeb 0%, #dea3eb 100%);
+  background: linear-gradient(135deg, #87ceeb 0%, #ffb8d3 100%);
   opacity: 0;
   animation: glitch-base-in 1.3s ease-in forwards;
 }

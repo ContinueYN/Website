@@ -398,6 +398,7 @@ export class Liquid {
   private hadRings = false
   private uniformsDirty = true
   private ctx2d: CanvasRenderingContext2D | null = null
+  private fallbackLayer?: HTMLCanvasElement
 
   constructor(canvas: HTMLCanvasElement, opts: LiquidOptions = {}, sibling?: Liquid) {
     this.canvas = canvas
@@ -441,7 +442,38 @@ export class Liquid {
       }
     }
     this.initGL()
+    if (this.gl) {
+      canvas.addEventListener('webglcontextlost', this.onContextLost)
+      canvas.addEventListener('webglcontextrestored', this.onContextRestored)
+    }
     this.refreshTheme()
+  }
+
+  // 已绑定 WebGL 的画布无法改用 2D。上下文被回收时，用同尺寸的相邻层接管绘制。
+  private onContextLost = (event: Event) => {
+    event.preventDefault()
+    if (this.fallbackLayer) return
+    const layer = this.canvas.cloneNode(false) as HTMLCanvasElement
+    this.fallbackLayer = layer
+    this.canvas.after(layer)
+    this.canvas.hidden = true
+    this.ctx2d = layer.getContext('2d')
+    this.draw()
+  }
+
+  private onContextRestored = () => {
+    this.initGL()
+    if (!this.gl) {
+      this.ctx2d = this.fallbackLayer?.getContext('2d') ?? null
+      return
+    }
+    this.gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    this.uniformsDirty = true
+    this.canvas.hidden = false
+    this.fallbackLayer?.remove()
+    this.fallbackLayer = undefined
+    this.ctx2d = null
+    this.draw()
   }
 
   private initGL() {
@@ -534,6 +566,10 @@ export class Liquid {
   }
 
   dispose() {
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost)
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored)
+    this.fallbackLayer?.remove()
+    this.fallbackLayer = undefined
     const gl = this.gl
     if (!gl) return
     gl.deleteVertexArray(this.vao)
@@ -553,6 +589,10 @@ export class Liquid {
     this.dpr = dpr
     this.canvas.width = Math.round(w * dpr)
     this.canvas.height = Math.round(h * dpr)
+    if (this.fallbackLayer) {
+      this.fallbackLayer.width = this.canvas.width
+      this.fallbackLayer.height = this.canvas.height
+    }
     this.gl?.viewport(0, 0, this.canvas.width, this.canvas.height)
     this.uniformsDirty = true
     if (!this.explicitLevel) {

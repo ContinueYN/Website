@@ -5,7 +5,7 @@ interface StoryInput {
   enabled: () => boolean
   edge: () => number | null
   deck: () => { start: number; end: number } | null
-  advance: (dy: number) => boolean
+  advance: (dy: number, fresh: boolean, source?: 'wheel' | 'key' | 'touch') => boolean
   cancelAdvance: () => void
   renderLoop: (p: number) => void
   cancelLoop: () => void
@@ -26,8 +26,8 @@ export function useStageScroll(input: StoryInput) {
   let lastMove = 0
   let lastWheel = -Infinity
   let wheelDistance = 0
-  let touchUntil = 0
-  let touch: { x: number; y: number; axis?: 'x' | 'y' } | null = null
+  let nativeUntil = 0
+  let touch: { x: number; y: number; axis?: 'x' | 'y'; fresh: boolean } | null = null
 
   const blocked = (e: Event) =>
     e.defaultPrevented || !input.enabled() || document.body.style.overflow === 'hidden' || isEditing(e.target)
@@ -36,7 +36,8 @@ export function useStageScroll(input: StoryInput) {
     if (frame) cancelAnimationFrame(frame)
     frame = 0
     touch = null
-    touchUntil = 0
+    nativeUntil = 0
+    lastWheel = -Infinity
     input.cancelAdvance()
     if (loop) input.cancelLoop()
     loop = null
@@ -56,10 +57,9 @@ export function useStageScroll(input: StoryInput) {
       loop.target = Math.abs(loop.target - loop.from) < 0.13 ? loop.from : 1 - loop.from
     }
     const distance = loop.target - loop.current
-    const step = distance * (1 - Math.exp(-dt / 65))
-    // 首尾转场约 2.9 秒。收幕稍快，睁眼、穿过虹膜和首屏笔画归位逐渐放慢。
-    // 速度随画面位置变化，反向滚动沿同一节奏倒放。
-    const maxStep = dt / (2000 + 1600 * loop.current)
+    // 交给首屏后由字形、碎片自身收速。已明确到达终点时不再指数追赶最后几像素。
+    const step = loop.target === 1 ? distance : distance * (1 - Math.exp(-dt / 65))
+    const maxStep = dt / Math.min(3150, 2000 + 1600 * loop.current)
     loop.current += clamp(step, -maxStep, maxStep)
     if (Math.abs(loop.target - loop.current) < 0.001) loop.current = loop.target
     if (loop.current === loop.target && (loop.current === 0 || loop.current === 1)) {
@@ -102,20 +102,23 @@ export function useStageScroll(input: StoryInput) {
   }
 
   function onWheel(e: WheelEvent) {
-    if (e.ctrlKey || e.metaKey || !e.cancelable || blocked(e)) return
+    if (e.ctrlKey || e.metaKey || blocked(e)) return
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1
     const dx = (e.deltaX || (e.shiftKey ? e.deltaY : 0)) * unit
     if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
-      if (slide(dx)) e.preventDefault()
+      if (e.cancelable && slide(dx)) e.preventDefault()
       return
     }
     const dy = e.deltaY * unit
     const now = performance.now()
     // 触控板首个事件可能不到一像素，按同向手势累计，过滤抵达页尾后的惯性尾音。
-    if (now - lastWheel > 150 || dy * wheelDistance < 0) wheelDistance = 0
+    // 用事件产生的时间判断手势，避免主线程忙碌时把排队的惯性帧当成新手势。
+    const fresh = e.timeStamp - lastWheel > 180 || dy * wheelDistance < 0
+    if (fresh) wheelDistance = 0
     wheelDistance += dy
-    lastWheel = now
-    if (flip(dy, Math.abs(wheelDistance) >= 14) || input.advance(dy)) e.preventDefault()
+    lastWheel = e.timeStamp
+    nativeUntil = now + 220
+    if (e.cancelable && (flip(dy, Math.abs(wheelDistance) >= 14) || input.advance(dy, fresh, 'wheel'))) e.preventDefault()
   }
 
   function onKey(e: KeyboardEvent) {
@@ -134,13 +137,16 @@ export function useStageScroll(input: StoryInput) {
       ArrowDown: 96, ArrowUp: -96, PageDown: page, PageUp: -page, ' ': e.shiftKey ? -page : page,
     }
     const dy = deltas[e.key]
-    if (dy && (flip(dy, !e.repeat) || input.advance(dy))) e.preventDefault()
+    if (dy) {
+      nativeUntil = performance.now() + 450
+      if (flip(dy, !e.repeat) || input.advance(dy, !e.repeat, 'key')) e.preventDefault()
+    }
   }
 
   function onTouchStart(e: TouchEvent) {
-    touchUntil = 0
+    nativeUntil = 0
     const first = e.touches[0]
-    touch = first && e.touches.length === 1 && !blocked(e) ? { x: first.clientX, y: first.clientY } : null
+    touch = first && e.touches.length === 1 && !blocked(e) ? { x: first.clientX, y: first.clientY, fresh: true } : null
   }
   function onTouchMove(e: TouchEvent) {
     const pos = e.touches[0]
@@ -150,9 +156,10 @@ export function useStageScroll(input: StoryInput) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 5) return
       touch.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
     }
-    if (touch.axis === 'y') touchUntil = performance.now() + 450
+    if (touch.axis === 'y') nativeUntil = performance.now() + 450
     if (!e.cancelable) return
-    const handled = touch.axis === 'x' ? slide(dx) : flip(dy * 1.35, true) || input.advance(dy)
+    const handled = touch.axis === 'x' ? slide(dx) : flip(dy * 1.35, true) || input.advance(dy, touch.fresh, 'touch')
+    touch.fresh = false
     if (handled) e.preventDefault()
     touch.x = pos.clientX
     touch.y = pos.clientY
@@ -188,5 +195,12 @@ export function useStageScroll(input: StoryInput) {
     handlers?.abort()
     removeHook()
   })
-  return { sync, reset, touchScrolling: () => performance.now() < touchUntil }
+  // 长滑松手后原生惯性可能持续数秒；每个连续的滚动帧都延续这次手势。
+  function nativeScrolling() {
+    const now = performance.now()
+    if (now >= nativeUntil) return false
+    nativeUntil = Math.max(nativeUntil, now + 150)
+    return true
+  }
+  return { sync, reset, nativeScrolling }
 }

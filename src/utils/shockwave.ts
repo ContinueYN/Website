@@ -187,8 +187,8 @@ export class Shockwave {
   private fy = 0
   /** 蓄力中：波前从四周向震源收拢，蓄满才炸开 */
   private charging: { x: number; y: number; t: number; dur: number; onFire?: () => void } | null = null
-  private color: RGB = [20, 184, 166]
-  private light: RGB = [94, 234, 212]
+  private color: RGB = [76, 148, 223]
+  private light: RGB = [183, 221, 255]
   private ringCount: number
   private speedOpt: number
 

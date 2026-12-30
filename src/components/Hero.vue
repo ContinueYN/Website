@@ -65,24 +65,24 @@
               <svg class="swing-lines" viewBox="-320 -320 640 640" aria-hidden="true">
                 <defs>
                   <radialGradient id="dockAuraLight" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="rgba(0, 180, 216, 0.55)" />
+                    <stop offset="0%" stop-color="rgba(var(--accent-rgb), 0.55)" />
                     <stop offset="55%" stop-color="rgba(120, 235, 255, 0.22)" />
                     <stop offset="100%" stop-color="rgba(190, 245, 255, 0)" />
                   </radialGradient>
                   <radialGradient id="dockAuraDark" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stop-color="rgba(170, 126, 247, 0.55)" />
-                    <stop offset="55%" stop-color="rgba(138, 43, 226, 0.24)" />
-                    <stop offset="100%" stop-color="rgba(216, 180, 254, 0)" />
+                    <stop offset="0%" stop-color="rgba(var(--accent-rgb), 0.55)" />
+                    <stop offset="55%" stop-color="rgba(70, 144, 230, 0.24)" />
+                    <stop offset="100%" stop-color="rgba(210, 235, 255, 0)" />
                   </radialGradient>
                   <linearGradient id="dockClawLight" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0" stop-color="#ffffff" />
-                    <stop offset="0.45" stop-color="rgba(0, 180, 216, 0.95)" />
+                    <stop offset="0.45" stop-color="rgba(var(--accent-rgb), 0.95)" />
                     <stop offset="1" stop-color="rgba(140, 240, 255, 0.95)" />
                   </linearGradient>
                   <linearGradient id="dockClawDark" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0" stop-color="#ffffff" />
-                    <stop offset="0.45" stop-color="rgba(170, 126, 247, 0.95)" />
-                    <stop offset="1" stop-color="rgba(216, 180, 254, 0.95)" />
+                    <stop offset="0.45" stop-color="rgba(var(--accent-rgb), 0.95)" />
+                    <stop offset="1" stop-color="rgba(210, 235, 255, 0.95)" />
                   </linearGradient>
                 </defs>
                 <!-- 磁吸星环底座：软光环 + 双层引力轨道 + 上下抱合磁爪 + 环绕粒子 + 入座脉冲。
@@ -658,9 +658,8 @@ function applyFlyIn(q) {
   layer.style.visibility = 'visible'
   ghost.style.visibility = 'visible'
 
-  // 三次缓出：收尾阶段碎片仍持续向中心合拢，合拢末段与书法归位同步收束
-  const ease = 1 - Math.pow(1 - q, 3)
-  const sep = 1 - ease
+  // 首次开场用长缓出；页脚回归只有约 0.9 秒，保留末段位移，避免提前静止。
+  const sep = scrollFlight ? (1 - q) ** 1.65 : (1 - q) ** 3
   const diag = Math.hypot(window.innerWidth, window.innerHeight)
   const appears = smoothstep(clamp01(q / 0.22))
   const edge = smoothstep(clamp01((1 - q) / 0.45))
@@ -716,6 +715,14 @@ function finishHeroFlyIn() {
 const FLIGHT_DRAW_SHARE = 0.7 // 飞入时长中用于描边的比例（其余为填充）
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 
+// 页脚回归：整体略微前倾，最后 6% 才收至静止，交界处速度连续，倒放沿同一路径。
+function returnLetterProgress(t) {
+  const brake = 0.06
+  const tail = Math.max(0, t - (1 - brake))
+  const glide = (t - tail * tail / (2 * brake)) / (1 - brake / 2)
+  return glide + 0.3 * glide * (1 - glide)
+}
+
 function startCalligraphyFlight(t0) {
   const overlay = calliOverlayRef.value
   const yu = yuSvg.value
@@ -756,7 +763,7 @@ function startCalligraphyFlight(t0) {
     const halfH = (h * spec.scale) / 2
     const sx = Math.min(Math.max(slotRect.left + slotRect.width * spec.rx, margin + halfW), Math.max(margin + halfW, vw - margin - halfW))
     const sy = Math.min(Math.max(slotRect.top + slotRect.height * spec.ry, margin + halfH), Math.max(margin + halfH, vh - margin - halfH))
-    items.push({ el: clone, paths, w, h, sx, sy, ss: spec.scale, sr: spec.rot, src: spec.src })
+    items.push({ el: clone, paths, w, h, sx, sy, ss: spec.scale, sr: spec.rot, src: spec.src, rect })
     clone.style.transform = `translate3d(${(sx - w / 2).toFixed(2)}px, ${(sy - h / 2).toFixed(2)}px, 0) scale(${spec.scale}) rotate(${spec.rot}deg)`
   })
   if (!items.length) return
@@ -789,12 +796,13 @@ function updateCalligraphyFlight(now) {
   const drawP = clamp01(progress / FILL_START)
   const fillP = clamp01((progress - FILL_START) / (1 - FILL_START))
   const totalMs = fl.endT - fl.startT
-  // 平移 + 缩回原大小：与绘制全程同时推进，慢起—中段加速—缓落归位，
-  // elapsed 到达 totalMs 时 u 严格为 1，与真实 svg 重合后交接
-  const u = easeInOutCubic(clamp01(elapsed / totalMs))
+  // 首访仍用原来的慢起缓落；页脚回归只改变两个字的运动，不重设碎片或描边时间。
+  const t = clamp01(elapsed / totalMs)
+  const u = scrollFlight ? returnLetterProgress(t) : easeInOutCubic(t)
 
   // 先批量读取两个字的位置，再写入描边和变换，避免读写交错。
-  const rects = u > 0 ? fl.items.map(it => it.src.getBoundingClientRect()) : []
+  // 回归期间首屏已经定型，视口改变由 replayIntro 重建，避免写完碎片再强制测量。
+  const rects = u > 0 ? fl.items.map(it => scrollFlight ? it.rect : it.src.getBoundingClientRect()) : []
   for (const [i, it] of fl.items.entries()) {
     for (const p of it.paths) {
       p.el.style.strokeDashoffset = `${p.len * (1 - drawP)}`
@@ -803,7 +811,7 @@ function updateCalligraphyFlight(now) {
     let cx = it.sx
     let cy = it.sy
     if (u > 0) {
-      // 终点每帧重测：卡片标题入场/布局变化期间真实字位会移动，归位必须与真实 svg 重合
+      // 首次入场时真实字位仍可能移动。
       const r = rects[i]
       const tx = r.left + r.width / 2
       const ty = r.top + r.height / 2
@@ -1369,15 +1377,11 @@ const startWaveAnimation = () => {
         
         const gradient = ctx.createLinearGradient(x1, y1, x2, y2)
         
-        if (isDark.value) {
-          gradient.addColorStop(0, `rgba(138, 43, 226, ${0.4 + normalizedFreq * 0.6})`)
-          gradient.addColorStop(0.5, `rgba(170, 126, 247, ${0.6 + normalizedFreq * 0.4})`)
-          gradient.addColorStop(1, `rgba(138, 43, 226, ${0.4 + normalizedFreq * 0.6})`)
-        } else {
-          gradient.addColorStop(0, `rgba(255, 255, 255, ${0.4 + normalizedFreq * 0.6})`)
-          gradient.addColorStop(0.5, `rgba(167, 254, 215, ${0.6 + normalizedFreq * 0.4})`)
-          gradient.addColorStop(1, `rgba(255, 255, 255, ${0.4 + normalizedFreq * 0.6})`)
-        }
+        const alpha = 0.4 + normalizedFreq * 0.6
+        gradient.addColorStop(0, `rgba(110, 188, 255, ${alpha})`)
+        gradient.addColorStop(isDark.value ? 0.4 : 0.5, `rgba(231, 245, 255, ${0.6 + normalizedFreq * 0.4})`)
+        if (isDark.value) gradient.addColorStop(0.69, `rgba(230, 180, 239, ${alpha})`)
+        gradient.addColorStop(1, isDark.value ? `rgba(255, 216, 138, ${alpha})` : `rgba(255, 156, 189, ${alpha})`)
         
         ctx.beginPath()
         ctx.moveTo(x1, y1)
@@ -1391,9 +1395,7 @@ const startWaveAnimation = () => {
       
       ctx.beginPath()
       ctx.arc(centerX, centerY, radius, 0, Math.PI * 2)
-      ctx.strokeStyle = isDark.value 
-        ? 'rgba(138, 43, 226, 0.25)'
-        : 'rgba(66, 239, 172, 0.25)'
+      ctx.strokeStyle = 'rgba(117, 190, 255, 0.25)'
       ctx.lineWidth = 1.5
       ctx.stroke()
       
@@ -1404,8 +1406,8 @@ const startWaveAnimation = () => {
         ctx.beginPath()
         ctx.arc(centerX, centerY, ringRadius, 0, Math.PI * 2)
         ctx.strokeStyle = isDark.value 
-          ? `rgba(138, 43, 226, ${opacity})`
-          : `rgba(66, 239, 172, ${opacity})`
+          ? `rgba(175, 219, 255, ${opacity})`
+          : `rgba(255, 156, 189, ${opacity})`
         ctx.lineWidth = 1
         ctx.stroke()
       }
@@ -1501,7 +1503,8 @@ onBeforeUnmount(() => {
   position: relative;
   overflow: visible;
   background: transparent;
-  padding-top: 80px;
+  /* 给顶部导航避让，卡片下方留出完整的近岸水纹。 */
+  padding-top: clamp(0px, 500px - 60vh, 80px);
 }
 
 /* .hero 是 flex 容器，container 作为 flex item 会按内容收缩；
@@ -1625,13 +1628,13 @@ onBeforeUnmount(() => {
       135deg,
       rgba(255, 255, 255, 0.13) 0%,
       rgba(255, 255, 255, 0.03) 46%,
-      rgba(167, 139, 250, 0.09) 100%
+      rgba(var(--accent-rgb), 0.09) 100%
     );
   border-color: rgba(255, 255, 255, 0.24);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.38),
     inset 0 -1px 0 rgba(255, 255, 255, 0.08),
-    inset 0 0 30px rgba(167, 139, 250, 0.09),
+    inset 0 0 30px rgba(var(--accent-rgb), 0.09),
     0 32px 84px -18px rgba(0, 0, 0, 0.68),
     0 10px 26px rgba(0, 0, 0, 0.36);
 }
@@ -1642,8 +1645,8 @@ onBeforeUnmount(() => {
     rgba(255, 255, 255, 0.82) 0%,
     rgba(255, 255, 255, 0.2) 26%,
     rgba(255, 255, 255, 0) 48%,
-    rgba(196, 181, 253, 0.16) 68%,
-    rgba(196, 181, 253, 0.46) 100%
+    rgba(var(--accent-soft-rgb), 0.16) 68%,
+    rgba(var(--accent-soft-rgb), 0.46) 100%
   );
 }
 
@@ -1664,7 +1667,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
   letter-spacing: 0.42em;
   text-indent: 0.42em;
-  background: linear-gradient(90deg, #2f3f4c 0%, #5a6f82 55%, #7d6ac4 100%);
+  background: linear-gradient(90deg, #2f3f4c 0%, #5a6f82 55%, #a54479 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -1672,7 +1675,7 @@ onBeforeUnmount(() => {
 }
 
 .dark .hello-line {
-  background: linear-gradient(90deg, #ffffff 0%, #dcdfff 55%, #c4b8ff 100%);
+  background: var(--gradient-primary);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -1736,16 +1739,16 @@ onBeforeUnmount(() => {
   background: linear-gradient(90deg, rgba(35, 48, 60, 0), rgba(35, 48, 60, 0.4));
 }
 
-/* 直接裁剪背景作字色：取湖畔晨曦（粉云 → 天蓝 → 湖水 → 暖光）与银河夜空（暖星核 → 淡紫 → 星蓝）的
+/* 直接裁剪背景作字色：取湖畔晨曦（粉云 → 天蓝 → 湖水 → 暖光）与银河夜空（暖星核 → 月白 → 星蓝）的
    真实场景色，用 background-clip:text 把这一小片「背景」裁进字形里，再缓慢平移让色彩像水光流动 */
 .welcome-text {
   background-image: linear-gradient(
     106deg,
-    #a54479 0%,
-    #3c66b8 26%,
-    #0e7f92 50%,
-    #3372b8 72%,
-    #b86a22 100%
+    #873063 0%,
+    #294c94 26%,
+    #254f83 50%,
+    #295196 72%,
+    #943c67 100%
   );
   background-size: 200% 100%;
   background-position: 0% 50%;
@@ -1768,7 +1771,7 @@ onBeforeUnmount(() => {
   margin-left: 0.18em;
   font-style: normal;
   font-weight: 700;
-  background-image: linear-gradient(120deg, #b86a22 0%, #a54479 100%);
+  background-image: linear-gradient(120deg, #ae517c 0%, #a54479 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -1778,16 +1781,16 @@ onBeforeUnmount(() => {
 }
 
 .dark .welcome-mark {
-  background: linear-gradient(90deg, rgba(232, 235, 247, 0), rgba(196, 181, 253, 0.5));
+  background: linear-gradient(90deg, rgba(232, 235, 247, 0), rgba(var(--accent-soft-rgb), 0.5));
 }
 
 .dark .welcome-text {
   background-image: linear-gradient(
     106deg,
     #ffe4b2 0%,
-    #e0d0ff 28%,
+    #dceaff 28%,
     #b3ccff 52%,
-    #e8dcff 74%,
+    var(--accent-pink) 74%,
     #fff0cf 100%
   );
 }
@@ -1847,8 +1850,11 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: -20px;
   border-radius: 50%;
-  border: 1.5px dashed var(--primary-color);
-  opacity: 0.35;
+  background: var(--gradient-primary);
+  mask: radial-gradient(closest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px)),
+    repeating-conic-gradient(#000 0deg 1.6deg, transparent 1.6deg 3deg);
+  mask-composite: intersect;
+  opacity: 0.85;
   animation: art-spin 48s linear infinite;
   /* 碎片克隆的负延迟由 .shatter-layer 上的 --spin-delay 注入，对齐原卡片旋转相位 */
   animation-delay: var(--spin-delay, 0s);
@@ -1860,7 +1866,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: -44px;
   border-radius: 50%;
-  background: radial-gradient(circle, var(--shadow-glow) 0%, transparent 70%);
+  background: radial-gradient(circle, rgba(var(--accent-rgb), .28) 0%, transparent 70%);
   opacity: 0.55;
   filter: blur(8px);
   pointer-events: none;
@@ -1953,12 +1959,12 @@ onBeforeUnmount(() => {
       rgba(255, 255, 255, 0) 48%,
       rgba(255, 255, 255, 0.08) 78%,
       rgba(255, 255, 255, 0.18) 100%),
-    radial-gradient(90% 70% at 28% 16%, rgba(216, 180, 254, 0.28), transparent 62%),
-    linear-gradient(180deg, rgba(170, 126, 247, 0.14), rgba(60, 30, 100, 0.12));
+    radial-gradient(90% 70% at 28% 16%, rgba(210, 235, 255, 0.28), transparent 62%),
+    linear-gradient(180deg, rgba(var(--accent-rgb), 0.14), rgba(25, 65, 118, 0.12));
   box-shadow:
     inset 0 0 0 1.5px rgba(255, 255, 255, 0.2),
-    inset 0 12px 28px rgba(216, 180, 254, 0.12),
-    inset 0 -18px 34px rgba(138, 43, 226, 0.16);
+    inset 0 12px 28px rgba(210, 235, 255, 0.12),
+    inset 0 -18px 34px rgba(70, 144, 230, 0.16);
 }
 
 
@@ -1985,10 +1991,10 @@ onBeforeUnmount(() => {
 }
 
 .swing-line {
-  stroke: rgba(0, 180, 216, 0.55);
+  stroke: rgba(var(--accent-rgb), 0.55);
   stroke-width: 2;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 4px rgba(0, 180, 216, 0.45));
+  filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.45));
   transition: stroke 0.25s ease;
 }
 
@@ -2007,7 +2013,7 @@ onBeforeUnmount(() => {
 
 .swing-dock-field {
   fill: none;
-  stroke: rgba(0, 180, 216, 0.42);
+  stroke: rgba(var(--accent-rgb), 0.42);
   stroke-width: 1.3;
   stroke-dasharray: 2 5;
   stroke-linecap: round;
@@ -2019,7 +2025,7 @@ onBeforeUnmount(() => {
 /* 内托：胶囊入座后盛住它的半透明发光仓底 */
 .swing-dock-bed {
   fill: rgba(255, 255, 255, 0.1);
-  stroke: rgba(0, 180, 216, 0.4);
+  stroke: rgba(var(--accent-rgb), 0.4);
   stroke-width: 1.2;
   stroke-dasharray: 3 4;
   transition: fill 0.3s ease, stroke 0.3s ease;
@@ -2028,7 +2034,7 @@ onBeforeUnmount(() => {
 .swing-dock-claw {
   transform-box: fill-box;
   transform-origin: center;
-  filter: drop-shadow(0 0 3px rgba(0, 180, 216, 0.55));
+  filter: drop-shadow(0 0 3px rgba(var(--accent-rgb), 0.55));
   transition:
     transform 0.42s cubic-bezier(0.34, 1.4, 0.64, 1),
     filter 0.3s ease;
@@ -2043,7 +2049,7 @@ onBeforeUnmount(() => {
 
 .swing-dock-claw circle {
   fill: rgba(255, 255, 255, 0.95);
-  stroke: rgba(0, 180, 216, 0.75);
+  stroke: rgba(var(--accent-rgb), 0.75);
   stroke-width: 0.8;
 }
 
@@ -2066,14 +2072,14 @@ onBeforeUnmount(() => {
 
 .swing-dock-orbit circle {
   fill: rgba(255, 255, 255, 0.96);
-  stroke: rgba(0, 180, 216, 0.85);
+  stroke: rgba(var(--accent-rgb), 0.85);
   stroke-width: 0.9;
 }
 
 /* 入座脉冲：类名加上瞬间扩散一圈后淡出 */
 .swing-dock-burst {
   fill: none;
-  stroke: rgba(0, 180, 216, 0.85);
+  stroke: rgba(var(--accent-rgb), 0.85);
   stroke-width: 2.2;
   opacity: 0;
   transform-box: fill-box;
@@ -2084,7 +2090,7 @@ onBeforeUnmount(() => {
 /* 入座：磁爪合拢抱紧胶囊、内托与光环点亮、脉冲扩散 */
 .swing-dock.is-seated .swing-dock-claw {
   transform: none;
-  filter: drop-shadow(0 0 7px rgba(0, 180, 216, 0.85));
+  filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.85));
 }
 
 .swing-dock.is-seated .swing-dock-claw path {
@@ -2098,14 +2104,14 @@ onBeforeUnmount(() => {
 
 .swing-dock.is-seated .swing-dock-field {
   animation: none;
-  stroke: rgba(0, 180, 216, 0.8);
+  stroke: rgba(var(--accent-rgb), 0.8);
   stroke-dasharray: 3 4;
   transform: scale(1.02);
 }
 
 .swing-dock.is-seated .swing-dock-bed {
-  fill: rgba(0, 180, 216, 0.2);
-  stroke: rgba(0, 180, 216, 0.78);
+  fill: rgba(var(--accent-rgb), 0.2);
+  stroke: rgba(var(--accent-rgb), 0.78);
 }
 
 .swing-dock.is-seated .swing-dock-orbit {
@@ -2117,7 +2123,7 @@ onBeforeUnmount(() => {
 }
 
 .swing-dock.is-seated {
-  filter: drop-shadow(0 0 7px rgba(0, 180, 216, 0.7));
+  filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.7));
 }
 
 @keyframes dock-aura-breathe {
@@ -2140,7 +2146,7 @@ onBeforeUnmount(() => {
 }
 
 .swing-volume.is-dragging .swing-line {
-  stroke: rgba(0, 180, 216, 0.95);
+  stroke: rgba(var(--accent-rgb), 0.95);
 }
 
 /* 玻璃药丸外壳（参考水中胶囊）：全圆头 + 顶部弧光 + 左右缘折射高光 + 通透底色 + 白色玻璃包边 */
@@ -2164,10 +2170,10 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow:
-    0 4px 20px rgba(0, 180, 216, 0.35),
+    0 4px 20px rgba(var(--accent-rgb), 0.35),
     0 2px 6px rgba(0, 60, 90, 0.18),
     inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    inset 0 -6px 10px rgba(0, 180, 216, 0.1);
+    inset 0 -6px 10px rgba(var(--accent-rgb), 0.1);
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -2182,10 +2188,10 @@ onBeforeUnmount(() => {
 .swing-volume.is-dragging .swing-capsule {
   cursor: grabbing;
   box-shadow:
-    0 8px 30px rgba(0, 180, 216, 0.55),
+    0 8px 30px rgba(var(--accent-rgb), 0.55),
     0 2px 8px rgba(0, 60, 90, 0.22),
     inset 0 0 0 1px rgba(255, 255, 255, 0.2),
-    inset 0 -6px 10px rgba(0, 180, 216, 0.14);
+    inset 0 -6px 10px rgba(var(--accent-rgb), 0.14);
 }
 
 /* 内芯液体：液面高度 = 音量（--vol 由 JS 写入），顶缘亮一圈当液面反光 */
@@ -2197,11 +2203,11 @@ onBeforeUnmount(() => {
   bottom: 3px;
   height: calc((100% - 6px) * var(--vol, 1));
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(66, 239, 172, 0.95), rgba(0, 180, 216, 0.8));
+  background: linear-gradient(180deg, rgba(255, 156, 189, 0.95), rgba(var(--accent-rgb), 0.8));
   border-top: 1px solid rgba(255, 255, 255, 0.6);
   box-shadow:
     inset 0 -4px 8px rgba(0, 110, 160, 0.35),
-    0 0 10px rgba(0, 220, 200, 0.35);
+    0 0 10px rgba(255, 170, 204, 0.35);
   opacity: clamp(0, calc(var(--vol, 1) * 8), 1);
   transition: height 0.12s linear;
 }
@@ -2233,7 +2239,7 @@ onBeforeUnmount(() => {
 .swing-volume.is-off .swing-capsule {
   filter: saturate(0.6) brightness(0.9);
   box-shadow:
-    0 4px 16px rgba(0, 180, 216, 0.15),
+    0 4px 16px rgba(var(--accent-rgb), 0.15),
     inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
@@ -2242,17 +2248,17 @@ onBeforeUnmount(() => {
 }
 
 .swing-volume.is-off .swing-line {
-  stroke: rgba(0, 180, 216, 0.32);
+  stroke: rgba(var(--accent-rgb), 0.32);
   filter: none;
 }
 
 .swing-volume.is-off .swing-dock-field {
-  stroke: rgba(0, 180, 216, 0.3);
+  stroke: rgba(var(--accent-rgb), 0.3);
 }
 
 .swing-volume.is-off .swing-dock-bed {
-  fill: rgba(0, 180, 216, 0.08);
-  stroke: rgba(0, 180, 216, 0.3);
+  fill: rgba(var(--accent-rgb), 0.08);
+  stroke: rgba(var(--accent-rgb), 0.3);
 }
 
 .swing-volume.is-off .swing-dock-claw path {
@@ -2264,13 +2270,13 @@ onBeforeUnmount(() => {
 }
 
 .swing-volume.is-off .swing-dock.is-seated {
-  filter: drop-shadow(0 0 5px rgba(0, 180, 216, 0.5));
+  filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), 0.5));
 }
 
 /* 深色模式摆锤 */
 .dark .swing-line {
-  stroke: rgba(170, 126, 247, 0.55);
-  filter: drop-shadow(0 0 4px rgba(170, 126, 247, 0.45));
+  stroke: rgba(var(--accent-rgb), 0.55);
+  filter: drop-shadow(0 0 4px rgba(var(--accent-rgb), 0.45));
 }
 
 .dark .swing-dock-aura {
@@ -2278,16 +2284,16 @@ onBeforeUnmount(() => {
 }
 
 .dark .swing-dock-field {
-  stroke: rgba(170, 126, 247, 0.45);
+  stroke: rgba(var(--accent-rgb), 0.45);
 }
 
 .dark .swing-dock-bed {
-  fill: rgba(170, 126, 247, 0.1);
-  stroke: rgba(170, 126, 247, 0.38);
+  fill: rgba(var(--accent-rgb), 0.1);
+  stroke: rgba(var(--accent-rgb), 0.38);
 }
 
 .dark .swing-dock-claw {
-  filter: drop-shadow(0 0 3px rgba(170, 126, 247, 0.55));
+  filter: drop-shadow(0 0 3px rgba(var(--accent-rgb), 0.55));
 }
 
 .dark .swing-dock-claw path {
@@ -2296,20 +2302,20 @@ onBeforeUnmount(() => {
 
 .dark .swing-dock-claw circle {
   fill: #f5edff;
-  stroke: rgba(170, 126, 247, 0.8);
+  stroke: rgba(var(--accent-rgb), 0.8);
 }
 
 .dark .swing-dock-orbit circle {
   fill: #f5edff;
-  stroke: rgba(170, 126, 247, 0.9);
+  stroke: rgba(var(--accent-rgb), 0.9);
 }
 
 .dark .swing-dock-burst {
-  stroke: rgba(170, 126, 247, 0.85);
+  stroke: rgba(var(--accent-rgb), 0.85);
 }
 
 .dark .swing-dock.is-seated .swing-dock-claw {
-  filter: drop-shadow(0 0 7px rgba(170, 126, 247, 0.85));
+  filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.85));
 }
 
 .dark .swing-dock.is-seated .swing-dock-aura {
@@ -2317,36 +2323,36 @@ onBeforeUnmount(() => {
 }
 
 .dark .swing-dock.is-seated .swing-dock-field {
-  stroke: rgba(170, 126, 247, 0.8);
+  stroke: rgba(var(--accent-rgb), 0.8);
 }
 
 .dark .swing-dock.is-seated .swing-dock-bed {
-  fill: rgba(170, 126, 247, 0.2);
-  stroke: rgba(170, 126, 247, 0.78);
+  fill: rgba(var(--accent-rgb), 0.2);
+  stroke: rgba(var(--accent-rgb), 0.78);
 }
 
 .dark .swing-dock.is-seated {
-  filter: drop-shadow(0 0 7px rgba(170, 126, 247, 0.7));
+  filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.7));
 }
 
 .dark .swing-volume.is-off .swing-capsule {
   filter: saturate(0.6) brightness(0.85);
   box-shadow:
-    0 4px 16px rgba(89, 28, 135, 0.18),
+    0 4px 16px rgba(34, 82, 156, 0.18),
     inset 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
 .dark .swing-volume.is-off .swing-line {
-  stroke: rgba(170, 126, 247, 0.32);
+  stroke: rgba(var(--accent-rgb), 0.32);
 }
 
 .dark .swing-volume.is-off .swing-dock-field {
-  stroke: rgba(170, 126, 247, 0.32);
+  stroke: rgba(var(--accent-rgb), 0.32);
 }
 
 .dark .swing-volume.is-off .swing-dock-bed {
-  fill: rgba(170, 126, 247, 0.07);
-  stroke: rgba(170, 126, 247, 0.32);
+  fill: rgba(var(--accent-rgb), 0.07);
+  stroke: rgba(var(--accent-rgb), 0.32);
 }
 
 .dark .swing-volume.is-off .swing-dock-claw path {
@@ -2354,11 +2360,11 @@ onBeforeUnmount(() => {
 }
 
 .dark .swing-volume.is-off .swing-dock.is-seated {
-  filter: drop-shadow(0 0 5px rgba(170, 126, 247, 0.5));
+  filter: drop-shadow(0 0 5px rgba(var(--accent-rgb), 0.5));
 }
 
 .dark .swing-volume.is-dragging .swing-line {
-  stroke: rgba(170, 126, 247, 0.95);
+  stroke: rgba(var(--accent-rgb), 0.95);
 }
 
 /* 深色模式玻璃药丸：高光减淡、底部透出紫，液体换紫色 */
@@ -2371,26 +2377,26 @@ onBeforeUnmount(() => {
       rgba(255, 255, 255, 0) 46%,
       rgba(255, 255, 255, 0.14) 86%,
       rgba(255, 255, 255, 0.26) 100%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(138, 43, 226, 0.12));
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(70, 144, 230, 0.12));
   border-color: rgba(255, 255, 255, 0.35);
   box-shadow:
-    0 4px 20px rgba(89, 28, 135, 0.35),
+    0 4px 20px rgba(34, 82, 156, 0.35),
     inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-    inset 0 -6px 10px rgba(170, 126, 247, 0.12);
+    inset 0 -6px 10px rgba(var(--accent-rgb), 0.12);
 }
 
 .dark .swing-volume.is-dragging .swing-capsule {
   box-shadow:
-    0 8px 30px rgba(89, 28, 135, 0.5),
+    0 8px 30px rgba(34, 82, 156, 0.5),
     inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    inset 0 -6px 10px rgba(170, 126, 247, 0.16);
+    inset 0 -6px 10px rgba(var(--accent-rgb), 0.16);
 }
 
 .dark .swing-capsule::after {
-  background: linear-gradient(180deg, rgba(196, 165, 247, 0.95), rgba(138, 43, 226, 0.8));
+  background: linear-gradient(0deg, var(--accent-start), var(--accent-mid) 40%, var(--accent-pink) 69%, var(--accent-end));
   box-shadow:
-    inset 0 -4px 8px rgba(70, 20, 120, 0.4),
-    0 0 10px rgba(170, 126, 247, 0.35);
+    inset 0 -4px 8px rgba(22, 70, 131, 0.4),
+    0 0 10px rgba(var(--accent-rgb), 0.35);
 }
 
 /* 深色模式摆锤样式见上方 .dark .swing-* 规则 */
@@ -2412,7 +2418,7 @@ onBeforeUnmount(() => {
   stroke-linejoin: round;
 }
 
-/* 渐进配色：浅色用深一档的紫 → 玫紫 / 蓝 → 青蓝，深色用亮紫 → 亮粉 / 浅蓝 → 亮青 */
+/* 书法字沿用晨曦与星光的高对比色。 */
 .yu path {
   fill: url(#yuGrad);
   stroke: url(#yuGrad);
@@ -2424,7 +2430,7 @@ onBeforeUnmount(() => {
 }
 
 .yu-stop-a {
-  stop-color: #6b4fd8;
+  stop-color: var(--primary-color);
 }
 
 .yu-stop-b {
@@ -2440,11 +2446,11 @@ onBeforeUnmount(() => {
 }
 
 .dark .yu-stop-a {
-  stop-color: #e3d4ff;
+  stop-color: var(--accent-mid);
 }
 
 .dark .yu-stop-b {
-  stop-color: #ffbfe8;
+  stop-color: var(--accent-end);
 }
 
 .dark .nuo-stop-a {
@@ -2517,12 +2523,12 @@ onBeforeUnmount(() => {
       135deg,
       rgba(255, 255, 255, 0.13) 0%,
       rgba(255, 255, 255, 0.03) 46%,
-      rgba(167, 139, 250, 0.09) 100%
+      rgba(var(--accent-rgb), 0.09) 100%
     );
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.38),
     inset 0 -1px 0 rgba(255, 255, 255, 0.08),
-    inset 0 0 30px rgba(167, 139, 250, 0.09),
+    inset 0 0 30px rgba(var(--accent-rgb), 0.09),
     0 32px 84px -18px rgba(0, 0, 0, 0.68),
     0 10px 26px rgba(0, 0, 0, 0.36);
 }
@@ -2603,10 +2609,10 @@ onBeforeUnmount(() => {
   }
 
   .hero-content {
-    grid-template-columns: 1fr;
-    gap: 2rem;
+    max-width: min(86vw, 720px);
+    gap: 1.5rem;
     text-align: center;
-    padding: 2rem 1.5rem;
+    padding: 2.6rem 2rem;
     border-radius: 28px;
     /* 平板关闭 SVG 折射，退回轻量模糊，避免多实例滤镜拖慢帧率 */
     -webkit-backdrop-filter: blur(14px) saturate(170%);
@@ -2620,11 +2626,16 @@ onBeforeUnmount(() => {
 
   .hero-welcome {
     justify-content: center;
+    gap: .5rem;
   }
-  
+
+  .welcome-mark { display: none; }
+  .yu, .nuo { height: 116px; }
+
   .avatar {
-    width: 250px;
-    height: 250px;
+    width: clamp(216px, 28vw, 250px);
+    height: auto;
+    aspect-ratio: 1;
   }
 
   .wave-canvas {
@@ -2634,13 +2645,13 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 768px) {
-  .hero { min-height: var(--mobile-height); padding: 0.75rem 0; }
+  .hero { min-height: var(--mobile-height); padding: .75rem 0 clamp(24px, 6svh, 60px); }
   .hero .container { min-width: 0; }
   .hero-content, .dark .hero-content {
     grid-template-columns: minmax(0, 1fr);
-    gap: clamp(36px, 6svh, 60px);
+    gap: clamp(30px, 4.5svh, 48px);
     max-width: 26rem;
-    padding: clamp(42px, 7svh, 70px) 1rem 1.75rem;
+    padding: clamp(33px, 5svh, 54px) 1rem 1.35rem;
     border-radius: 36px;
     text-align: center;
     background: transparent;
@@ -2666,7 +2677,7 @@ onBeforeUnmount(() => {
   }
   .hero-visual { grid-row: 1; }
   .avatar {
-    width: clamp(146px, min(51vw, 27svh), 228px);
+    width: clamp(128px, min(47vw, 22svh), 212px);
     height: auto;
     aspect-ratio: 1;
   }
@@ -2677,6 +2688,6 @@ onBeforeUnmount(() => {
   .yu, .nuo { height: clamp(60px, min(22vw, 10svh), 92px); }
   .animated-svg path { fill-opacity: 1; }
   .fade-in-up { opacity: 1; transform: none; animation: none; }
-  .hero-link { margin-top: 1.35rem; }
+  .hero-link { margin-top: 1rem; }
 }
 </style>

@@ -1,12 +1,11 @@
 import type { Point } from './farewell'
 
 export interface Flow {
-  motion: 'wind' | 'vortex' | 'water'
+  motion: 'vortex' | 'water'
   path: (t: number) => Point
   width: number
   opacity: number
   travel: number
-  gravity?: number
   count: number
   seed: number
 }
@@ -19,15 +18,6 @@ const capacity = 12000
 const tempo = 0.44
 // 相位和粒龄均为非负数，直接扣除整数部分，与 % 1 等价。
 const fraction = (value: number) => value - Math.trunc(value)
-
-// 离开砂层的颗粒会带走一部分水平速度，之后只受阻力和重力影响。
-interface Release extends Point {
-  vx: number
-  vy: number
-  age: number
-  fade: number
-  hue: number
-}
 
 // 固定每粒砂的相位、落速和明暗。换主题或往回滚动时不会重新撒一层随机噪点。
 function particles() {
@@ -116,8 +106,7 @@ function samplePath(spine: ReturnType<typeof createSpine>, { path, motion, width
     const point = path(t)
     s.x = point.x
     s.y = point.y
-    // 风沙两端扬散，中段有密实的砂丘。旋涡由外向内收紧。
-    s.fade = min(1, t * (liquid ? 16 : 5), (1 - t) * (swirl || liquid ? 12 : 4.5))
+    s.fade = min(1, t * (liquid ? 16 : 5), (1 - t) * 12)
     s.baseSize = width * (swirl ? 1.3 - 0.92*t : 1.14 - 0.36*sin(PI*t))
   }
   for (let i = 0; i <= samples; i++) {
@@ -143,7 +132,6 @@ export function sandStream(canvas: HTMLCanvasElement) {
   const nextGrain = new Int16Array(capacity)
   const dots = new Float32Array(capacity*5)
   const spines: ReturnType<typeof createSpine>[] = []
-  const released = new Map<number, Release[]>()
   let streams: Flow[] = []
   let frame = 0, last = 0, clock = 0, lastScroll = 0
   let width = 0, height = 0, scale = 1
@@ -164,15 +152,13 @@ export function sandStream(canvas: HTMLCanvasElement) {
   }
 
   function draw(flow: Flow, index: number, dark: boolean, updated: boolean) {
-    const { width: w, opacity, travel, count, motion, seed, gravity = 0 } = flow
+    const { width: w, opacity, travel, count, motion, seed } = flow
     if (opacity < 0.002 || count < 1) return
     const colors = dark ? night : day
     const powderMap = dark ? dustNight : dustDay
     const wind = clock * 1.48 + travel * tempo * 3.4 + seed
     const liquid = motion === 'water'
-    const swirl = motion === 'vortex'
-    const speed = liquid ? 2.68 : swirl ? 1.27 : 0.51
-    const drops = released.get(seed)
+    const speed = liquid ? 2.68 : 1.27
     // 停滚时杯身和其他轨迹都保持不变，只推进砂脊和颗粒。
     const spine = spines[index] ??= createSpine()
     if (updated) {
@@ -224,30 +210,11 @@ export function sandStream(canvas: HTMLCanvasElement) {
       const loose = band === 3
       const age = fraction(grains.birth[g]! + clock * (1.25 + 0.6*weight))
       const lateral = (a.ridges[band]! + grains.offset[g]!) * a.size
-      let x = a.x + f * a.dx + a.nx * lateral
-      let y = a.y + f * a.dy + a.ny * lateral
-      let hue = t
-      let fade = a.fade + f * a.df
-      if (loose && drops) {
-        const drop = drops[i] ??= { x, y, vx: 0, vy: 0, age: 1, hue, fade }
-        if (age < drop.age) {
-          const inertia = samples * grains.speed[g]! * 0.48
-          drop.fade = fade
-          drop.hue = hue
-          drop.x = x
-          drop.y = y
-          drop.vx = a.dx * inertia + w * grains.offset[g]!
-          drop.vy = a.dy * inertia - w * weight
-        }
-        fade = drop.fade
-        hue = drop.hue
-        drop.age = age
-        const coast = age * (1 - 0.46 * age)
-        x = drop.x + drop.vx * coast
-        y = drop.y + drop.vy * coast + gravity * age * age * weight
-      }
+      const x = a.x + f * a.dx + a.nx * lateral
+      const y = a.y + f * a.dy + a.ny * lateral
+      const fade = a.fade + f * a.df
       if (x < -4 || x > right || y < -4 || y > bottom) continue
-      const tint = hue + grains.tint[g]! + bandTint[band]!
+      const tint = t + grains.tint[g]! + bandTint[band]!
       // 先截掉最低色阶，避免 0.5 的前一个浮点数加 0.5 时被舍入到 1。
       const level = 31 * tint
       const shade = tone * 32 + (level < 0.5 ? 0 : min(31, (level + 0.5) | 0))
@@ -258,7 +225,7 @@ export function sandStream(canvas: HTMLCanvasElement) {
       dots[pos] = x - r/2
       dots[pos+1] = y - r/2
       dots[pos+2] = r
-      dots[pos+3] = r * (loose && drops ? 1 + age * 0.72 : weight)
+      dots[pos+3] = r * weight
       dots[pos+4] = alpha * (loose ? 0.85 * sin(PI * age) : 0.93)
       nextGrain[i] = heads[shade]!
       heads[shade] = i
@@ -287,11 +254,11 @@ export function sandStream(canvas: HTMLCanvasElement) {
     if (last) clock += tempo * min(0.075, (now - last) / 1000)
     last = now
     lastDark = dark
-    // 停滚时复用上帧范围。存在散落的砂粒或画布边界落在小数像素时仍清整屏。
+    // 停滚时复用上帧范围。画布边界落在小数像素时仍清整屏。
     if (fullClear) ctx.clearRect(0, 0, width, height)
     else if (x1 > x0 && y1 > y0) ctx.clearRect(x0, y0, x1 - x0, y1 - y0)
     if (updated) {
-      fullClear = released.size > 0 || !Number.isInteger(width * scale) || !Number.isInteger(height * scale)
+      fullClear = !Number.isInteger(width * scale) || !Number.isInteger(height * scale)
       x0 = width
       y0 = height
       x1 = y1 = 0
@@ -315,26 +282,13 @@ export function sandStream(canvas: HTMLCanvasElement) {
     cancelAnimationFrame(frame)
     frame = last = 0
     streams = []
-    released.clear()
     canvas.hidden = true
     ctx.clearRect(0, 0, width, height)
   }
   function update(next: Flow[]) {
     if (!next.length) return stop()
-    // 跳转、换段、窗口缩放时丢弃旧坐标。连续滚动时保留上帧脱离的砂粒。
     const viewportWidth = innerWidth, viewportHeight = innerHeight
     const resized = width !== viewportWidth || height !== viewportHeight
-    if (resized) released.clear()
-    for (const key of released.keys()) {
-      if (!next.some(flow => flow.seed === key)) released.delete(key)
-    }
-    for (const flow of next) {
-      if (!flow.gravity) continue
-      const previous = streams.find(old => old.seed === flow.seed)
-      if (!previous || Math.abs(previous.travel - flow.travel) > 0.34 || !released.has(flow.seed)) {
-        released.set(flow.seed, [])
-      }
-    }
     streams = next
     const dpr = min(1.75, devicePixelRatio || 1)
     if (resized || dpr !== scale) {

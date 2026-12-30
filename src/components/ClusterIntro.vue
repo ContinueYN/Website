@@ -1,6 +1,15 @@
 <template>
-  <div ref="root" class="cluster-intro" aria-hidden="true">
-    <div ref="mount" class="cluster-mount"></div>
+  <div ref="root" class="cluster-intro">
+    <div
+      ref="mount"
+      class="cluster-mount"
+      :role="interactive ? 'button' : undefined"
+      :tabindex="interactive ? 0 : undefined"
+      :aria-hidden="!interactive"
+      aria-label="进入网站"
+      @keydown.enter.prevent="enter"
+      @keydown.space.prevent="enter"
+    ></div>
   </div>
 </template>
 
@@ -34,7 +43,11 @@ const emit = defineEmits<{
 
 const root = ref<HTMLElement | null>(null)
 const mount = ref<HTMLElement | null>(null)
+const interactive = ref(false)
 let handle: ClusterIntroHandle | null = null
+function enter() {
+  handle?.enter()
+}
 let disposed = false
 let revealTimer = 0
 let fadeTimer = 0
@@ -51,6 +64,7 @@ onMounted(async () => {
 
     const next = await mod.createClusterIntro(mount.value, {
       mode: props.mode ?? 'intro',
+      onInteractive: enabled => { interactive.value = enabled },
       onRenderFailure: error => {
         if (disposed) return
         console.warn('[ClusterIntro] 渲染失败，回到页面', error)
@@ -115,5 +129,9 @@ onBeforeUnmount(() => {
 .cluster-mount {
   width: 100%;
   height: 100%;
+}
+.cluster-mount:focus-visible {
+  outline: 2px solid var(--accent-start);
+  outline-offset: -4px;
 }
 </style>

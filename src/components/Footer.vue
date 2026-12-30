@@ -10,7 +10,7 @@
             :src="pictures.chibi"
             alt="叉腰的 Q 版猫耳少女"
             width="440"
-            height="512"
+            height="698"
             loading="lazy"
             decoding="async"
           />

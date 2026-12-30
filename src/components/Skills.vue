@@ -2440,11 +2440,6 @@ onBeforeUnmount(() => {
   .skill-card { border-radius: 26px; }
   .skill-toggle strong { font-size: 1.05rem; }
   .skill-toggle svg {
-    box-sizing: content-box;
-    padding: 5px;
-    border-radius: 50%;
-    background: var(--control-fill);
-    box-shadow: var(--lens-rim);
     color: var(--mobile-accent);
     transition: transform .32s ease;
   }

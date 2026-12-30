@@ -64,32 +64,59 @@
               :key="post.id"
               class="post-card" data-gleam
               :class="toneFor(post.category)"
+              :data-open="expandedPosts[post.id] ? '' : undefined"
               data-aos="fade-up"
               data-aos-duration="650"
               :data-aos-delay="(index % 3) * 90"
-              @click="navigateToPost(post.id)"
+              @click="onCardClick(post)"
             >
-              <span class="card-star" aria-hidden="true">✦</span>
-              <span class="card-cat">{{ post.category }}</span>
-              <span class="card-topline" aria-hidden="true"></span>
+              <!-- 移动端默认折叠成横向长条，点三角标下拉展开为完整卡片 -->
+              <button
+                v-if="isMobile"
+                type="button"
+                class="post-bar"
+                :aria-expanded="!!expandedPosts[post.id]"
+                :aria-controls="`post-detail-${post.id}`"
+                @click.stop="togglePost(post.id)"
+              >
+                <span class="post-bar-star" aria-hidden="true">✦</span>
+                <span class="post-bar-cat">{{ post.category }}</span>
+                <span class="post-bar-title">{{ post.title }}</span>
+                <span class="post-bar-date">{{ formatDate(post.date) }}</span>
+                <span class="post-bar-tri" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M5.4 8.6h13.2a.7.7 0 0 1 .54 1.15l-6.6 7.4a.9.9 0 0 1-1.35 0l-6.6-7.4a.7.7 0 0 1 .54-1.15Z"/></svg>
+                </span>
+              </button>
 
-              <div class="card-body">
-                <div class="card-meta">
-                  <span class="card-date">{{ formatDate(post.date) }}</span>
-                </div>
+              <div
+                :id="`post-detail-${post.id}`"
+                class="card-detail"
+                :inert="isMobile && !expandedPosts[post.id] ? true : undefined"
+              >
+                <div class="card-detail-inner">
+                  <span class="card-star" aria-hidden="true">✦</span>
+                  <span class="card-cat">{{ post.category }}</span>
+                  <span class="card-topline" aria-hidden="true"></span>
 
-                <h2 class="card-title">{{ post.title }}</h2>
-                <p class="card-excerpt">{{ post.excerpt }}</p>
+                  <div class="card-body">
+                    <div class="card-meta">
+                      <span class="card-date">{{ formatDate(post.date) }}</span>
+                    </div>
 
-                <div class="card-tags">
-                  <span v-for="tag in post.tags.slice(0, 3)" :key="tag" class="card-tag">#{{ tag }}</span>
-                </div>
+                    <h2 class="card-title">{{ post.title }}</h2>
+                    <p class="card-excerpt">{{ post.excerpt }}</p>
 
-                <div class="card-footer">
-                  <span class="read-more">
-                    阅读全文
-                    <span class="arrow" aria-hidden="true">→</span>
-                  </span>
+                    <div class="card-tags">
+                      <span v-for="tag in post.tags.slice(0, 3)" :key="tag" class="card-tag">#{{ tag }}</span>
+                    </div>
+
+                    <div class="card-footer">
+                      <span class="read-more">
+                        阅读全文
+                        <span class="arrow" aria-hidden="true">→</span>
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </article>
@@ -108,9 +135,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useBlogPosts } from '../composables/useBlogPosts'
+import { mobileQuery } from '@/composables/useDevice'
+
+const isMobile = mobileQuery.matches
 
 const router = useRouter()
 const { selectedCategory, blogPosts, uniqueCategories, filterByCategory } = useBlogPosts()
@@ -119,6 +149,22 @@ const filteredPosts = computed(() => filterByCategory(selectedCategory.value))
 
 const navigateToPost = (id: number) => {
   router.push({ name: 'BlogPost', params: { id } })
+}
+
+// 移动端折叠卡片：默认只显示横向长条，点三角标下拉展开为完整卡片
+const expandedPosts = ref<Record<number, boolean>>({})
+
+const togglePost = (id: number) => {
+  expandedPosts.value[id] = !expandedPosts.value[id]
+}
+
+// 折叠状态下点整条卡片也是展开；展开后点正文才进入文章
+const onCardClick = (post: { id: number }) => {
+  if (isMobile && !expandedPosts.value[post.id]) {
+    togglePost(post.id)
+    return
+  }
+  navigateToPost(post.id)
 }
 
 /** 2026-01-30 → 2026.01.30 */
@@ -604,6 +650,12 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   margin-bottom: 0.6rem;
 }
 
+/* 移动端折叠卡片的展开容器；桌面端用 display: contents 保持原有排版 */
+.card-detail,
+.card-detail-inner {
+  display: contents;
+}
+
 /* ---------------- 响应式 ---------------- */
 @media (max-width: 768px) {
   .blog {
@@ -656,8 +708,142 @@ const toneFor = (category: string) => CATEGORY_TONES[category] || 'tone-teal'
   }
 
   .cat-btn.active, .cat-btn:hover, .post-card:hover { transform: none; }
-  .post-card { border-radius: 28px; padding: 1.35rem; }
+
+  /* 折叠时只留一条横向长条，展开后恢复原卡片的内边距。
+     展开态用 data-open 而不是改 class：AOS 把 aos-animate 写在 class 上，改 class 会把它冲掉。 */
+  .post-card { border-radius: 28px; padding: 1.1rem 1.35rem; }
+  .post-card[data-open] { padding: 1.35rem; }
   .card-topline { display: none; }
+
+  /* —— 折叠横向长条：折叠时 星标 + 标题 + 三角标，展开时 星标 + 分类 + 日期 + 三角标 —— */
+  .post-bar {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .post-bar-star {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 50%;
+    border: 1px solid var(--lens-edge);
+    background: linear-gradient(145deg, #ffffff26, var(--lens-accent));
+    box-shadow: inset 0 1px 1px #ffffff40;
+    font-size: 0.78rem;
+    line-height: 1;
+    color: var(--cat-color, var(--mobile-accent));
+  }
+
+  .post-bar-cat {
+    display: none;
+    flex: none;
+    align-items: center;
+    padding: 0.32rem 0.62rem;
+    border-radius: 999px;
+    border: 1px solid var(--lens-edge);
+    background: linear-gradient(145deg, #ffffff26, var(--lens-accent));
+    box-shadow: inset 0 1px 1px #ffffff40;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.06em;
+    color: var(--cat-color, var(--mobile-accent));
+    white-space: nowrap;
+  }
+
+  .post-bar-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-display);
+    font-size: 1.05rem;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--text-primary);
+  }
+
+  .post-bar-date {
+    display: none;
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .post-bar-tri {
+    flex: none;
+    margin-left: auto;
+    display: grid;
+    place-items: center;
+    width: 1.4rem;
+    height: 1.4rem;
+    color: var(--mobile-accent);
+    transition: transform 0.34s cubic-bezier(0.22, 1.4, 0.36, 1);
+  }
+
+  .post-bar-tri svg {
+    width: 0.9rem;
+    height: 0.9rem;
+  }
+
+  .post-card[data-open] .post-bar-cat { display: inline-flex; }
+  .post-card[data-open] .post-bar-date { display: inline; }
+  .post-card[data-open] .post-bar-title { display: none; }
+  .post-card[data-open] .post-bar-tri { transform: rotate(180deg); }
+
+  /* 展开区从 0fr 过渡到 1fr，实现“下拉展开” */
+  .card-detail {
+    display: grid;
+    grid-template-rows: 0fr;
+    margin-top: 0;
+    opacity: 0;
+    transition: grid-template-rows 0.42s cubic-bezier(0.4, 0, 0.2, 1), margin-top 0.42s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease;
+  }
+
+  .post-card[data-open] .card-detail {
+    grid-template-rows: 1fr;
+    margin-top: 0.9rem;
+    opacity: 1;
+  }
+
+  .card-detail-inner {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* 星标、分类与日期已由折叠条承载，展开区不再重复 */
+  .card-detail .card-star,
+  .card-detail .card-cat,
+  .card-detail .card-meta {
+    display: none;
+  }
   .card-footer { padding-top: 0; border-top: none; }
   .blog-list { padding: 1rem 0; }
 

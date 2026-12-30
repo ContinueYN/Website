@@ -1,7 +1,7 @@
 import avatar from '@/assets/images/user.webp'
 import light from '@/assets/images/light.png'
 import dark from '@/assets/images/dark.png'
-import chibi from '@/assets/images/yuno-chibi.svg'
+import chibi from '@/assets/images/yuno-chibi.webp'
 import irisUrl from '@/assets/images/yuno-iris.webp'
 import karma from '@/assets/images/承因果.png'
 import destiny from '@/assets/images/受命于天.png'
@@ -26,7 +26,7 @@ async function localUrl(url: string) {
   const blob = await response.blob()
   if (!blob.size || blob.type.startsWith('text/html')) throw new Error('资源内容无效 ' + url)
   // 有些静态服务器把 SVG 和 M4A 统一标为二进制。转成 blob URL 后没有扩展名可供浏览器判断。
-  const type = url === chibi ? 'image/svg+xml' : url === music ? 'audio/mp4' : blob.type
+  const type = url === music ? 'audio/mp4' : blob.type
   const result = URL.createObjectURL(type === blob.type ? blob : blob.slice(0, blob.size, type))
   owned.add(result)
   return result

@@ -23,88 +23,113 @@
               <component
                 :is="cardComponent"
                 class="card-content"
-                :class="{ 'is-menu-open': openMenuId === project.id, 'is-live-glass': isLiveGlass }"
+                :class="{ 'is-menu-open': openMenuId === project.id, 'is-live-glass': isLiveGlass, 'is-open': expandedCards[project.id] }"
                 v-bind="cardProps"
               >
                 <span class="glass-stars" aria-hidden="true"></span>
-                <div class="card-top">
-                  <span class="card-index">{{ String(index + 1).padStart(2, '0') }}</span>
-                  <span class="card-total">/ {{ String(projects.length).padStart(2, '0') }}</span>
-                  <span class="card-top-line" aria-hidden="true"></span>
-                  <span class="card-kicker">PROJECT</span>
-                </div>
-                <header class="card-head">
-                  <h3 class="card-title">{{ project.title }}</h3>
-                  <p class="card-summary">{{ project.summary }}</p>
-                </header>
-                <div class="card-points">
-                  <div class="card-point">
-                    <span class="point-label">所解决的痛点</span>
-                    <p class="point-text">{{ project.problem }}</p>
-                  </div>
-                  <div class="card-point card-point--highlight">
-                    <span class="point-label point-label--highlight">核心亮点</span>
-                    <p class="point-text">{{ project.highlight }}</p>
-                  </div>
-                </div>
-                <div class="card-foot" aria-hidden="true"></div>
-                <div class="project-menu" :class="{ 'is-open': openMenuId === project.id }">
-                  <component
-                    :is="cardComponent"
-                    class="more-panel"
-                    :class="{ 'is-live-glass': isLiveGlass }"
-                    :id="`project-more-${project.id}`"
-                    v-bind="panelProps"
-                  >
-                    <span class="glass-stars" aria-hidden="true"></span>
-                    <div class="drawer-clip">
-                      <div class="drawer-body" :aria-hidden="openMenuId !== project.id">
-                        <div class="drawer-head">
-                          <span class="drawer-label">技术栈</span>
-                          <span class="drawer-count">{{ String(project.technologies.length).padStart(2, '0') }}</span>
-                        </div>
-                        <ul class="tech-grid">
-                          <li v-for="(tech, techIndex) in project.technologies" :key="tech" class="tech-item">
-                            <span class="tech-index">{{ String(techIndex + 1).padStart(2, '0') }}</span>
-                            <span class="tech-name">{{ tech }}</span>
-                          </li>
-                        </ul>
-                        <div class="drawer-divider" aria-hidden="true"></div>
-                        <a
-                          :href="project.githubUrl"
-                          class="drawer-github"
-                          :tabindex="openMenuId === project.id ? 0 : -1"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          <span class="github-mark" aria-hidden="true">
-                            <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.24-.604-.536-1.529.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.648.353 2.572.11 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
-                            </svg>
-                          </span>
-                          <span class="github-meta">
-                            <span class="github-caption">GITHUB</span>
-                            <span class="github-repo">{{ repoPath(project.githubUrl) }}</span>
-                          </span>
-                          <svg class="drawer-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            <path d="M7 17L17 7M9 7h8v8"/>
-                          </svg>
-                        </a>
+
+                <!-- 移动端默认折叠成横向长条，点三角标下拉展开为完整卡片 -->
+                <button
+                  v-if="isMobile"
+                  type="button"
+                  class="card-bar"
+                  :aria-expanded="!!expandedCards[project.id]"
+                  :aria-controls="`project-detail-${project.id}`"
+                  @click="toggleCard(project.id)"
+                >
+                  <span class="card-bar-index">{{ String(index + 1).padStart(2, '0') }}</span>
+                  <span class="card-bar-title">{{ project.title }}</span>
+                  <span class="card-bar-tri" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M5.4 8.6h13.2a.7.7 0 0 1 .54 1.15l-6.6 7.4a.9.9 0 0 1-1.35 0l-6.6-7.4a.7.7 0 0 1 .54-1.15Z"/></svg>
+                  </span>
+                </button>
+
+                <div
+                  :id="`project-detail-${project.id}`"
+                  class="card-detail"
+                  :inert="isMobile && !expandedCards[project.id] ? true : undefined"
+                >
+                  <div class="card-detail-inner">
+                    <div class="card-top">
+                      <span class="card-index">{{ String(index + 1).padStart(2, '0') }}</span>
+                      <span class="card-total">/ {{ String(projects.length).padStart(2, '0') }}</span>
+                      <span class="card-top-line" aria-hidden="true"></span>
+                      <span class="card-kicker">PROJECT</span>
+                    </div>
+                    <header class="card-head">
+                      <h3 class="card-title">{{ project.title }}</h3>
+                      <p class="card-summary">{{ project.summary }}</p>
+                    </header>
+                    <div class="card-points">
+                      <div class="card-point">
+                        <span class="point-label">所解决的痛点</span>
+                        <p class="point-text">{{ project.problem }}</p>
+                      </div>
+                      <div class="card-point card-point--highlight">
+                        <span class="point-label point-label--highlight">核心亮点</span>
+                        <p class="point-text">{{ project.highlight }}</p>
                       </div>
                     </div>
-                    <button
-                      class="more-trigger"
-                      type="button"
-                      :aria-expanded="openMenuId === project.id"
-                      :aria-controls="`project-more-${project.id}`"
-                      @click="toggleMenu(project.id)"
-                    >
-                      <span>More</span>
-                      <svg class="more-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M6 9l6 6 6-6"/>
-                      </svg>
-                    </button>
-                  </component>
+                    <div class="card-foot" aria-hidden="true"></div>
+                    <div class="project-menu" :class="{ 'is-open': openMenuId === project.id }">
+                      <component
+                        :is="cardComponent"
+                        class="more-panel"
+                        :class="{ 'is-live-glass': isLiveGlass }"
+                        :id="`project-more-${project.id}`"
+                        v-bind="panelProps"
+                      >
+                        <span class="glass-stars" aria-hidden="true"></span>
+                        <div class="drawer-clip">
+                          <div class="drawer-body" :aria-hidden="openMenuId !== project.id">
+                            <div class="drawer-head">
+                              <span class="drawer-label">技术栈</span>
+                              <span class="drawer-count">{{ String(project.technologies.length).padStart(2, '0') }}</span>
+                            </div>
+                            <ul class="tech-grid">
+                              <li v-for="(tech, techIndex) in project.technologies" :key="tech" class="tech-item">
+                                <span class="tech-index">{{ String(techIndex + 1).padStart(2, '0') }}</span>
+                                <span class="tech-name">{{ tech }}</span>
+                              </li>
+                            </ul>
+                            <div class="drawer-divider" aria-hidden="true"></div>
+                            <a
+                              :href="project.githubUrl"
+                              class="drawer-github"
+                              :tabindex="openMenuId === project.id ? 0 : -1"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <span class="github-mark" aria-hidden="true">
+                                <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                                  <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.24-.604-.536-1.529.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.648.353 2.572.11 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
+                                </svg>
+                              </span>
+                              <span class="github-meta">
+                                <span class="github-caption">GITHUB</span>
+                                <span class="github-repo">{{ repoPath(project.githubUrl) }}</span>
+                              </span>
+                              <svg class="drawer-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M7 17L17 7M9 7h8v8"/>
+                              </svg>
+                            </a>
+                          </div>
+                        </div>
+                        <button
+                          class="more-trigger"
+                          type="button"
+                          :aria-expanded="openMenuId === project.id"
+                          :aria-controls="`project-more-${project.id}`"
+                          @click="toggleMenu(project.id)"
+                        >
+                          <span>More</span>
+                          <svg class="more-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M6 9l6 6 6-6"/>
+                          </svg>
+                        </button>
+                      </component>
+                    </div>
+                  </div>
                 </div>
 
               </component>
@@ -217,6 +242,15 @@ function closeMenu() {
   if (openMenuId.value === null) return
   openMenuId.value = null
   followGlass?.(horizontalSectionRef.value)
+}
+
+// 移动端折叠卡片：默认只显示横向长条，点三角标下拉展开为完整卡片；收起时一并关掉 More 抽屉
+const expandedCards = ref({})
+
+function toggleCard(id) {
+  const open = !expandedCards.value[id]
+  expandedCards.value[id] = open
+  if (!open && openMenuId.value === id) closeMenu()
 }
 
 function onDocPointerDown(e) {
@@ -1798,6 +1832,12 @@ onBeforeUnmount(() => {
   }
 }
 
+/* 移动端折叠卡片的展开容器；桌面端用 display: contents 保持原有排版 */
+.card-detail,
+.card-detail-inner {
+  display: contents;
+}
+
 /* 响应式设计 */
 @media (max-width: 768px) {
   .project-heading {
@@ -1842,15 +1882,127 @@ onBeforeUnmount(() => {
 
   .card-content, .dark .card-content {
     height: auto;
-    min-height: 400px;
-    padding: 1.4rem var(--card-pad-x) var(--card-pad-b);
+    min-height: 0;
+    padding: 1.15rem var(--card-pad-x);
     border-radius: 24px;
+    transition: padding 0.42s cubic-bezier(0.4, 0, 0.2, 1);
     --card-pad-x: clamp(1rem, 5vw, 1.5rem);
     --card-pad-b: 1.4rem;
     --more-h: 44px;
     background: var(--lens-fill);
     border: 1px solid var(--lens-edge);
     box-shadow: var(--lens-shadow);
+  }
+
+  /* 展开后恢复原卡片的内边距 */
+  .card-content.is-open {
+    padding-top: 1.4rem;
+    padding-bottom: var(--card-pad-b);
+  }
+
+  /* —— 折叠横向长条：序号 + 标题 + 三角标 —— */
+  .card-bar {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .card-bar-index {
+    flex: none;
+    padding: 0.3rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid var(--lens-edge);
+    background: linear-gradient(145deg, #ffffff26, var(--lens-accent));
+    box-shadow: inset 0 1px 1px #ffffff40;
+    font: 700 0.66rem/1 var(--font-mono);
+    letter-spacing: 0.1em;
+    color: var(--mobile-accent);
+  }
+
+  .card-bar-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-display);
+    font-size: 1.35rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: 0.005em;
+    color: var(--text-primary);
+    transition: font-size 0.34s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .card-content.is-open .card-bar-title {
+    font-size: 1.6rem;
+  }
+
+  .card-bar-tri {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 1.4rem;
+    height: 1.4rem;
+    color: var(--mobile-accent);
+    transition: transform 0.34s cubic-bezier(0.22, 1.4, 0.36, 1);
+  }
+
+  .card-bar-tri svg {
+    width: 0.9rem;
+    height: 0.9rem;
+  }
+
+  .card-content.is-open .card-bar-tri {
+    transform: rotate(180deg);
+  }
+
+  /* 展开区从 0fr 过渡到 1fr，实现“下拉展开” */
+  .card-detail {
+    display: grid;
+    grid-template-rows: 0fr;
+    margin-top: 0;
+    opacity: 0;
+    transition: grid-template-rows 0.42s cubic-bezier(0.4, 0, 0.2, 1), margin-top 0.42s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease;
+  }
+
+  .card-content.is-open .card-detail {
+    grid-template-rows: 1fr;
+    margin-top: 1.05rem;
+    opacity: 1;
+  }
+
+  .card-detail-inner {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* 序号与标题已由折叠条承载，展开区不再重复 */
+  .card-detail .card-top,
+  .card-detail .card-title {
+    display: none;
+  }
+
+  /* More 抽屉定位在 .card-content 上，折叠时单独隐藏 */
+  .card-content:not(.is-open) .project-menu {
+    display: none;
   }
 
   .card-title {

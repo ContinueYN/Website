@@ -50,6 +50,7 @@ import { useTheme } from './composables/useTheme'
 import { useScrollLock } from './composables/useScrollLock'
 import { shouldSkipCluster } from './utils/clusterGate'
 import { prepareSite } from './utils/siteLoading'
+import { prepareFooter } from './utils/vrmPreload'
 import { initClickBurst } from './utils/clickBurst'
 
 const { isDark, toggleTheme } = useTheme()
@@ -140,6 +141,25 @@ watch(showIntro, (v) => {
 const isDesktopHome = computed(() => {
   const path = route.matched.length ? route.path : router.resolve(location.hash.slice(1) || '/').path
   return !isMobile.value && path === '/'
+})
+
+// 首屏放行后再安排预热。博客按页脚距离加载；省流模式跳过推测性下载。
+const booted = ref(false)
+watch([booted, isMobile, () => route.meta.section], ([ready, mobile, section], _, onCleanup) => {
+  if (!ready || mobile || !section) return
+  if (section === 'contact') {
+    prepareFooter('high')
+    return
+  }
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+  if (connection?.saveData) return
+  if (typeof requestIdleCallback === 'function') {
+    const id = requestIdleCallback(() => prepareFooter(), { timeout: 1800 })
+    onCleanup(() => cancelIdleCallback(id))
+  } else {
+    const id = window.setTimeout(() => prepareFooter(), 500)
+    onCleanup(() => window.clearTimeout(id))
+  }
 })
 
 // 挂载主页内容（内容淡入；AOS 由 initAOS 单独触发，保证 intro 遮罩未揭时入场动画不被吞掉）
@@ -249,6 +269,7 @@ async function boot() {
     notifyIntroReady()
   }
   window.__siteLoader.finish()
+  booted.value = true
 }
 
 onMounted(() => {

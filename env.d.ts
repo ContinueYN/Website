@@ -1,3 +1,12 @@
+declare module 'virtual:footer-model' {
+  const manifest: import('./src/utils/modelCodec').ModelPack
+  export default manifest
+}
+
+declare module 'three/addons/libs/fflate.module.js' {
+  export function gunzipSync(bytes: Uint8Array): Uint8Array
+}
+
 declare module 'virtual:blog-catalog' {
   type Post = (typeof import('./src/data/blogPosts.json'))[number]
   const catalog: Array<Omit<Post, 'content'> & { load: () => Promise<{ default: string }> }>

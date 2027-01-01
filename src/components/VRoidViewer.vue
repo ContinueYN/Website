@@ -9,14 +9,6 @@
     :aria-expanded="wheelOpen"
     @keydown="onKeydown"
   >
-    <div v-if="loading" class="loading-state">
-      <div class="spinner"></div>
-      <p>加载模型中...</p>
-    </div>
-    <div v-if="error" class="error-state">
-      <p>模型加载失败</p>
-      <p class="error-message">{{ error }}</p>
-    </div>
 
     <transition name="caption">
       <div v-if="caption" class="action-caption" aria-live="polite">{{ caption }}</div>
@@ -83,6 +75,7 @@ import { ArrowDown, Smile, RotateCw, Footprints, Heart, Hand, PawPrint } from 'l
 import { preloadVrmModel } from '../utils/vrmPreload'
 
 const container = ref(null)
+const emit = defineEmits(['ready', 'failed'])
 const props = defineProps({ farewell: Boolean, scan: { type: Number, default: 1 } })
 // 扫描线用屏幕空间坐标，蒙皮、表情和透明发梢都在同一条光带上实体化。
 const scanLine = new THREE.Vector2(1, 1)
@@ -1083,6 +1076,7 @@ function handleModelLoaded(gltf) {
   evaluateFrame(0)
   renderer.render(scene, camera)
   loading.value = false
+  emit('ready')
   setupDebugApi()
   greetOnArrival()
 }
@@ -1118,6 +1112,7 @@ function handleModelError(err) {
   viewObserver?.disconnect()
   loading.value = false
   error.value = '角色模型加载失败，请刷新重试'
+  emit('failed')
   if (import.meta.env.DEV) {
     console.warn('[VRoidViewer] 模型加载失败', err)
   }
@@ -1494,37 +1489,6 @@ function removeDebugApi() {
 .vroid-viewer.is-ready:hover canvas {
   box-shadow: 0 8px 32px rgba(99, 102, 241, 0.10);
 }
-
-.loading-state,
-.error-state {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(8px);
-  border-radius: 16px;
-  text-align: center;
-  padding: 1rem;
-  color: var(--text-primary);
-  z-index: 10;
-}
-.dark .loading-state,
-.dark .error-state { background: rgba(15, 15, 25, 0.9); }
-
-.spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid var(--border-color);
-  border-top-color: var(--primary-color);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-  margin-bottom: 0.75rem;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-.error-message { font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem; }
 
 /* ===== 动作气泡 ===== */
 .action-caption {

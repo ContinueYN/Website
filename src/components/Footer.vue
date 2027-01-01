@@ -16,7 +16,11 @@
           />
           <div v-else class="footer-description-wrapper" ref="viewerZone">
             <canvas ref="portal" class="portal" aria-hidden="true"></canvas>
-            <VRoidViewer v-if="showViewer" :farewell="farewell" :scan="scan" />
+            <img v-if="!viewerReady" class="actor-placeholder" :src="pictures.chibi"
+              alt="叉腰的 Q 版猫耳少女" :style="{ opacity: scan }" />
+            <component v-if="viewer" :is="viewer" :farewell="farewell" :scan="scan"
+              :inert="!viewerReady" @ready="onViewerReady" @failed="onViewerFailed" />
+            <button v-if="viewerFailed" type="button" class="actor-retry" @click="mountViewer">重新加载 3D 角色</button>
           </div>
         </div>
 
@@ -54,18 +58,21 @@
 
 <script setup>
 import { pictures } from '@/utils/siteMedia'
-import { ref, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { ref, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import { Mail, Phone, MapPin } from 'lucide-vue-next'
 import { drawPortal, phase } from '@/utils/farewell'
 import { setMotionStyle } from '@/utils/motionStyle'
 import { mobileQuery } from '@/composables/useDevice'
+import { preloadVrmModel } from '@/utils/vrmPreload'
 
 // 只有桌面端渲染 viewerZone，接近视口时再初始化场景。
 const isMobile = mobileQuery.matches
-const VRoidViewer = defineAsyncComponent(() => import('./VRoidViewer.vue'))
-
 const viewerZone = ref(null)
-const showViewer = ref(false)
+const viewer = shallowRef(null)
+const viewerReady = ref(false)
+const viewerFailed = ref(false)
+let mounting = false
+let disposed = false
 let viewerObserver = null
 
 const root = ref(null)
@@ -77,6 +84,35 @@ const farewell = ref(false)
 let actorRect = null
 let layoutObserver = null
 
+async function mountViewer() {
+  if (isMobile || disposed || mounting || viewer.value) return
+  mounting = true
+  viewerFailed.value = false
+  viewerObserver?.disconnect()
+  try {
+    // 等待包就绪后再占用 WebGL 上下文。与后台预取、快速直达共享同一份数据。
+    const [mod] = await Promise.all([import('./VRoidViewer.vue'), preloadVrmModel()])
+    if (!disposed) viewer.value = mod.default
+  } catch (error) {
+    if (!disposed) {
+      console.warn('页脚角色暂时不可用', error)
+      onViewerFailed()
+    }
+  } finally {
+    mounting = false
+  }
+}
+
+function onViewerFailed() {
+  viewer.value = null
+  viewerReady.value = false
+  viewerFailed.value = true
+}
+
+function onViewerReady() {
+  viewerReady.value = true
+}
+
 // 用实际页脚作终点，不复制模型、链接或联系信息。仅桌面首页驱动此方法。
 function arrive(p, animated) {
   const el = root.value
@@ -86,13 +122,13 @@ function arrive(p, animated) {
   if (el.inert !== inert) el.inert = inert
   el.style.visibility = animated && p === 0 ? 'hidden' : ''
   scan.value = animated ? phase(p, 0.713, 0.914) : 1
+  if (animated && p > 0 && !viewerFailed.value) void mountViewer()
   if (p === 1) farewell.value = true
   else if (p < 0.89) farewell.value = false
   if (!moving) {
     actorRect = null
     return
   }
-  showViewer.value = true
 
   // 只在切换到固定布局或尺寸发生变化后重新取样。扫描带与联系栏都不改变落点。
   const actor = actorRect ??= viewerZone.value.getBoundingClientRect()
@@ -154,8 +190,7 @@ onMounted(() => {
   if (viewerZone.value) {
     viewerObserver = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) {
-        showViewer.value = true
-        viewerObserver.disconnect()
+        void mountViewer()
       }
     }, { rootMargin: root.value.classList.contains('story-footer') ? '200% 0px' : '400px 0px' })
     viewerObserver.observe(viewerZone.value)
@@ -180,6 +215,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   viewerObserver?.disconnect()
   viewerObserver = null
 
@@ -249,11 +285,32 @@ onBeforeUnmount(() => {
 }
 
 .footer-description-wrapper {
+  position: relative;
+  min-width: min(280px, 100%);
+  height: 320px;
   display: flex;
   align-items: center;
   gap: 1.5rem;
   margin-bottom: 1.5rem;
   justify-content: center;
+}
+
+.actor-placeholder {
+  position: absolute;
+  width: 158px;
+  max-height: 85%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.actor-retry {
+  position: absolute;
+  bottom: 0;
+  padding: .4rem .9rem;
+  border-radius: 2rem;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
 }
 
 .portal { display: none; }
@@ -417,7 +474,6 @@ onBeforeUnmount(() => {
     transform: translateX(-50%);
   }
   .is-summoning :deep(.vroid-viewer) { opacity: clamp(0, calc(var(--scan) * 40), 1); }
-  .is-summoning :deep(.loading-state) { visibility: hidden; }
   .is-summoning .footer-description-wrapper::after {
     content: '';
     position: absolute;

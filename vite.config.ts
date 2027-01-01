@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { defineConfig, normalizePath, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
+import { footerModel } from './scripts/modelPack'
 
 // 先让内联开场可绘制，再应用站点样式。样式仍由浏览器并行发现和下载，
 // 保持原来的级联顺序，window.load 也仍会等待它们加载完毕。
@@ -83,6 +84,7 @@ export default defineConfig({
   // （原 '/website_3.0/' 仅适用于 continueyn.github.io/website_3.0 项目页）
   base: '/',
   plugins: [
+    footerModel(),
     blogCatalog(),
     inlineOpening(),
     vue(),

@@ -31,7 +31,7 @@
   --text-main: #17222c;
 
   /* 背景渐变：晨光（自上而下 = 天空 → 湖面） */
-  --bg-primary: linear-gradient(180deg, #b7ddff 0%, #ffeaef 65%, #b4dafa 100%);
+  --bg-primary: linear-gradient(180deg, #e3f4ff 0%, #fff2f8 65%, #e6f5ff 100%);
   --bg-card: rgba(255, 255, 255, 0.68);
 
   --about-card: linear-gradient(160deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.5) 45%, rgba(255, 255, 255, 0.56) 100%);
@@ -92,7 +92,7 @@
   --text-main: #f4f5fc;
 
   /* 夜空：深蓝 → 靛紫 */
-  --bg-primary: linear-gradient(180deg, #0a0f26 0%, #141a3c 60%, #241f52 100%);
+  --bg-primary: linear-gradient(180deg, #02040e 0%, #070c20 60%, #0f1028 100%);
   --bg-card: rgba(18, 23, 52, 0.66);
 
   --about-card: linear-gradient(160deg, rgba(20, 26, 58, 0.62) 0%, rgba(28, 34, 74, 0.5) 50%, rgba(50, 43, 104, 0.56) 100%);
@@ -369,12 +369,12 @@ select:disabled,
 
 /* 拖拽类：Hero 音量胶囊 / 页脚 3D 展示 */
 .swing-capsule,
-.vroid-viewer {
+.character-viewer {
   cursor: var(--cursor-grab) !important;
 }
 
 .swing-volume.is-dragging .swing-capsule,
-.vroid-viewer:active {
+.character-viewer:active {
   cursor: var(--cursor-grabbing) !important;
 }
 

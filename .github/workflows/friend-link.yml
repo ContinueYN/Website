@@ -1,0 +1,107 @@
+name: Add friend link from issue
+
+# 访问者在「添加友链」面板点「使用 GitHub 登录并提交」，会在本仓库创建一个标题为 [友链申请] 的 issue。
+# 本工作流校验 issue 正文、把友链写进 src/data/friendLinks.json、提交推送并重新部署 Pages，然后评论并关闭 issue。
+# 注意：用 GITHUB_TOKEN 推送的提交不会触发 deploy.yml，所以部署步骤写在本工作流里。
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  add-friend-link:
+    if: startsWith(github.event.issue.title, '[友链申请]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate and update friendLinks.json
+        id: update
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs')
+            const file = 'src/data/friendLinks.json'
+            const body = context.payload.issue.body || ''
+            const field = (label) => {
+              const m = body.match(new RegExp('###\\s*' + label + '\\s*\\r?\\n+\\s*([^\\r\\n]+)'))
+              return m ? m[1].trim() : ''
+            }
+            const name = field('网站名称').slice(0, 24)
+            const url = field('网站地址').trim()
+            const links = JSON.parse(fs.readFileSync(file, 'utf8'))
+            let error = ''
+            if (!name) error = '没有读到「网站名称」，请按模板填写。'
+            else if (!/^https?:\\/\\/[^\\s]+$/i.test(url) || url.length > 300) error = '「网站地址」需要以 http:// 或 https:// 开头。'
+            else if (links.some((l) => String(l.url).toLowerCase() === url.toLowerCase())) error = '这个地址已经在友链列表里了。'
+            else if (links.some((l) => l.name === name)) error = '已经有同名友链了，请换一个名称。'
+            if (!error) {
+              links.push({ name, url })
+              fs.writeFileSync(file, JSON.stringify(links, null, 2) + '\\n')
+            }
+            core.setOutput('ok', String(!error))
+            core.setOutput('error', error)
+            console.log(error ? 'invalid: ' + error : 'added: ' + name + ' ' + url)
+
+      - name: Commit friend link
+        if: steps.update.outputs.ok == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/friendLinks.json
+          git commit -m "chore(friend-links): 收录 issue 申请的友链"
+          git push
+
+      - name: Setup Node.js
+        if: steps.update.outputs.ok == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.update.outputs.ok == 'true'
+        run: npm ci
+
+      - name: Build
+        if: steps.update.outputs.ok == 'true'
+        run: npm run build
+
+      - name: Deploy to GitHub Pages
+        if: steps.update.outputs.ok == 'true'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./dist
+
+      - name: Comment and close issue
+        uses: actions/github-script@v7
+        env:
+          OK: ${{ steps.update.outputs.ok }}
+          ERR: ${{ steps.update.outputs.error }}
+        with:
+          script: |
+            const ok = process.env.OK === 'true'
+            const body = ok
+              ? '已自动收录到页脚友链列表，并开始重新部署站点，约 1–2 分钟后线上生效。'
+              : '未能自动收录：' + (process.env.ERR || '格式不正确') + '。修改本 issue 的标题或正文后会自动重试。'
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            })
+            if (ok) {
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                state: 'closed',
+                state_reason: 'completed'
+              })
+            }

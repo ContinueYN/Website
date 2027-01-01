@@ -58,12 +58,13 @@
 
 <script setup>
 import { pictures } from '@/utils/siteMedia'
+import friendLinks from '@/data/friendLinks.json'
 import { ref, shallowRef, onMounted, onBeforeUnmount } from 'vue'
 import { Mail, Phone, MapPin } from 'lucide-vue-next'
 import { drawPortal, phase } from '@/utils/farewell'
 import { setMotionStyle } from '@/utils/motionStyle'
 import { mobileQuery } from '@/composables/useDevice'
-import { preloadVrmModel } from '@/utils/vrmPreload'
+import { preloadCharacterModel } from '@/utils/characterPreload'
 
 // 只有桌面端渲染 viewerZone，接近视口时再初始化场景。
 const isMobile = mobileQuery.matches
@@ -91,7 +92,7 @@ async function mountViewer() {
   viewerObserver?.disconnect()
   try {
     // 等待包就绪后再占用 WebGL 上下文。与后台预取、快速直达共享同一份数据。
-    const [mod] = await Promise.all([import('./VRoidViewer.vue'), preloadVrmModel()])
+    const [mod] = await Promise.all([import('./CharacterViewer.vue'), preloadCharacterModel()])
     if (!disposed) viewer.value = mod.default
   } catch (error) {
     if (!disposed) {
@@ -155,14 +156,8 @@ const friendLinksRef = ref(null)
 const trackRef = ref(null)
 const trackCopies = ref(2)
 
-const links = [
-  { name: 'QQHamburger', url: 'https://qqhamburger.top' },
-  { name: 'PresentBox', url: 'https://mypresentboxes.com' },
-  { name: 'xrk', url: 'https://xrk-hhh.github.io/starlight/' },
-  { name: 'Jizen', url: 'https://jizen-066.github.io/Jizen066/' },
-  { name: 'DMW', url: 'https://chijysmile.github.io/duanmw01/' },
-  { name: 'qikiil', url: 'https://qikiil.github.io/blog/' }
-]
+// 友链数据在 src/data/friendLinks.json，可由页脚的友链管理面板通过 GitHub 登录后增删并提交到仓库
+const links = friendLinks
 
 let linkObserver = null
 const MARQUEE_SPEED = 45 // px/s
@@ -473,7 +468,7 @@ onBeforeUnmount(() => {
     left: 50%;
     transform: translateX(-50%);
   }
-  .is-summoning :deep(.vroid-viewer) { opacity: clamp(0, calc(var(--scan) * 40), 1); }
+  .is-summoning :deep(.character-viewer) { opacity: clamp(0, calc(var(--scan) * 40), 1); }
   .is-summoning .footer-description-wrapper::after {
     content: '';
     position: absolute;
@@ -506,7 +501,7 @@ onBeforeUnmount(() => {
   .story-footer > .container { padding-block: 3.5rem 0.5rem; }
   .story-footer .footer-content, .story-footer .footer-description-wrapper { margin-bottom: 0; }
   .story-footer .footer-description-wrapper,
-  .story-footer :deep(.vroid-viewer) { height: clamp(230px, 100vh - 190px, 320px); }
+  .story-footer :deep(.character-viewer) { height: clamp(230px, 100vh - 190px, 320px); }
   .story-footer .footer-bottom { padding-top: 0.75rem; }
 }
 

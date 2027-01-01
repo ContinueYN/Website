@@ -50,7 +50,7 @@ import { useTheme } from './composables/useTheme'
 import { useScrollLock } from './composables/useScrollLock'
 import { shouldSkipCluster } from './utils/clusterGate'
 import { prepareSite } from './utils/siteLoading'
-import { prepareFooter } from './utils/vrmPreload'
+import { prepareFooter } from './utils/characterPreload'
 import { initClickBurst } from './utils/clickBurst'
 
 const { isDark, toggleTheme } = useTheme()

@@ -10,8 +10,8 @@
       <defs>
         <linearGradient id="dockRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" class="ring-stop-a" />
-          <stop :offset="isDark ? '40%' : '55%'" class="ring-stop-b" />
-          <stop v-if="isDark" offset="69%" class="ring-stop-pink" />
+          <stop :offset="isDark ? '40%' : '46%'" class="ring-stop-b" />
+          <stop :offset="isDark ? '69%' : '74%'" class="ring-stop-pink" />
           <stop offset="100%" class="ring-stop-c" />
         </linearGradient>
       </defs>
@@ -142,10 +142,16 @@ onBeforeUnmount(() => {
   }
 }
 
-.ring-stop-a { stop-color: var(--accent-start); }
-.ring-stop-b { stop-color: var(--accent-mid); }
-.ring-stop-pink { stop-color: var(--accent-pink); }
-.ring-stop-c { stop-color: var(--accent-end); }
+/* 浅色：更浅、更明确的浅蓝 → 浅粉；深色沿用夜空高光色 */
+.ring-stop-a { stop-color: #72c6ff; }
+.ring-stop-b { stop-color: #b9e7ff; }
+.ring-stop-pink { stop-color: #ffc4de; }
+.ring-stop-c { stop-color: #ff9bc4; }
+
+.dark .ring-stop-a { stop-color: var(--accent-start); }
+.dark .ring-stop-b { stop-color: var(--accent-mid); }
+.dark .ring-stop-pink { stop-color: var(--accent-pink); }
+.dark .ring-stop-c { stop-color: var(--accent-end); }
 .ring-fill { filter: drop-shadow(0 1px 1.5px #1f456f73); }
 
 /* 主题切换按钮动画状态 */

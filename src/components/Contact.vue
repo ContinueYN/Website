@@ -1556,10 +1556,16 @@ const submitAction = async () => {
 /* tinted 材质从宿主自身的 CSS 背景取色，所以底色写在这里 */
 .btn-send {
   margin-top: 0;
-  background: var(--accent-start) var(--gradient-primary);
-  color: var(--on-accent);
+  /* 浅色：更浅的浅蓝 → 浅粉渐变，配深蓝字保证对比度 */
+  background: linear-gradient(115deg, #9bd7ff 0%, #c7ecff 36%, #ffc9e0 70%, #ffa6cb 100%);
+  color: #16365f;
   font-family: inherit;
   letter-spacing: 0.06em;
+}
+
+.dark .btn-send {
+  background: var(--accent-start) var(--gradient-primary);
+  color: var(--on-accent);
 }
 
 /* 左侧文案区到箭头分割线为止：库默认文字中心比该区域中心偏左 3px，

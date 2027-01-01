@@ -11,6 +11,10 @@ interface StoryInput {
   cancelLoop: () => void
 }
 
+// 同向滚轮事件间隔超过这个值就算一次新的独立手势（原先 180ms 会把连续滚轮误判成触控板惯性）。
+// 触控板惯性仍由 nativeUntil / nativeScrolling 处理。
+export const WHEEL_GESTURE_GAP = 55
+
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
 const scrollToY = (top: number) => window.scrollTo({ top, behavior: 'instant' })
 const isEditing = (target: EventTarget | null) =>
@@ -113,7 +117,7 @@ export function useStageScroll(input: StoryInput) {
     const now = performance.now()
     // 触控板首个事件可能不到一像素，按同向手势累计，过滤抵达页尾后的惯性尾音。
     // 用事件产生的时间判断手势，避免主线程忙碌时把排队的惯性帧当成新手势。
-    const fresh = e.timeStamp - lastWheel > 180 || dy * wheelDistance < 0
+    const fresh = e.timeStamp - lastWheel > WHEEL_GESTURE_GAP || dy * wheelDistance < 0
     if (fresh) wheelDistance = 0
     wheelDistance += dy
     lastWheel = e.timeStamp

@@ -5,6 +5,7 @@ import { defineConfig, normalizePath, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import { footerModel } from './scripts/modelPack'
+import { seo } from './scripts/seo'
 
 // 先让内联开场可绘制，再应用站点样式。样式仍由浏览器并行发现和下载，
 // 保持原来的级联顺序，window.load 也仍会等待它们加载完毕。
@@ -87,10 +88,10 @@ export default defineConfig({
     footerModel(),
     blogCatalog(),
     inlineOpening(),
+    seo(),
     vue(),
     vueDevTools(),
   ],
-  assetsInclude: ['**/*.vroid', '**/*.vrm'],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))

@@ -328,7 +328,7 @@ const projects = ref([
     problem: '千篇一律的模板难以呈现个人气质与作品细节。',
     highlight: '滚动叙事、粒子星空与可交互 3D 角色共筑沉浸式浏览体验。',
     githubUrl: 'https://github.com/ContinueYN/Website',
-    technologies: ['Vue3', 'TypeScript', 'GSAP', 'Three.js', 'VRM', 'CI/CD']
+    technologies: ['Vue3', 'TypeScript', 'GSAP', 'Three.js', 'GLTF', 'CI/CD']
   },
   {
     id: 5,
@@ -751,7 +751,7 @@ onBeforeUnmount(() => {
   font-size: var(--marquee-font-size);
   font-weight: 750;
   color: transparent;
-  background: linear-gradient(90deg, #377ab9, #6f93cb 22%, #ce6399 50%, #6f93cb 78%, #377ab9) 0 50% / 20% 100% repeat-x;
+  background: linear-gradient(90deg, #5fb1f2, #93c9f6 22%, #f08cbb 50%, #93c9f6 78%, #5fb1f2) 0 50% / 20% 100% repeat-x;
   background-clip: text;
   -webkit-background-clip: text;
   text-transform: uppercase;

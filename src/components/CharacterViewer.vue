@@ -1,7 +1,7 @@
 <template>
   <div
     ref="container"
-    class="vroid-viewer"
+    class="character-viewer"
     :class="{ 'is-ready': !loading && !error, 'wheel-open': wheelOpen, 'has-caption': !!caption }"
     role="button"
     tabindex="0"
@@ -52,18 +52,21 @@
           />
         </svg>
 
+        <!-- 中心：友链管理入口（GitHub 登录后增删友链并提交到仓库） -->
         <button
           type="button"
           class="hub"
-          aria-label="关闭动作转盘"
+          aria-label="添加友链：GitHub 登录后管理友情链接"
           :tabindex="wheelOpen ? 0 : -1"
-          @click.stop="closeWheel"
+          @click.stop="openLinksAdmin"
         >
-          <PawPrint :size="23" :stroke-width="1.75" class="hub-paw" aria-hidden="true" />
-          <span class="hub-label">{{ hoverIndex >= 0 ? ACTIONS[hoverIndex].label : '动作' }}</span>
+          <Link2 :size="21" :stroke-width="1.8" class="hub-paw" aria-hidden="true" />
+          <span class="hub-label">添加友链</span>
         </button>
       </div>
     </div>
+
+    <FriendLinksPanel v-if="linksOpen" @close="linksOpen = false" />
   </div>
 </template>
 
@@ -71,8 +74,9 @@
 import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { ArrowDown, Smile, RotateCw, Footprints, Heart, Hand, PawPrint } from 'lucide-vue-next'
-import { preloadVrmModel } from '../utils/vrmPreload'
+import { ArrowDown, Smile, RotateCw, Footprints, Heart, Hand, Link2 } from 'lucide-vue-next'
+import { preloadCharacterModel } from '../utils/characterPreload'
+import FriendLinksPanel from './FriendLinksPanel.vue'
 
 const container = ref(null)
 const emit = defineEmits(['ready', 'failed'])
@@ -97,6 +101,7 @@ const wheelEl = ref(null)
 const loading = ref(true)
 const error = ref(null)
 const wheelOpen = ref(false)
+const linksOpen = ref(false)
 const hoverIndex = ref(-1)
 const caption = ref('')
 const activeId = ref('')
@@ -740,6 +745,12 @@ function closeWheel() {
   }
 }
 
+// 动作转盘中心的「添加友链」：收起转盘并打开友链管理面板
+function openLinksAdmin() {
+  closeWheel()
+  linksOpen.value = true
+}
+
 function toggleWheel() {
   if (wheelOpen.value) closeWheel()
   else {
@@ -948,7 +959,7 @@ function updateRendererSize() {
 // =====================================================================
 function loadModel() {
   const loader = new GLTFLoader()
-  preloadVrmModel()
+  preloadCharacterModel()
     .then((buffer) => {
       if (disposed) return
       try {
@@ -1114,7 +1125,7 @@ function handleModelError(err) {
   error.value = '角色模型加载失败，请刷新重试'
   emit('failed')
   if (import.meta.env.DEV) {
-    console.warn('[VRoidViewer] 模型加载失败', err)
+    console.warn('[CharacterViewer] 模型加载失败', err)
   }
 }
 
@@ -1418,19 +1429,19 @@ function setupDebugApi() {
       return renderer.domElement.toDataURL('image/png')
     },
   }
-  window.__VRoidViewer = debugApi
+  window.__CharacterViewer = debugApi
 }
 
 function removeDebugApi() {
-  if (debugApi && typeof window !== 'undefined' && window.__VRoidViewer === debugApi) {
-    delete window.__VRoidViewer
+  if (debugApi && typeof window !== 'undefined' && window.__CharacterViewer === debugApi) {
+    delete window.__CharacterViewer
   }
   debugApi = null
 }
 </script>
 
 <style scoped>
-.vroid-viewer {
+.character-viewer {
   /* 玻璃转盘主题变量（浅色日间） */
   --wg-hi: rgba(255, 255, 255, 0.78);
   --wg-a: rgba(255, 255, 255, 0.62);
@@ -1458,15 +1469,15 @@ function removeDebugApi() {
   -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
-.vroid-viewer.is-ready { cursor: grab; }
-.vroid-viewer.is-ready:active { cursor: grabbing; }
-.vroid-viewer.is-ready.wheel-open { cursor: default; }
-.vroid-viewer:focus-visible {
+.character-viewer.is-ready { cursor: grab; }
+.character-viewer.is-ready:active { cursor: grabbing; }
+.character-viewer.is-ready.wheel-open { cursor: default; }
+.character-viewer:focus-visible {
   border-radius: 18px;
   box-shadow: 0 0 0 2px var(--primary-color);
 }
 
-:global(html.dark) .vroid-viewer {
+:global(html.dark) .character-viewer {
   --wg-hi: rgba(255, 255, 255, 0.42);
   --wg-a: rgba(255, 255, 255, 0.34);
   --wg-b: rgba(255, 255, 255, 0.10);
@@ -1481,12 +1492,12 @@ function removeDebugApi() {
   --whalo: rgba(190, 200, 255, 0.30);
 }
 
-.vroid-viewer canvas {
+.character-viewer canvas {
   display: block;
   border-radius: 18px;
   transition: box-shadow 0.3s ease;
 }
-.vroid-viewer.is-ready:hover canvas {
+.character-viewer.is-ready:hover canvas {
   box-shadow: 0 8px 32px rgba(99, 102, 241, 0.10);
 }
 

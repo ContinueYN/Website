@@ -85,7 +85,7 @@ async function load(priority: RequestPriority, entry: Pending) {
 }
 
 /** 后台预取、直达联系页、页脚查看器共用同一个请求。失败后允许重试。 */
-export function preloadVrmModel(priority: RequestPriority = 'high') {
+export function preloadCharacterModel(priority: RequestPriority = 'high') {
   if (pending) {
     if (priority !== 'high' || pending.priority === 'high' || !pending.controller) return pending.promise
     // 后台低优先级下载尚未结束时用户已到页脚：中止后按高优先级重试。
@@ -103,6 +103,6 @@ export function preloadVrmModel(priority: RequestPriority = 'high') {
 export function prepareFooter(priority: RequestPriority = 'low') {
   if (mobileQuery.matches) return
   // 预热失败不影响首屏；真正挂载时再尝试，绝不重复下载在途模型。
-  void preloadVrmModel(priority).catch(() => {})
-  void import('../components/VRoidViewer.vue').catch(() => {})
+  void preloadCharacterModel(priority).catch(() => {})
+  void import('../components/CharacterViewer.vue').catch(() => {})
 }

@@ -24,7 +24,7 @@
 <script setup>
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { smoothstep } from '@/utils/heroShatter'
-import { useStageScroll } from '@/composables/useStageScroll'
+import { useStageScroll, WHEEL_GESTURE_GAP } from '@/composables/useStageScroll'
 import { drawLoop } from '@/utils/storyLoop'
 import { storySand } from '@/utils/storySand'
 import Hero from './Hero.vue'
@@ -137,11 +137,9 @@ let playing = null
 let lastGesture = -Infinity
 let gestureDirection = 0
 let entryFrame = 0
-let entryVisibleAt = -Infinity
 function cancelAdvance() {
   cancelAnimationFrame(entryFrame)
   entryFrame = 0
-  entryVisibleAt = -Infinity
   lastGesture = -Infinity
   if (!playing) return
   playing = null
@@ -154,8 +152,9 @@ function advance(dy, fresh, source, y = window.scrollY) {
   const now = performance.now()
   const dir = Math.sign(dy)
   // 吞掉连滚和触控板的同向惯性，避免完成瞬间冲进下一幕。
-  const settling = entryFrame || (source === 'wheel' && now - entryVisibleAt < 200)
-  if (playing || (dir === gestureDirection && (settling || (!fresh && now - lastGesture < 180)))) {
+  // 滚轮不再按首帧后的静默期拦截：连续滚轮只要间隔超过 WHEEL_GESTURE_GAP 就是新手势。
+  // 仅保留 entryFrame（等待首帧提交的两帧）防止重入。
+  if (playing || (dir === gestureDirection && (entryFrame || (!fresh && now - lastGesture < WHEEL_GESTURE_GAP)))) {
     lastGesture = now
     return true
   }
@@ -180,7 +179,6 @@ function advance(dy, fresh, source, y = window.scrollY) {
     entryFrame = requestAnimationFrame(() => {
       entryFrame = requestAnimationFrame(() => {
         entryFrame = 0
-        entryVisibleAt = performance.now()
       })
     })
     return true

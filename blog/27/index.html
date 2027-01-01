@@ -1,0 +1,1244 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+    <!--
+      内容安全策略（GitHub Pages 无法设置 HTTP 响应头，只能用 meta 标签）：
+      - script-src 限制为自身 + 加载动画内联脚本 + 诗词 SDK 的 CDN
+      - connect-src 限制为自身 + Web3Forms / 今日诗词 API
+      - img-src / connect-src 里的 blob: 是必须的：
+        three.js GLTFLoader 会把页脚 3D 角色模型（assets/3D/loli_web.glb）的内嵌贴图转成 blob: URL 再解码，
+        缺了会报"模型加载失败"
+      - style-src 需要 'unsafe-inline'（Vite 构建产物与 Vue 内联样式绑定）
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.jinrishici.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https://api.web3forms.com https://v2.jinrishici.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+
+    <!-- 短路径兼容：直接访问 /blog 或 /blog/1 时转换为 hash 路由 /#/blog -->
+    <script>
+      (function () {
+        var path = window.location.pathname.replace(/\/+$/, '');
+        if (!window.location.hash && path.indexOf('/blog') === 0) {
+          window.history.replaceState(null, '', '/#' + path + window.location.search);
+        }
+      })();
+    </script>
+
+    <!-- 基础 SEO -->
+    <title>GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈 - 余诺的博客</title>
+    <meta name="description" content="Go 服务编排、统一 Strategy 接口、Python 持久子进程桥接与 React Canvas 对弈界面。">
+    <meta name="keywords" content="Go,React,TypeScript,系统架构,Docker,余诺,技术博客">
+    <meta name="author" content="余诺">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="https://www.continueyn.site/blog/27/">
+    <link rel="alternate" type="application/rss+xml" title="余诺的技术博客" href="/feed.xml">
+    
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="星梦·幻生">
+    <meta property="og:url" content="https://www.continueyn.site/blog/27/">
+    <meta property="og:title" content="GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈 - 余诺的博客">
+    <meta property="og:description" content="Go 服务编排、统一 Strategy 接口、Python 持久子进程桥接与 React Canvas 对弈界面。">
+    <meta property="og:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    <meta property="og:image:alt" content="余诺的个人作品集">
+    <meta property="og:locale" content="zh_CN">
+    
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://www.continueyn.site/blog/27/">
+    <meta name="twitter:title" content="GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈 - 余诺的博客">
+    <meta name="twitter:description" content="Go 服务编排、统一 Strategy 接口、Python 持久子进程桥接与 React Canvas 对弈界面。">
+    <meta name="twitter:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    
+    <!-- 主题颜色 -->
+    <meta name="theme-color" content="#c3e3ff">
+    <meta name="color-scheme" content="light dark">
+    <!-- 首次绘制前确定主题。与页面共用同一个结果，不等 Vue 挂载后再换底色。 -->
+    <script>
+      (() => {
+        let theme
+        try {
+          const saved = localStorage.getItem('theme')
+          theme = saved === 'dark' || saved === 'light' ? saved : JSON.parse(saved)
+        } catch { /* 存储被禁用或格式无效时跟随系统 */ }
+        const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        const html = document.documentElement
+        html.dataset.theme = dark ? 'dark' : 'light'
+        html.classList.toggle('dark', dark)
+        if (dark) document.querySelector('meta[name="theme-color"]').content = '#090e24'
+      })()
+    </script>
+    
+    <!-- Favicon -->
+    <link rel="icon" href="/favicon.ico?v=fc9b86ff" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128">
+    
+    <!-- 注：字体使用系统字体栈（Inter/Georgia），无需加载 Google Fonts -->
+
+    <style>
+      /* 在入口脚本和站点样式到达前就能绘制，所有尺寸独立于站点的 rem 设置。 */
+      #loadback {
+        --pearl: #f5f4ff;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        isolation: isolate;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        color: var(--pearl);
+        background: #06091c;
+        text-align: center;
+        font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        transition: opacity .72s cubic-bezier(.45,0,.35,1);
+        touch-action: none;
+      }
+      #loadback *, #loadback *::before, #loadback *::after { box-sizing: border-box }
+      #loadback .sky, #loadback canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #loadback .sky {
+        background: radial-gradient(ellipse at 50% 40%, #4448814a, transparent 44%),
+          radial-gradient(ellipse at 12% 75%, #162c56aa, transparent 50%),
+          radial-gradient(ellipse at 95% 23%, #41286270, transparent 50%),
+          linear-gradient(156deg,#06091c,#0b102a 53%,#090b20);
+      }
+      #loadback .spark {
+        position: absolute;
+        width: var(--s);
+        height: var(--s);
+        background: #f8f8ff;
+        clip-path: polygon(50% 0,58% 39%,100% 50%,58% 61%,50% 100%,42% 61%,0 50%,42% 39%);
+        animation: yuno-spark var(--period) ease-in-out infinite alternate;
+      }
+      #loadback .comet {
+        position: absolute;
+        top: 9%;
+        right: 12%;
+        width: clamp(94px,14vw,230px);
+        height: 1px;
+        background: linear-gradient(90deg,#fff,#bbdaff88 23%,transparent);
+        box-shadow: -2px 0 9px #9cbcff52;
+        animation: yuno-comet 7.6s 1s ease-in-out infinite both;
+      }
+      #loadback .comet + .comet { top: 27%; right: 75%; animation-delay: 4.5s; width: 110px }
+      #loadback .greeting {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        transform: translateY(-1.5vh);
+      }
+      #loadback .moon {
+        width: min(550px, 95vw, 65vh);
+        height: auto;
+        overflow: visible;
+        animation: yuno-float 5.4s ease-in-out infinite;
+      }
+      #loadback .lucky-star { transform-origin: 319px 89px; animation: yuno-pulse 2.9s ease-in-out infinite }
+      #loadback .pendant { transform-origin: 168px 217px; animation: yuno-swing 4s ease-in-out infinite alternate }
+      #loadback .scarf { transform-origin: 243px 150px; animation: yuno-swing 3.1s ease-in-out infinite alternate }
+      #loadback .tail { transform-origin: 240px 190px; animation: yuno-swing 3.9s ease-in-out infinite alternate-reverse }
+      #loadback .eye { transform-origin: 286px 121px; animation: yuno-blink 6s infinite }
+      #loadback:not(.leaving) ~ #app .hero .fade-in-up { animation-play-state: paused }
+      #loadback .copy {
+        transition: opacity .5s, transform .5s;
+        animation: yuno-arrive .85s ease-out;
+        width: 96%;
+      }
+      #loadback .copy.changing { opacity: 0; transform: translateY(-5px) }
+      #loadback #loadbacktext, #loadback #loadbacktexteng { margin: 0; color: inherit; text-wrap: balance }
+      #loadback #loadbacktext {
+        font: 400 clamp(23px, min(3.3vw,5vh), 42px)/1.45 "STSong","Songti SC","SimSun",serif;
+        text-indent: .13em;
+        letter-spacing: .13em;
+        text-shadow: 0 0 24px #a1bdff72;
+      }
+      #loadback .poem #loadbacktext { font-size: clamp(17px,min(4.9vw,3.6vh),30px); letter-spacing: .055em }
+      #loadback #loadbacktexteng {
+        margin-top: 9px;
+        height: 1.5em;
+        color: #c9cff0;
+        font: italic 400 clamp(15px,2.25vh,20px)/1.5 Georgia,"Times New Roman",serif;
+        letter-spacing: .045em;
+      }
+      #loadback .meter {
+        position: relative;
+        width: clamp(214px,29vw,340px);
+        margin-top: clamp(38px,7.6vh,86px);
+      }
+      #loadback .track {
+        height: 2px;
+        background: #c8d8ff30;
+        border-radius: 2px;
+        position: relative;
+      }
+      #loadback .beam {
+        width: 0;
+        height: 100%;
+        position: relative;
+        border-radius: 2px;
+        background: linear-gradient(90deg,#81d6ff,#b3c0ff 53%,#ffe0f2);
+        box-shadow: 0 0 10px #8ebcff82;
+      }
+      #loadback .beam::before, #loadback .beam::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: 0;
+        transform: translate(50%,-50%);
+        width: 14px;
+        height: 17px;
+        background: #fff;
+        clip-path: polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);
+      }
+      #loadback .beam::before {
+        background: radial-gradient(circle,#fadfff9c,transparent 69%);
+        width: 34px;
+        height: 34px;
+        clip-path: none;
+      }
+      #loadback .readout {
+        margin-top: 15px;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        font-size: 12px;
+        color: #c7cfe7;
+        letter-spacing: .19em;
+      }
+      #loadback #load-value { color: var(--pearl); letter-spacing: .1em; font: 15px/1.4 Georgia,serif; font-variant-numeric: tabular-nums }
+      /* 日间是一幅独立的晨景，文字、进度与插画沿用夜间布局。 */
+      html:not(.dark) #loadback .nocturne, html.dark #loadback .daylight { display: none }
+      html:not(.dark) #loadback {
+        --pearl: #354869;
+        background: #f7f4fc;
+      }
+      html:not(.dark) #loadback .sky {
+        background:
+          radial-gradient(ellipse at 50% 51%, #fffcfae0 0%, #fffafa63 34%, transparent 63%),
+          radial-gradient(ellipse at 3% 40%, #fff3fb9c, transparent 48%),
+          radial-gradient(ellipse at 98% 64%, #ffcbdc9e, transparent 48%),
+          linear-gradient(166deg,#a6d8ff 0%,#cee9ff 33%,#f0f1ff 53%,#ffe1e8 74%,#ffeccb);
+      }
+      html:not(.dark) #loadback .spark { background: #fff }
+      html:not(.dark) #loadback .spark:nth-child(3n) { background: #ffb1b0 }
+      html:not(.dark) #loadback .comet { display: none }
+      html:not(.dark) #loadback #loadbacktext { text-shadow: 0 1px 6px #fff, 0 0 28px #fff }
+      html:not(.dark) #loadback #loadbacktexteng { color: #59688c }
+      html:not(.dark) #loadback .readout { color: #4c5b7b }
+      html:not(.dark) #loadback .track { background: #6979a730 }
+      html:not(.dark) #loadback .beam {
+        height: 3px;
+        background: linear-gradient(90deg,#49b2e6,#9996dc 55%,#f487a8);
+        box-shadow: 0 2px 8px #a498e94a;
+      }
+      html:not(.dark) #loadback .beam::after { background: #e66f97 }
+      html:not(.dark) #loadback .beam::before { background: radial-gradient(circle,#fff 15%,#ffe9ed96 42%,transparent 70%) }
+      #loadback .sun-rays { transform-origin: 228px 124px; animation: yuno-rays 65s linear infinite }
+      #loadback .butterfly { transform-origin: 321px 97px; animation: yuno-hover 4.5s ease-in-out infinite }
+      #loadback .wings { transform-origin: 321px 97px; animation: yuno-wings .92s ease-in-out infinite alternate }
+      #loadback .petal {
+        position: absolute;
+        width: var(--size);
+        height: calc(var(--size)*.61);
+        border-radius: 90% 16% 86% 14%;
+        background: linear-gradient(18deg,#f7a5b8 0%,#ffd6df 51%,#ffeff6 60%,#ffbdcf 100%);
+        box-shadow: inset 0 1px 1px #fff9;
+        transform: rotate(var(--angle));
+        animation: yuno-petal var(--time) var(--delay) ease-in-out infinite alternate;
+      }
+      @keyframes yuno-rays { to { transform: rotate(360deg) } }
+      @keyframes yuno-hover {
+        0%,100% { transform: translate(0,0) rotate(-7deg) }
+        40% { transform: translate(6px,-9px) rotate(12deg) }
+        78% { transform: translate(-3px,2px) rotate(-4deg) }
+      }
+      @keyframes yuno-wings { to { transform: scaleX(.56) } }
+      @keyframes yuno-petal {
+        0% { transform: translate(-2vw,-5vh) rotate(var(--angle)); opacity: .48 }
+        60% { transform: translate(2vw,2vh) rotate(calc(var(--angle) + 62deg)) scaleY(.62); opacity: .9 }
+        100% { transform: translate(-1vw,6vh) rotate(calc(var(--angle) + 104deg)); opacity: .64 }
+      }
+      #loadback.leaving { opacity: 0 }
+      #loadback.leaving .sky, #loadback.leaving .greeting { opacity: 0; transition: opacity .45s ease-in }
+      @keyframes yuno-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+      @keyframes yuno-blink { 0%,39%,43%,100% { transform: scaleY(1) } 41% { transform: scaleY(.09) } }
+      @keyframes yuno-swing { from { transform: rotate(-4deg) } to { transform: rotate(5deg) } }
+      @keyframes yuno-pulse { 0%,100% { transform: scale(.88) } 50% { transform: scale(1.15) } }
+      @keyframes yuno-spark { from { opacity: .16; transform: scale(.6) } to { opacity: .96; transform: scale(1.12) } }
+      @keyframes yuno-comet {
+        0% { opacity: 0; transform: rotate(-28deg) translateX(14vw) }
+        7% { opacity: 1 }
+        18%,100% { opacity: 0; transform: rotate(-28deg) translateX(-28vw) }
+      }
+      @keyframes yuno-arrive { from { opacity: 0; transform: translateY(9px) } }
+      @media (max-width: 520px) {
+        #loadback #loadbacktext { font-size: clamp(22px,6.8vw,30px) }
+        #loadback .poem #loadbacktext { font-size: 5vw }
+        #loadback .meter { width: 62vw }
+        #loadback .moon { width: min(100vw,58vh); margin-bottom: 10px }
+      }
+      @media (max-height: 490px) {
+        #loadback .moon { width: min(64vh,80vw) }
+        #loadback .meter { margin-top: 24px }
+        #loadback #loadbacktexteng { margin-top: 2px; font-size: 14px }
+        #loadback .readout { margin-top: 10px }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loadback, #loadback * { animation: none !important; transition: none !important }
+        #loadback .comet, #loadback .traveler { display: none }
+      }
+    </style>
+  <script type="module" crossorigin src="/assets/index-Cy3qrkBr.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/vendor-Cn4i2QXC.js">
+  <link rel="modulepreload" crossorigin href="/assets/lucide-xJR71AG3.js">
+  <link rel="modulepreload" crossorigin href="/assets/aos-B5LL9sPA.js">
+  
+<meta property="article:published_time" content="2026-12-21">
+<meta property="article:author" content="余诺">
+<meta property="article:section" content="架构">
+<meta property="article:tag" content="Go">
+<meta property="article:tag" content="React">
+<meta property="article:tag" content="TypeScript">
+<meta property="article:tag" content="系统架构">
+<meta property="article:tag" content="Docker">
+<script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.continueyn.site/#website",
+          "url": "https://www.continueyn.site/",
+          "name": "星梦·幻生",
+          "description": "余诺的个人作品集与技术博客",
+          "inLanguage": "zh-CN",
+          "publisher": { "@id": "https://www.continueyn.site/#person" }
+        },
+        {
+          "@type": "Person",
+          "@id": "https://www.continueyn.site/#person",
+          "name": "余诺",
+          "url": "https://www.continueyn.site/",
+          "image": "https://www.continueyn.site/assets/images/user.jpg",
+          "description": "全栈开发者，专注于前端开发、后端开发、编程竞赛",
+          "jobTitle": "全栈开发者",
+          "skills": ["前端开发", "后端开发", "Vue", "React", "TypeScript", "Node.js", "Python"],
+          "knowsAbout": ["Web开发", "全栈开发", "编程竞赛"],
+          "sameAs": [
+            "https://github.com/ContinueYN",
+            "https://blog.csdn.net"
+          ]
+        }
+      ]
+    }
+    </script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","@id":"https://www.continueyn.site/blog/27/#article","headline":"GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈","description":"Go 服务编排、统一 Strategy 接口、Python 持久子进程桥接与 React Canvas 对弈界面。","datePublished":"2026-12-21","dateModified":"2026-12-21","inLanguage":"zh-CN","articleSection":"架构","keywords":"Go,React,TypeScript,系统架构,Docker","url":"https://www.continueyn.site/blog/27/","mainEntityOfPage":{"@type":"WebPage","@id":"https://www.continueyn.site/blog/27/"},"image":"https://www.continueyn.site/assets/images/user.jpg","author":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"publisher":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"isPartOf":{"@type":"Blog","@id":"https://www.continueyn.site/blog/#blog","name":"余诺的技术博客"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://www.continueyn.site/"},{"@type":"ListItem","position":2,"name":"技术博客","item":"https://www.continueyn.site/blog/"},{"@type":"ListItem","position":3,"name":"GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈","item":"https://www.continueyn.site/blog/27/"}]}</script>
+</head>
+<body>
+    <div id="loadback" aria-label="正在加载余诺的作品集">
+      <div class="sky" aria-hidden="true"><canvas></canvas><i class="comet"></i><i class="comet"></i></div>
+      <div class="greeting">
+        <svg class="moon" viewBox="0 0 500 320" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="yn-halo">
+              <stop stop-color="#767fef" stop-opacity=".39"/>
+              <stop offset=".52" stop-color="#738df8" stop-opacity=".21"/>
+              <stop offset="1" stop-color="#4656b2" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="yn-glow">
+              <stop stop-color="#fff"/>
+              <stop offset=".12" stop-color="#fff3be" stop-opacity=".92"/>
+              <stop offset=".38" stop-color="#fcd9a6" stop-opacity=".25"/>
+              <stop offset="1" stop-color="#ffcf91" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-moon" x1="0" y1="0" x2=".75" y2="1">
+              <stop stop-color="#eafaff"/><stop offset=".3" stop-color="#b7deff"/>
+              <stop offset=".66" stop-color="#d5ccff"/><stop offset="1" stop-color="#ffe6ee"/>
+            </linearGradient>
+            <linearGradient id="yn-fur" x2=".85" y2=".65">
+              <stop stop-color="#151933"/><stop offset=".65" stop-color="#222447"/><stop offset="1" stop-color="#454578"/>
+            </linearGradient>
+            <linearGradient id="yn-ribbon">
+              <stop stop-color="#be94e9"/><stop offset=".6" stop-color="#eeacdb"/><stop offset="1" stop-color="#ffe1e8"/>
+            </linearGradient>
+            <linearGradient id="yn-ring">
+              <stop stop-color="#7ec8ff" stop-opacity=".5"/><stop offset=".4" stop-color="#e3efff"/>
+              <stop offset=".85" stop-color="#ecc3ff"/><stop offset="1" stop-color="#eec6ff" stop-opacity=".4"/>
+            </linearGradient>
+            <linearGradient id="yn-dawn" x1=".18" y1="0" x2=".8" y2="1">
+              <stop stop-color="#fff6bf"/><stop offset=".52" stop-color="#ffce8a"/><stop offset="1" stop-color="#ff9caa"/>
+            </linearGradient>
+            <radialGradient id="yn-daylight">
+              <stop stop-color="#fff9da"/><stop offset=".58" stop-color="#fff6d9" stop-opacity=".65"/>
+              <stop offset="1" stop-color="#fff9f1" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-cloud" x2=".22" y2="1">
+              <stop stop-color="#fffdf6"/><stop offset=".5" stop-color="#fffcff"/>
+              <stop offset=".78" stop-color="#daebff"/><stop offset="1" stop-color="#afc9f4"/>
+            </linearGradient>
+            <linearGradient id="yn-blush" x1=".36" y1=".1" x2=".35" y2="1">
+              <stop stop-color="#fff"/><stop offset=".6" stop-color="#ffe1ea"/><stop offset="1" stop-color="#efb4d3"/>
+            </linearGradient>
+            <linearGradient id="yn-wing" x1="0" y1="0" x2=".45" y2="1">
+              <stop stop-color="#ffcaaa"/><stop offset=".7" stop-color="#ff8fa4"/><stop offset="1" stop-color="#c677b3"/>
+            </linearGradient>
+            <path id="yn-ray" d="M228 14V1 M237.3 18l.6-6 M246.75 17.6l1.05-6"/>
+            <g id="yn-quarter">
+              <use href="#yn-ray"/><use href="#yn-ray" transform="rotate(15 228 124)"/>
+              <use href="#yn-ray" transform="rotate(30 228 124)"/><use href="#yn-ray" transform="rotate(45 228 124)"/>
+              <use href="#yn-ray" transform="rotate(60 228 124)"/><use href="#yn-ray" transform="rotate(75 228 124)"/>
+            </g>
+            <path id="yn-flare" d="M0-12 Q1.5-1.4 9 0 Q1.5 1.4 0 12 Q-1.5 1.4-9 0 Q-1.5-1.4 0-12Z"/>
+          </defs>
+          <g class="nocturne">
+            <ellipse cx="250" cy="152" rx="225" ry="190" fill="url(#yn-halo)"/>
+            <g stroke="url(#yn-ring)" stroke-width=".75">
+              <circle cx="248" cy="143" r="129" opacity=".36" stroke-dasharray="1 5"/>
+              <circle cx="248" cy="143" r="121" opacity=".2"/>
+              <path d="M53 213C29 175 420 16 449 88" opacity=".64"/>
+              <ellipse cx="250" cy="150" rx="206" ry="39" transform="rotate(-16 250 150)" opacity=".28"/>
+            </g>
+            <g fill="#deebff">
+              <use href="#yn-flare" transform="translate(106 111) scale(.72)"/>
+              <use href="#yn-flare" transform="translate(367 48) scale(.61)"/>
+              <use href="#yn-flare" transform="translate(414 171) scale(.46)"/>
+              <use href="#yn-flare" transform="translate(300 264) scale(.45)"/>
+              <use href="#yn-flare" transform="translate(278 58) scale(.42)"/>
+              <circle cx="91" cy="139" r="1.6"/><circle cx="378" cy="115" r="1.8"/>
+              <circle cx="399" cy="70" r="2.3"/><circle cx="196" cy="34" r="2"/>
+              <circle cx="355" cy="235" r="2"/><circle cx="85" cy="250" r="1.5"/>
+            </g>
+            <g class="pendant" stroke="#fcd4da" stroke-width=".9">
+              <path d="M168 217 V279"/><circle cx="168" cy="260" r="2.5" fill="#ffd8ee"/>
+              <use href="#yn-flare" transform="translate(168 280) scale(.75)" fill="#ffe7cf"/>
+            </g>
+            <!-- 月牙由三层不同曲率的弧线构成，内缘用猫身遮住。 -->
+            <path d="M244 39A107 107 0 1 0 349 166C300 246 176 197 188 106Q194 65 244 39Z" fill="url(#yn-moon)" stroke="#fffbfa" stroke-width="1.6"/>
+            <path d="M236 42C114 89 156 253 275 246A106 106 0 0 1 236 42Z" fill="#f0fdff" opacity=".59"/>
+            <path d="M223 51C119 116 210 262 320 194C247 238 146 139 223 51Z" fill="#9893e7" opacity=".3"/>
+            <g fill="#fff" opacity=".85">
+              <use href="#yn-flare" transform="translate(170 153) scale(.97)"/>
+              <use href="#yn-flare" transform="translate(192 191) scale(.48)"/>
+              <use href="#yn-flare" transform="translate(281 225) scale(.49)"/>
+              <circle cx="160" cy="119" r="2"/><circle cx="184" cy="170" r="2.2"/><circle cx="252" cy="238" r="1.8"/>
+            </g>
+            <g class="lucky-star">
+              <circle cx="319" cy="89" r="42" fill="url(#yn-glow)"/>
+              <use href="#yn-flare" transform="translate(319 89) scale(2.1)" fill="#fff6d6"/>
+              <use href="#yn-flare" transform="translate(338 72) scale(.54)" fill="#fff1cf"/>
+              <path d="M315 110 Q317 124 331 129" stroke="#ffecb5" stroke-dasharray="1 4"/>
+            </g>
+          </g>
+          <g class="daylight">
+            <ellipse cx="232" cy="130" rx="205" ry="184" fill="url(#yn-daylight)"/>
+            <g class="sun-rays" stroke="#eca36b" stroke-width="1.45" stroke-linecap="round" opacity=".78">
+              <use href="#yn-quarter"/><use href="#yn-quarter" transform="rotate(90 228 124)"/>
+              <use href="#yn-quarter" transform="rotate(180 228 124)"/><use href="#yn-quarter" transform="rotate(270 228 124)"/>
+            </g>
+            <circle cx="228" cy="124" r="101" stroke="#fff" stroke-width="1.6"/>
+            <circle cx="228" cy="124" r="96" fill="url(#yn-dawn)"/>
+            <path d="M158 84Q174 53 208 47" stroke="#fff9de" stroke-width="4.5" stroke-linecap="round" opacity=".82"/>
+            <!-- 两缕侧光和远处的飞鸟 -->
+            <g stroke="#6483ad" stroke-width="2.1" stroke-linecap="round" opacity=".8">
+              <path d="M65 98Q76 97 81 104Q83 95 93 90M100 72Q106 71 111 76Q113 69 119 67"/>
+              <path d="M368 46Q377 47 380 54Q385 48 393 49"/>
+            </g>
+            <g stroke="#fff" stroke-width="1.25" fill="url(#yn-blush)">
+              <path d="M51 143C42 141 44 130 56 131C57 118 76 114 82 126C92 120 102 122 107 129C130 128 144 128 155 133C169 137 181 137 193 138C164 144 87 144 51 143Z"/>
+              <path d="M347 125Q354 116 366 118C371 105 390 103 398 113C412 92 439 105 437 120Q457 117 458 130Q413 135 337 130L304 128Z"/>
+            </g>
+            <path d="M349 137H421M80 150H120M151 96H205M177 89H217" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".82"/>
+            <path d="M86 211C83 197 96 185 114 187C118 163 141 153 158 169C177 153 201 170 200 187C238 178 253 198 274 193C271 170 307 158 323 168C340 131 389 146 393 181Q424 172 431 201Z" fill="url(#yn-blush)" stroke="white" stroke-width="2"/>
+            <!-- 云朵托住猫的脚，尾巴垂在云前面 -->
+            <path d="M85 227C68 224 63 198 91 197C99 178 124 177 132 192C141 183 154 184 162 193C175 163 214 163 224 193Q240 193 245 200Q282 201 298 193C307 172 330 169 344 185C366 161 399 176 399 198C427 186 453 199 444 216C438 229 411 228 396 229Q381 247 358 238C353 262 314 269 297 252C282 273 246 265 239 251C219 262 199 255 192 244C180 258 149 254 147 237Q124 249 110 226Z" fill="url(#yn-cloud)" stroke="#fff" stroke-width="2.6"/>
+            <path d="M115 219Q144 226 158 205Q134 215 115 219M293 241Q338 257 352 220Q321 238 293 241M347 222Q368 240 389 221Q369 230 347 222" fill="#fff" opacity=".72"/>
+            <g fill="#ffb359">
+              <use href="#yn-flare" transform="translate(122 160) scale(.68)"/>
+              <use href="#yn-flare" transform="translate(398 160) scale(.98)"/>
+              <use href="#yn-flare" transform="translate(328 215) scale(.58)"/>
+              <use href="#yn-flare" transform="translate(149 266) scale(.66)"/>
+              <circle cx="363" cy="95" r="2.6"/><circle cx="113" cy="114" r="2"/>
+            </g>
+            <g fill="#fff">
+              <use href="#yn-flare" transform="translate(187 117) scale(.8)"/>
+              <use href="#yn-flare" transform="translate(277 65) scale(.55)"/>
+            </g>
+            <path d="M321 97Q363 59 413 79T456 56" stroke="#de8b94" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1 6"/>
+            <g class="butterfly">
+              <g class="wings" fill="url(#yn-wing)" stroke="#d97794" stroke-width=".9">
+                <path d="M321 98C303 95 302 73 310 74Q321 75 322 94Q335 62 349 74C354 82 340 94 332 95C351 102 334 118 321 98Z"/>
+                <path d="M324 95Q330 84 342 79M318 93L312 82" stroke="#fff7c6" stroke-width="2.4" stroke-linecap="round"/>
+                <circle cx="335" cy="101" r="2" fill="#fff5cc" stroke="none"/>
+              </g>
+              <path d="M316 103L326 90M318 101Q314 97 308 98M318 101L312 93" stroke="#a35777" stroke-width="1.5" stroke-linecap="round"/>
+            </g>
+          </g>
+          <!-- 两个主题共用同一只猫和飘带 -->
+          <g class="scarf" fill="url(#yn-ribbon)">
+            <path d="M245 147C229 130 217 143 202 128C209 146 220 143 235 151C222 150 210 155 197 153Q209 161 222 158L214 164Q236 161 246 151Z"/>
+            <path d="M237 147Q205 136 203 128Q207 139 237 147" fill="#ffe0f6"/>
+          </g>
+          <g class="tail" stroke-linecap="round">
+            <path d="M244 190C208 179 219 220 223 233C237 273 192 279 184 256C180 244 187 238 193 241" stroke="#202040" stroke-width="12"/>
+            <path d="M229 201C220 211 231 226 230 245C229 265 209 278 192 265" stroke="#57589c" stroke-width="2.8"/>
+          </g>
+          <path d="M247 143Q226 155 226 184Q220 193 230 201Q244 211 286 209Q293 202 281 199L278 176L283 181L280 167L284 171L273 141Z" fill="url(#yn-fur)"/>
+          <path d="M277 199Q273 179 274 167M262 205Q275 202 272 198" stroke="#b1b6e6" opacity=".6" stroke-linecap="round"/>
+          <path d="M239 182Q255 167 263 190Q267 202 253 204" stroke="#5a5c8e" stroke-width="1.5"/>
+          <path d="M237 117Q231 103 234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149L271 153Q248 157 232 142L227 137L233 136L228 131L234 131Q231 124 237 117Z" fill="url(#yn-fur)"/>
+          <path d="M236 91L239 111L250 105Z" fill="#b484b2"/><path d="M288 95L280 103L289 108Z" fill="#f3bdd6"/>
+          <path d="M234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149" stroke="#d2d4ff" stroke-width="1.25" stroke-linecap="round"/>
+          <g class="eye"><ellipse cx="286" cy="121" rx="3.3" ry="4.4" fill="#ffe4ad"/><circle cx="287" cy="120" r="1.3" fill="white"/></g>
+          <path d="M296 128L302 129L298 131Z" fill="#ffdce5"/>
+          <path d="M288 133L307 130M288 135L305 136" stroke="#dddcff" stroke-width=".8"/>
+          <path d="M239 145Q255 154 278 145L280 152Q259 163 237 151Z" fill="url(#yn-ribbon)"/>
+          <circle cx="274" cy="156" r="4" fill="#fff2b9"/>
+          <use href="#yn-flare" transform="translate(250 124) scale(.56)" fill="#ffe4bb"/>
+          <g class="nocturne">
+            <path d="M53 207C43 259 448 151 449 88" stroke="url(#yn-ring)" opacity=".9" stroke-width="1"/>
+            <path d="M41 198C19 262 444 169 462 85" stroke="url(#yn-ring)" opacity=".4" stroke-width=".75" stroke-dasharray="2 5"/>
+            <g class="traveler" transform="translate(53 207)">
+              <circle r="17" fill="url(#yn-glow)"/><circle r="3" fill="#fffcf2"/>
+              <animateMotion dur="8s" repeatCount="indefinite" path="M0 0C-10 52 395 -56 396 -119C367 -191 -24 -32 0 0"/>
+            </g>
+            <use href="#yn-flare" transform="translate(378 148) scale(.97)" fill="#fff1e3"/>
+            <use href="#yn-flare" transform="translate(89 222) scale(.78)" fill="#f3ebff"/>
+          </g>
+        </svg>
+        <div class="copy">
+          <p id="loadbacktext">太苦了就先放一放，因为时间会冲淡一切</p>
+          <p id="loadbacktexteng" lang="en">It’s good to see you again.</p>
+        </div>
+        <div class="meter">
+          <div class="track" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="beam"></div></div>
+          <div class="readout"><span id="load-stage" role="status">正在加载</span><span id="load-value" aria-hidden="true">0%</span></div>
+        </div>
+      </div>
+    </div>
+    <div id="app"><article class="seo-article">
+<nav aria-label="面包屑"><a href="/">首页</a> / <a href="/blog/">技术博客</a> / <span>GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈</span></nav>
+<h1>GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈</h1>
+<p><time datetime="2026-12-21">2026-12-21</time> · 架构 · 22 分钟</p>
+<p>五种策略里有两个跑在 Python 里，其中一个要加载 176 MiB 的 PyTorch 模型；而面向用户的只有一个 8080 端口的 Go 二进制和一份 React 静态页面。GomokuMind 的服务端没有用任何 Web 框架，路由是一个手写的 <code>switch</code>，对局存在内存的 <code>RWMutex</code> 字典里，胜负记录落在 <code>records.json</code>，Python 侧则靠「启动时拉起、JSON Lines 一问一答」的持久子进程接入统一的 <code>Strategy</code> 接口。这篇讲这套编排是怎么搭起来的，以及前端如何把四种对局模式做成一个顺手的产品。</p>
+
+<h2>实现效果</h2>
+
+<h3>打开页面看到的界面</h3>
+
+<ul>
+<li><strong>页头</strong>：标题 <code>GomokuMind</code> 加副标题「15×15 五子棋AI对战平台」，右侧是「对局记录 / 返回对局」切换按钮和四主题切换器；标题前的图标随主题更换（<code>/icons/spring.ico</code>、<code>autumn.ico</code>、<code>winter.ico</code>、<code>starry.ico</code>）。</li>
+<li><strong>诗句背景</strong>：棋盘左右各有一列古风诗句（<code>poem-1.svg</code> 到 <code>poem-4.svg</code>，左列 <code>poem-3</code>/<code>poem-4</code>，右列 <code>poem-1</code>/<code>poem-2</code>），由 GSAP 以 36 秒一个周期循环滚动，左列向下、右列向上，列表复制一份首尾相接实现无缝循环。</li>
+<li><strong>创建面板</strong>：四种模式——执黑先手、执白后手、双人对战、AI 对战。人机模式下从下拉框选对手策略（MCTS / Alpha-Beta / Minimax / heuristic / AlphaZero）；AI 对战下分别给黑棋、白棋各选一个策略，并提示「对局有 1.5 秒落子间隔，可暂停观察」。</li>
+<li><strong>对局页</strong>：状态栏实时显示「你的回合 (黑棋)」「白棋 思考中...」「黑棋获胜！」；下方是黑方 / 白方身份与已走步数；按钮区有「新游戏」、托管开关（人机模式下显示为「开启托管 / 取消托管」，AI 对战模式下显示为「开始对弈 / 取消托管」），以及人机模式专属的「AI 代下」：先在下拉框里选一个策略，再点按钮让它在你的回合替你走一手。</li>
+<li><strong>棋盘</strong>：Canvas 自绘 15×15 网格、九个星位、带径向渐变与高光的棋子、最后一手的红点与外环高亮；鼠标悬停时在空位显示半透明的当前方棋子预览；对局中所有非人类回合的点击都会被忽略。</li>
+<li><strong>结束反馈</strong>：终局后弹出结算层，写明胜负、获胜方身份与总手数，可直接点「新游戏」。同时后端把这条对局写入 <code>records.json</code>。</li>
+<li><strong>对局记录页</strong>：五张统计卡（总局数、黑棋胜及其占比、白棋胜及其占比、平局、平均手数）、按 AI 类型聚合的胜率条形图（含胜 / 负 / 总局数），以及最近 20 条对局表格（时间、黑方、白方、结果徽章、手数）。README 记录的 <code>records.json</code> 包含 90 条历史对局，其中既有 AI 互搏也有人类对战。</li>
+</ul>
+
+<h3>服务端对外暴露的接口</h3>
+
+<table>
+<thead><tr><th>方法</th><th>路径</th><th>请求体</th><th>响应</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>GET</td><td><code>/api/health</code></td><td>—</td><td><code>{"status":"ok"}</code></td><td>健康检查</td></tr>
+<tr><td>POST</td><td><code>/api/gomoku</code></td><td><code>{"black_ai?","white_ai?"}</code></td><td><code>{"game":{...}}</code></td><td>创建对局，字段缺省即人类</td></tr>
+<tr><td>GET</td><td><code>/api/gomoku</code></td><td>—</td><td><code>{"games":[...]}</code></td><td>列出内存中所有对局</td></tr>
+<tr><td>GET</td><td><code>/api/gomoku/:id</code></td><td>—</td><td><code>{"game":{...}}</code></td><td>读取最新状态</td></tr>
+<tr><td>PUT</td><td><code>/api/gomoku/:id</code></td><td><code>{"row","col"}</code></td><td><code>{"game":{...}}</code></td><td>人类落子</td></tr>
+<tr><td>POST</td><td><code>/api/gomoku/:id/ai-move</code></td><td><code>{"ai?"}</code></td><td><code>{"move":{...},"game":{...}}</code></td><td>AI 落子，可临时指定策略</td></tr>
+<tr><td>DELETE</td><td><code>/api/gomoku/:id</code></td><td>—</td><td><code>{"message":"已删除"}</code></td><td>从内存移除</td></tr>
+<tr><td>GET</td><td><code>/api/stats</code></td><td>—</td><td><code>StatsResponse</code></td><td>聚合统计 + 最近 20 条记录</td></tr>
+<tr><td>GET</td><td><code>/api/records?limit=N</code></td><td>—</td><td><code>{"records":[...]}</code></td><td>按完成时间倒序，limit 默认 50、上限 200</td></tr>
+</tbody>
+</table>
+
+<p>所有错误都用统一格式 <code>{"error":"..."}</code> 返回，并配上对应状态码：找不到对局是 404「游戏不存在」，请求体解析失败或非法落子是 400，AI 计算出的落子被引擎拒绝是 500。对局对象 <code>Game</code> 的字段固定为 <code>id / board / current_player / status / move_history / black_ai / white_ai / created_at / updated_at</code>，前端类型定义与它一一对应。</p>
+
+<h3>部署形态</h3>
+
+<p>开发时是两条命令：<code>go run ./server</code> 起 8080，<code>cd frontend &amp;&amp; npm run dev</code> 起 3000，Vite 把 <code>/api</code> 代理到 <code>http://127.0.0.1:8080</code>。生产时只要一个容器：<code>docker compose up -d</code>，浏览器访问 8080 即可，Go 进程同时承担 API 和前端静态文件服务。镜像里只有 Go 策略与前端产物，没有 Python/PyTorch，因此 AlphaZero 与 Minimax 在容器中初始化失败后会自动降级为 Heuristic，启动日志里会打印对应警告。</p>
+
+<h2>技术 / 设计 / 架构要点</h2>
+
+<h3>整体分层</h3>
+
+<pre><code class="language-text">React SPA (frontend/src)
+   │  fetch /api/*   （开发态经 Vite 代理 :3000 → :8080，生产态同源）
+   ▼
+Go net/http 单入口 router()  :8080   (server/main.go)
+   ├─ /api/gomoku...   → GameStore(RWMutex) → game-engine.GameEngine
+   ├─ 策略工厂 getStrategy(aiType) → game_engine.Strategy
+   │     ├─ heuristic / mcts / alphabeta   进程内直接调用
+   │     ├─ minimax  → MinimaxStrategy   ⇄ JSON Lines ⇄ python minimax.py --serve
+   │     └─ alphazero → AlphaZeroStrategy ⇄ JSON Lines ⇄ python infer.py &lt;model&gt;
+   ├─ /api/records, /api/stats → RecordStore(RWMutex) → records.json（临时文件 + rename）
+   └─ 其余路径 → frontend/dist 静态文件，未命中回退 index.html</code></pre>
+
+<table>
+<thead><tr><th>层次</th><th>技术</th><th>职责</th></tr></thead>
+<tbody>
+<tr><td>表现层</td><td>React 18 + TypeScript 5 + Vite 5 + GSAP</td><td>对局交互、Canvas 棋盘、主题与诗句、记录页</td></tr>
+<tr><td>API 层</td><td>Go 标准库 <code>net/http</code></td><td>路由分发、CORS、JSON 编解码、静态文件与 SPA 回退</td></tr>
+<tr><td>策略层</td><td>五个 <code>Strategy</code> 实现 + 工厂</td><td>Go 原生三策略；两个 Python 持久子进程桥接</td></tr>
+<tr><td>引擎层</td><td><code>game-engine</code> 包</td><td>15×15 棋盘、落子校验、增量判胜、回合切换</td></tr>
+<tr><td>持久化层</td><td><code>records.json</code>（运行时生成，已加入 .gitignore）</td><td>终局记录追加与统计聚合</td></tr>
+</tbody>
+</table>
+
+<h3>关键设计决策</h3>
+
+<ul>
+<li><strong>一个接口收束五种实现。</strong>策略只暴露 <code>Name()</code> 与 <code>GetMove(board, player)</code>，请求级差异（是否走子进程、要跑多少模拟、模型在哪）全部被包在各自的构造函数里。服务端永远只面向接口编程，锦标赛脚本和 HTTP 处理器调用的是同一套代码。</li>
+<li><strong>对局存内存，战绩落磁盘。</strong><code>GameStore</code> 里存引擎实例和展示快照两张 map，服务重启后未完成的对局丢失，源码注释也写明「适合演示/调试」；而决定排名的胜负记录必须持久化，因此独立成 <code>RecordStore</code>，每次 <code>Add</code> 立即原子写盘。</li>
+<li><strong>Python 桥接用持久子进程 + JSON Lines。</strong>首用即在启动时拉起并常驻，避免每步重新导入 PyTorch；协议极简——一行一个 JSON，请求写 stdin、响应读 stdout，不用任何 RPC 框架。两个包装器各持一把 <code>sync.Mutex</code> 串行化管道访问，任何通信或推理错误统一回退到棋盘中心 <code>(7,7)</code>，保证对局不中断。</li>
+<li><strong>失败必须能降级。</strong>AlphaZero 启动等待就绪的超时是 60 秒，Minimax 是 30 秒；任一初始化失败只打印警告、把对应单例留为 <code>nil</code>，工厂遇到 <code>nil</code> 时返回 Heuristic。这样纯 Go 环境、Docker 镜像、缺模型文件的机器都能把服务跑起来。</li>
+<li><strong>前端不引入状态库。</strong>所有状态集中在 <code>App.tsx</code> 的 10 个 <code>useState</code> 与 1 个 <code>useRef</code>（定时器句柄）里，子组件全部是受控的展示组件；主题用 <code>data-theme</code> 属性 + CSS 变量切换，棋盘这种 Canvas 绘制需要真实色值的部分额外维护了 <code>BOARD_THEMES</code> 映射表。</li>
+<li><strong>镜像多阶段构建、非 root 运行。</strong>前端与后端分别在 node 与 golang 镜像里构建，最终镜像只有 alpine 基础层 + Go 二进制 + <code>frontend/dist</code>；Python 相关文件都以注释形式预留，需要时自行打开。</li>
+</ul>
+
+<p><code>Dockerfile</code> 的三个阶段如下（省略了注释行）：</p>
+
+<pre><code class="language-docker"># ---- Stage 1: 构建前端 ----
+FROM node:20-alpine AS frontend-builder
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# ---- Stage 2: 构建 Go 后端 ----
+FROM golang:1.26-alpine AS backend-builder
+WORKDIR /app
+COPY go.mod ./
+COPY game-engine/ game-engine/
+COPY server/ server/
+COPY strategies/ strategies/
+RUN go build -ldflags="-s -w" -o /server ./server
+
+# ---- Stage 3: 最终运行镜像 ----
+FROM alpine:3.21
+RUN adduser -D -H -h /app appuser
+WORKDIR /app
+COPY --from=backend-builder /server /app/server
+COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
+USER appuser
+EXPOSE 8080
+CMD ["/app/server"]</code></pre>
+
+<blockquote><code>docker-compose.yml</code> 里只定义一个服务：构建上下文为仓库根目录，映射 <code>8080:8080</code>，<code>restart: unless-stopped</code>，并把宿主机的 <code>./records.json</code> 挂到 <code>/app/records.json</code>，让对局记录在容器重建后仍然保留。实践报告 6.3 节里那个 backend + frontend 双服务的 compose 是早期方案，现行仓库已改为单服务。</blockquote>
+
+<h2>原理拆解</h2>
+
+<h3>一次 AI 落子的完整链路</h3>
+
+<ol>
+<li>前端 <code>triggerAIMove(aiOverride?)</code> 调用 <code>gameApi.getAIMove(game.id, aiOverride)</code>，即 <code>POST /api/gomoku/:id/ai-move</code>，请求体只有可选的 <code>{"ai": "..."}</code>。</li>
+<li>Go 的 <code>aiMoveHandler</code> 先在写锁内取出引擎与展示快照，校验对局未结束，再决定用哪个策略：优先读对局创建时记录的 <code>info.BlackAI</code> 或 <code>info.WhiteAI</code>（按 <code>eng.CurrentTurn</code> 选边）；如果为空，就尝试解析请求体里的 <code>ai</code> 字段；仍为空则默认 <code>heuristic</code>。这正是「托管 / AI 代下」能临时覆盖策略的原因——人机对局创建时人类那一侧没传 AI 类型，代下请求里的 <code>ai</code> 就会被采用。</li>
+<li><code>getStrategy(aiType)</code> 返回实现：MCTS 每次新建 <code>NewMCTSStrategy(500)</code>，Alpha-Beta 每次新建 <code>NewAlphaBetaStrategy(4)</code>，AlphaZero 与 Minimax 返回启动时创建的单例，其余落回 Heuristic。</li>
+<li>处理器把 <code>eng.GetBoardState()</code>（<code>[15][15]int</code>，1 黑 2 白 0 空）和 <code>eng.GetCurrentPlayerInt()</code> 交给 <code>strategy.GetMove</code>。Go 策略在进程内算完返回；Python 策略在互斥锁保护下走管道：Go 端把棋盘转成 <code>[][]int</code> 序列化成一行 JSON 写入子进程 stdin，阻塞读回一行响应，反序列化出 <code>row/col</code>。</li>
+<li>处理器调用 <code>eng.MakeMove(row, col)</code>，随后 <code>engineToGame</code> 把引擎状态转成对外 <code>Game</code>：<code>GameOver</code> 决定 <code>status</code>（<code>black_win</code>/<code>white_win</code>/<code>draw</code>），<code>MoveHistory</code> 转成 <code>[]Move</code>，<code>CurrentTurn</code> 转成 1/2。</li>
+<li>释放写锁。若对局刚结束且 <code>recordStore != nil</code>，构造 <code>GameRecord</code> 调用 <code>Add</code> 写盘；最后返回 <code>MoveResponse{Move, Game}</code>，前端 <code>setGame(res.game)</code> 触发棋盘重绘，并在下一次 effect 里决定是否继续让 AI 走。</li>
+</ol>
+
+<h3>并发模型：三把锁各自的边界</h3>
+
+<ul>
+<li><strong><code>store.mu</code>（RWMutex）</strong>保护 <code>games</code>/<code>infos</code> 两张 map。读接口（<code>getGameHandler</code>、<code>listGamesHandler</code>）拿读锁，落子与删除拿写锁。<code>aiMoveHandler</code> 与 <code>makeMoveHandler</code> 的策略计算 / 落子 / 快照刷新都在写锁内完成，写盘放在解锁之后。源码注释很坦诚地写了这个取舍：AI 思考期间整个服务器的所有对局操作都会被阻塞，生产环境应把策略计算移到锁外、只在落子时加锁。对单机演示来说，它换来的是「取棋盘—算棋—落子—写记录」这四步对同一局完全原子，不会出现两步棋同时基于同一个局面计算的竞态。</li>
+<li><strong><code>MinimaxStrategy.mu</code> / <code>AlphaZeroStrategy.mu</code>（Mutex）</strong>保护子进程的 stdin/stdout。管道是严格的「发一行、收一行」请求-响应模型，没有请求 ID，如果两个 HTTP 请求并发写同一个 stdin，响应就会错配，所以整段「序列化 → 写 → 读 → 反序列化」必须串行。代价是两个 AI 对战时，即使黑白两侧用的是同一个 AlphaZero 单例，也只能一步一步排队算。</li>
+<li><strong><code>idMu</code></strong> 只保护自增计数器，<code>nextID</code> 生成 <code>game_&lt;毫秒时间戳&gt;_&lt;序号&gt;</code>，与业务锁分开以免无谓竞争。</li>
+<li><strong><code>RecordStore.mu</code>（RWMutex）</strong>保护 <code>records</code> 切片：<code>Add</code> 持写锁完成「追加 + 落盘」，<code>Records</code> 与 <code>Stats</code> 持读锁做拷贝与聚合。<code>Records</code> 返回的是倒序副本，调用方改不到内部切片。</li>
+</ul>
+
+<h3>Go ↔ Python 的 JSON Lines 协议不变量</h3>
+
+<ol>
+<li><strong>第一行必须是就绪信号。</strong>两个 Python 入口启动完成后第一件事都是 <code>print(json.dumps({"status": "ready"}), flush=True)</code>；Go 端在 <code>NewXxxStrategy</code> 里起一个 goroutine 读第一行，主流程用 <code>select</code> 等它或等超时。就绪行里带 <code>error</code> 或 <code>status != "ready"</code> 都按初始化失败处理并清理子进程。</li>
+<li><strong>stdout 只允许出现协议 JSON。</strong>AlphaZero 的 <code>infer.py</code> 把 <code>logging.basicConfig</code> 的 <code>stream</code> 显式设为 <code>sys.stderr</code>，注释写明「避免污染 stdout 上的 JSON Lines 协议」；Go 端把 <code>cmd.Stderr = os.Stderr</code> 直接接到自己的 stderr 方便看模型加载日志。</li>
+<li><strong>异常不杀进程。</strong>Python 端对非法 JSON、缺少 <code>board</code> 字段、推理异常都只输出一行 <code>{"error": "..."}</code> 并 <code>continue</code>；Go 端读到 <code>error</code> 字段或任意一步失败时记录日志并返回 <code>(7,7)</code> 兜底。</li>
+<li><strong>退出是可协商的。</strong><code>Close</code> 先往 stdin 写 <code>quit\n</code>（Python 事件循环识别 <code>quit</code>/<code>exit</code> 后跳出），再关闭 stdin，最后 <code>Process.Kill()</code> + <code>Wait()</code> 回收，避免僵尸进程。<code>main</code> 里用 <code>defer azStrategy.Close()</code> / <code>defer minimaxStrategy.Close()</code> 挂上。</li>
+<li><strong>棋盘方向的约定。</strong>两边都用 <code>0=空、1=黑、2=白</code>，Go 端把 <code>[15][15]int</code> 的每一行切片成 <code>[][]int</code> 交给 <code>encoding/json</code>；Python 端 <code>infer.py</code> 在进入 MCTS 前再做一次 <code>go_board_to_canonical</code>（当前玩家 → +1、对手 → -1），Minimax 则直接用 1/2 的数组配合 <code>3 - player</code> 求对手颜色。</li>
+</ol>
+
+<h3>对局记录：原子写与统计口径</h3>
+
+<p><code>NewRecordStore</code> 在启动时读取 <code>records.json</code>，文件不存在就从空列表开始，这是首次运行的正常路径；文件存在但 JSON 损坏则返回错误，<code>main</code> 会警告并让 <code>recordStore</code> 保持 <code>nil</code>，此后所有写记录的分支都被 <code>recordStore != nil</code> 挡住，服务照常可用。写入采用「先写 <code>records.json.tmp</code>，再 <code>os.Rename</code> 覆盖」的两步法，同一文件系统内的 rename 是原子的，进程在写入中途被杀也不会留下半截 JSON。<code>Stats</code> 的聚合口径是：按 <code>Winner</code> 字段统计黑胜 / 白胜 / 平局；按 AI 类型分别统计黑白两侧，<code>""</code> 与 <code>"human"</code> 跳过；平局既不算胜也不算负；<code>win_rate = wins / total * 100</code>，前端条形图直接把 <code>win_rate</code> 当百分比宽度用。</p>
+
+<h3>前端状态机：两个判定函数撑起四种模式</h3>
+
+<table>
+<thead><tr><th>状态</th><th>含义</th><th>谁在设置</th></tr></thead>
+<tbody>
+<tr><td><code>game</code></td><td>当前对局完整快照；<code>null</code> 时显示创建面板</td><td><code>createGame</code> / <code>handleMove</code> / <code>triggerAIMove</code></td></tr>
+<tr><td><code>config</code></td><td>前端侧模式与黑白身份（后端不存 mode，只存黑白 AI 字符串）</td><td><code>createGame(cfg)</code></td></tr>
+<tr><td><code>loading</code></td><td>创建对局或人类落子请求进行中</td><td><code>createGame</code> / <code>handleMove</code></td></tr>
+<tr><td><code>aiThinking</code></td><td>AI 请求进行中，显示「思考中」并阻止点击</td><td><code>triggerAIMove</code></td></tr>
+<tr><td><code>autoPlay</code></td><td>托管 / AI 对战启动开关</td><td>托管按钮；创建对局时重置为 false</td></tr>
+<tr><td><code>hintAI</code></td><td>「AI 代下」临时使用的策略，默认 <code>mcts</code></td><td>代下拉框</td></tr>
+<tr><td><code>view</code></td><td><code>game</code> 或 <code>records</code></td><td>页头切换按钮、<code>createGame</code></td></tr>
+<tr><td><code>gameOverDismissed</code></td><td>终局弹窗是否已被手动关闭</td><td>关闭/新游戏按钮；<code>game.status</code> 变为非 playing 时重置</td></tr>
+</tbody>
+</table>
+
+<p>驱动 AI 是否落子的是两层判定。<code>isCurrentPlayerAI()</code> 回答「现在轮到的是不是 AI」：pvp 恒为 false；ai_vs_ai 恒为 true；pve 模式看当前回合对应的 <code>blackKind</code>/<code>whiteKind</code>，若 <code>autoPlay</code> 为真（已托管）则人类一侧也算 AI。<code>canHumanMove()</code> 回答「人类现在能不能点棋盘」：必须对局存在且 <code>status === 'playing'</code>、不在 <code>aiThinking</code> 或 <code>loading</code>，ai_vs_ai 直接 false，pvp 直接 true，托管中 false，否则要求当前回合方身份是 <code>human</code>。两个函数都包在 <code>useCallback</code> 里并把用到的字段列进依赖数组，避免定时器回调里拿到过期闭包。</p>
+
+<p>AI 自动落子的 effect 以 <code>setTimeout</code> 驱动并返回清理函数：AI 对战间隔 1500ms（<code>AI_MOVE_DELAY</code>），人机响应间隔 500ms（<code>AI_RESPONSE_DELAY</code>）。AI 对战不会在创建后自动开打，需要用户点「开始对弈」把 <code>autoPlay</code> 置真，这是为了让两个 AI 的对局可以在旁边观察、随时暂停。这里有一个容易忽略的点：effect 的依赖里只放了 <code>game?.id</code>、<code>config?.mode</code>、<code>autoPlay</code>、<code>isCurrentPlayerAI</code>、<code>triggerAIMove</code>，每次 <code>setGame</code> 换到新状态时 <code>isCurrentPlayerAI</code> 的引用随 <code>game.current_player</code> 变化而更新，从而重新安排下一次定时器；<code>game.status</code> 变成胜负后 <code>isCurrentPlayerAI</code> 虽仍按当前回合返回真，但 effect 开头的 <code>game.status !== 'playing'</code> 会直接 return，循环随之停止。</p>
+
+<h3>Canvas 棋盘：固定坐标系与最近格点吸附</h3>
+
+<p>棋盘常量是 <code>BOARD_SIZE = 15</code>、<code>CELL_SIZE = 36</code>、<code>PADDING = 30</code>，画布边长 <code>CANVAS_SIZE = PADDING * 2 + CELL_SIZE * (BOARD_SIZE - 1) = 564</code> 像素，交点 <code>(r, c)</code> 的像素坐标恒为 <code>(PADDING + c*CELL_SIZE, PADDING + r*CELL_SIZE)</code>。绘制函数 <code>drawBoard</code> 每次全量重绘：线性渐变底、15×15 网格线（<code>globalAlpha = 0.7</code>）、九个星位点、逐颗棋子（先画偏移 2px 的半透明阴影，再画从左上 <code>(x-4, y-4)</code> 起的径向渐变主体，描边，最后叠一个半径 0.25 倍的白色高光）、最后一手的实心点加外环、以及悬停预览。重绘由依赖数组 <code>[board, lastMove, hoverPos, currentPlayer, disabled, boardColors]</code> 触发，悬停位置变化也在其中，所以鼠标移动时整盘会重画一次——对 564×564 的画布和几十颗棋子来说开销可以忽略。</p>
+
+<p>点击映射用 <code>Math.round((x - PADDING) / CELL_SIZE)</code> 做最近格点吸附，坐标落在 <code>[0, 15)</code> 之外返回 <code>null</code>；<code>handleClick</code> 在 <code>disabled</code> 或目标格非空时直接返回。<code>getBoundingClientRect</code> 取的是元素实际显示尺寸，画布没有被 CSS 缩放时像素坐标与逻辑坐标一致。</p>
+
+<h3>主题与诗句层的实现方式</h3>
+
+<p>主题键是 <code>spring / autumn / winter / starry</code>，<code>App</code> 的 effect 把当前键写到 <code>document.documentElement</code> 的 <code>data-theme</code> 属性上，<code>App.css</code> 里各主题的 CSS 变量随之生效，标题、按钮、卡片都在切换瞬间换色。棋盘是 Canvas，读不到 CSS 变量，于是 <code>themes/index.ts</code> 额外导出了 <code>BOARD_THEMES: Record&lt;ThemeKey, BoardThemeColors&gt;</code>，每个主题给出 11 个颜色值（底渐变起止、线、星位、黑白棋子的渐变起止与描边、最后一手标记色），<code>App</code> 用 <code>useMemo</code> 取出后作为 <code>boardColors</code> 传给 <code>Board</code>。诗句层则是两个绝对定位的竖向 <code>poem-zone</code>，内部 <code>poem-track</code> 把两张 SVG 复制一份凑成四张，GSAP 在 <code>gsap.context</code> 里做 <code>yPercent</code> 从 -100 到 100（右列相反）的线性无限循环，位移恰好等于一份内容的高度，因此循环点视觉上无缝；组件卸载时 <code>ctx.revert()</code> 清理动画。</p>
+
+<h2>代码讲解</h2>
+
+<h3>1. 统一策略接口（game-engine/strategy.go）</h3>
+
+<p>整个系统能换策略如换插件，靠的就是这两行方法签名。棋盘用定长数组传值，策略拿不到引擎引用，天然线程安全。</p>
+
+<pre><code class="language-go">package game_engine
+
+// 策略接口 - 所有策略必须实现此接口
+type Strategy interface {
+	// 获取策略名称
+	Name() string
+
+	// 根据当前棋盘状态推荐下一步落子
+	// board: 棋盘状态 (1=黑棋, 2=白棋, 0=空位)
+	// player: 当前玩家 (1=黑棋, 2=白棋)
+	// 返回: 推荐的落子位置
+	GetMove(board [BoardSize][BoardSize]int, player int) Move
+}</code></pre>
+
+<h3>2. 策略工厂与服务启动（server/main.go）</h3>
+
+<p><code>getStrategy</code> 是 AI 类型字符串到实现的分发点。MCTS 与 Alpha-Beta 每次新建实例（无状态，开销极小）；AlphaZero 与 Minimax 是全局单例，为 <code>nil</code> 时降级 Heuristic。<code>main</code> 里先拉起两个 Python 子进程并挂上 <code>defer Close</code>，再加载记录存储、探测前端产物，最后把 <code>router</code> 作为唯一入口交给 <code>http.ListenAndServe</code>。</p>
+
+<pre><code class="language-go">func getStrategy(aiType string) game_engine.Strategy {
+	switch AIType(aiType) {
+	case AIMCTS:
+		return mcts.NewMCTSStrategy(500)
+	case AIAlphaBeta:
+		return alphabeta.NewAlphaBetaStrategy(4)
+	case AIAlphaZero:
+		if azStrategy != nil {
+			return azStrategy
+		}
+		return heuristic.NewHeuristicStrategy() // 初始化失败时降级
+	case AIMinimax:
+		if minimaxStrategy != nil {
+			return minimaxStrategy
+		}
+		return heuristic.NewHeuristicStrategy()
+	default:
+		return heuristic.NewHeuristicStrategy()
+	}
+}
+
+// main 中（节选）：
+modelPath := filepath.Join("strategies", "alphazero", "checkpoint_11.pth.tar")
+azStrategy, err = alphazero.NewAlphaZeroStrategy(modelPath)
+if err != nil {
+	log.Printf("警告: AlphaZero 策略初始化失败: %v", err)
+} else {
+	defer azStrategy.Close()
+}
+minimaxStrategy, err = minimax.NewMinimaxStrategy()
+if err != nil {
+	log.Printf("警告: Minimax 策略初始化失败: %v", err)
+} else {
+	defer minimaxStrategy.Close()
+}
+recordStore, err = NewRecordStore(filepath.Join(".", "records.json"))
+initStatic() // 若 frontend/dist/index.html 存在则启用静态文件服务
+log.Fatal(http.ListenAndServe(":8080", http.HandlerFunc(router)))</code></pre>
+
+<h3>3. AI 落子处理器（server/main.go）</h3>
+
+<p>下面保留了类型选择的全部逻辑，并省略了重复的写记录分支（与人类落子处完全相同）。注意两点：整个「读快照—选策略—算棋—落子—刷新快照」都在 <code>store.mu</code> 写锁内，循环外的 <code>recordStore.Add</code> 在解锁之后；返回体比普通接口多一个 <code>move</code> 字段，前端据此知道 AI 实际下在了哪里。</p>
+
+<pre><code class="language-go">func aiMoveHandler(w http.ResponseWriter, r *http.Request, id string) {
+	store.mu.Lock()
+	eng, ok := store.games[id]
+	info, infoOk := store.infos[id]
+	if !ok || !infoOk {
+		store.mu.Unlock()
+		writeError(w, http.StatusNotFound, "游戏不存在")
+		return
+	}
+	if eng.GameOver {
+		store.mu.Unlock()
+		writeError(w, http.StatusBadRequest, "对局已结束")
+		return
+	}
+
+	// 1) 优先用创建对局时配置的 AI；2) 为空则读请求体的 ai 字段；3) 仍为空默认 heuristic
+	aiType := info.BlackAI
+	if eng.CurrentTurn == game_engine.White {
+		aiType = info.WhiteAI
+	}
+	if aiType == "" {
+		var body MoveRequest
+		if err := json.NewDecoder(r.Body).Decode(&amp;body); err == nil &amp;&amp; body.AI != "" {
+			aiType = body.AI
+		} else {
+			aiType = string(AIHeuristic)
+		}
+	}
+
+	strategy := getStrategy(aiType)
+	boardState := eng.GetBoardState()     // 1=黑 2=白 0=空
+	player := eng.GetCurrentPlayerInt()   // 1=黑 2=白
+	move := strategy.GetMove(boardState, player)
+
+	if err := eng.MakeMove(move.Row, move.Col); err != nil {
+		store.mu.Unlock()
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updated := engineToGame(id, eng, info.BlackAI, info.WhiteAI)
+	updated.CreatedAt = info.CreatedAt
+	updated.UpdatedAt = time.Now().Format(time.RFC3339)
+	info.UpdatedAt = updated.UpdatedAt
+	gameEnded := eng.GameOver
+	store.mu.Unlock()
+
+	// 解锁后：若 gameEnded 且 recordStore != nil → recordStore.Add(GameRecord{...})
+	writeJSON(w, http.StatusOK, MoveResponse{
+		Move: Move{Row: move.Row, Col: move.Col},
+		Game: updated,
+	})
+}</code></pre>
+
+<h3>4. Minimax 的 Go 侧桥接（strategies/minimax/minimax.go）</h3>
+
+<p>构造函数里依次做：定位脚本（先看工作目录，找不到再相对于可执行文件目录）、<code>exec.Command("python", pyScript, "--serve")</code>、建 stdin/stdout 管道、<code>cmd.Start()</code>、起 goroutine 读第一行就绪信号、用 <code>time.After(30*time.Second)</code> 做超时。下面是结构体定义与 <code>GetMove</code> 的核心部分，AlphaZero 的包装器与它结构几乎一致，只是多了模型路径参数、就绪超时改为 60 秒。</p>
+
+<pre><code class="language-go">type MinimaxStrategy struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *bufio.Reader
+	mu     sync.Mutex // 保护 stdin/stdout 的并发访问
+}
+
+// 协议消息：minimaxRequest{Board [][]int, Player int}
+//       →  minimaxResponse{Row, Col int, Status, Error string}
+
+func (s *MinimaxStrategy) GetMove(board [game_engine.BoardSize][game_engine.BoardSize]int, player int) game_engine.Move {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// 定长数组转 2D 切片，JSON 序列化需要 [][]int
+	board2D := make([][]int, game_engine.BoardSize)
+	for i := 0; i &lt; game_engine.BoardSize; i++ {
+		board2D[i] = board[i][:]
+	}
+	req := minimaxRequest{Board: board2D, Player: player}
+	reqJSON, err := json.Marshal(req)
+	if err != nil {
+		log.Printf("[Minimax] 请求序列化失败: %v", err)
+		return game_engine.Move{Row: 7, Col: 7}
+	}
+	if _, err := fmt.Fprintf(s.stdin, "%s\n", reqJSON); err != nil {
+		log.Printf("[Minimax] 写入请求失败: %v", err)
+		return game_engine.Move{Row: 7, Col: 7}
+	}
+	line, err := s.stdout.ReadString('\n')
+	if err != nil {
+		log.Printf("[Minimax] 读取响应失败: %v", err)
+		return game_engine.Move{Row: 7, Col: 7}
+	}
+	var resp minimaxResponse
+	if err := json.Unmarshal([]byte(line), &amp;resp); err != nil {
+		log.Printf("[Minimax] 解析响应失败: %v (原始数据: %s)", err, line)
+		return game_engine.Move{Row: 7, Col: 7}
+	}
+	if resp.Error != "" {
+		log.Printf("[Minimax] 推理错误: %s", resp.Error)
+		return game_engine.Move{Row: 7, Col: 7}
+	}
+	return game_engine.Move{Row: resp.Row, Col: resp.Col}
+}</code></pre>
+
+<p>Python 那一侧（<code>minimax.py</code>）的 <code>_serve</code> 循环与之镜像：先打印 <code>{"status": "ready"}</code>，之后 <code>for line in sys.stdin</code> 逐行解析，把 <code>board</code> 转成 <code>np.array(board_data, dtype=np.int8)</code>，调用 <code>engine._search(board, player)</code>（该引擎以 <code>MinimaxPlayer(depth=4, time_limit=2.0)</code> 构造），再把一维 action 用预计算表还原成 <code>row</code>/<code>col</code> 输出 <code>{"row": r, "col": c, "status": "ok"}</code>。</p>
+
+<h3>5. 记录的追加与原子落盘（server/records.go）</h3>
+
+<p><code>Add</code> 在写锁内把记录追加到切片后立刻调用 <code>save</code>；<code>save</code> 用 <code>json.MarshalIndent</code> 生成带缩进的 JSON，先写同目录的 <code>.tmp</code> 临时文件，再 <code>os.Rename</code> 覆盖正式文件。缩进格式让 <code>records.json</code> 可以直接用编辑器或 <code>git diff</code> 查看。</p>
+
+<pre><code class="language-go">// Add 追加一条记录并即时写入磁盘。
+func (rs *RecordStore) Add(record GameRecord) error {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+
+	rs.records = append(rs.records, record)
+	if err := rs.save(); err != nil {
+		return fmt.Errorf("save records: %w", err)
+	}
+	log.Printf("[RecordStore] 已保存对局 %s: %s vs %s → %s (%d 步)",
+		record.ID, record.BlackAI, record.WhiteAI, record.Winner, record.MoveCount)
+	return nil
+}
+
+// save 将内存中的记录写入 JSON 文件（原子写入：写临时文件 → rename）。
+// 调用方必须持有 mu 写锁。
+func (rs *RecordStore) save() error {
+	data, err := json.MarshalIndent(rs.records, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal records: %w", err)
+	}
+	tmpPath := rs.filePath + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
+		return fmt.Errorf("write temp file: %w", err)
+	}
+	if err := os.Rename(tmpPath, rs.filePath); err != nil {
+		return fmt.Errorf("rename temp file: %w", err)
+	}
+	return nil
+}</code></pre>
+
+<h3>6. 前端 API 封装（frontend/src/services/api.ts）</h3>
+
+<p><code>request&lt;T&gt;</code> 统一拼接 <code>API_BASE</code>（优先 <code>VITE_API_URL</code>，否则 <code>/api</code>），先解构出调用方的自定义 headers 再展开，避免覆盖 <code>Content-Type</code>；非 2xx 响应会尝试读取后端返回的 <code>error</code> 字段，读不到就退化为 <code>HTTP &lt;status&gt;</code>，统一以 <code>Error</code> 抛出，由 <code>App</code> 的 <code>error</code> 状态渲染成固定在页面底部居中的可关闭提示条。</p>
+
+<pre><code class="language-ts">const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+async function request&lt;T&gt;(url: string, options?: RequestInit): Promise&lt;T&gt; {
+  const { headers: customHeaders, ...restOptions } = options || {};
+  const response = await fetch(`${API_BASE}${url}`, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...customHeaders,
+    },
+    ...restOptions,
+  });
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() =&gt; ({ error: 'Request failed' }));
+    throw new Error(errorBody.error || `HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+export const gameApi = {
+  createGame: (req: CreateGameRequest) =&gt;
+    request&lt;GameResponse&gt;('/gomoku', { method: 'POST', body: JSON.stringify(req) }),
+  makeMove: (id: string, req: MoveRequest) =&gt;
+    request&lt;GameResponse&gt;(`/gomoku/${id}`, { method: 'PUT', body: JSON.stringify(req) }),
+  getAIMove: (id: string, ai?: AIType) =&gt;
+    request&lt;MoveResponse&gt;(`/gomoku/${id}/ai-move`, {
+      method: 'POST',
+      body: ai ? JSON.stringify({ ai }) : undefined,
+    }),
+  getStats: () =&gt; request&lt;StatsResponse&gt;('/stats'),
+  // 其余：getGame / listGames / deleteGame / healthCheck / getRecords
+};</code></pre>
+
+<h3>7. 前端回合判定与 AI 自动循环（frontend/src/App.tsx）</h3>
+
+<p><code>isCurrentPlayerAI</code> 与 <code>canHumanMove</code> 是所有交互的门闸，棋盘是否可点、状态栏显示「你的回合」还是「思考中」、effect 是否安排下一次 AI 请求，全部由这两个函数推导。下面的自动循环 effect 把定时器句柄存在 <code>timerRef</code> 里并在清理函数中 <code>clearTimeout</code>，保证状态变化或组件卸载后不会有延迟回调落到旧对局上。</p>
+
+<pre><code class="language-ts">const AI_MOVE_DELAY = 1500;    // AI vs AI 模式下的落子间隔 (ms)
+const AI_RESPONSE_DELAY = 500; // PvE 模式下 AI 响应间隔 (ms)
+
+const isCurrentPlayerAI = useCallback((): boolean =&gt; {
+  if (!game || !config) return false;
+  const isBlack = game.current_player === 1;
+  const kind = isBlack ? config.blackKind : config.whiteKind;
+  if (config.mode === 'pvp') return false;
+  if (config.mode === 'ai_vs_ai') return true;
+  if (config.mode === 'pve_black' || config.mode === 'pve_white') {
+    return autoPlay || kind !== 'human';
+  }
+  return false;
+}, [game?.current_player, game?.status, config?.mode, config?.blackKind, config?.whiteKind, autoPlay]);
+
+// AI 自动落子循环
+useEffect(() =&gt; {
+  if (!game || game.status !== 'playing' || !config) return;
+  if (!isCurrentPlayerAI()) return;
+  if (config.mode === 'ai_vs_ai' &amp;&amp; !autoPlay) return; // 需手动「开始对弈」
+
+  const delay = config.mode === 'ai_vs_ai' ? AI_MOVE_DELAY : AI_RESPONSE_DELAY;
+  timerRef.current = setTimeout(() =&gt; { triggerAIMove(); }, delay);
+  return () =&gt; { if (timerRef.current) clearTimeout(timerRef.current); };
+}, [game?.id, config?.mode, autoPlay, isCurrentPlayerAI, triggerAIMove]);</code></pre>
+
+<p>与之配套的 <code>triggerAIMove(aiOverride?)</code> 在请求前把 <code>aiThinking</code> 置真、结束后在 <code>finally</code> 里复位，并把 <code>res.game</code> 写回状态；「AI 代下」按钮走的是同一个函数，只是传入下拉框里的 <code>hintAI</code>，对应后端 <code>ai-move</code> 处理器读取请求体 <code>ai</code> 字段的分支。</p>
+
+<h3>8. Canvas 棋盘的重绘与坐标映射（frontend/src/components/Board.tsx）</h3>
+
+<p>下面节选了最后一手标记的绘制、像素到行列的换算以及点击处理。坐标换算用 <code>Math.round</code> 把点击吸附到最近的交叉点，即使点在两格之间偏一点也能落到正确位置；<code>onMove</code> 只负责把行列抛给父组件，所有请求与状态更新都在 <code>App</code> 的 <code>handleMove</code> 里完成，组件本身无任何网络逻辑。</p>
+
+<pre><code class="language-ts">const BOARD_SIZE = 15;   // 15×15 标准五子棋盘
+const CELL_SIZE = 36;    // 单元格像素大小
+const PADDING = 30;      // 棋盘四周留白
+const CANVAS_SIZE = PADDING * 2 + CELL_SIZE * (BOARD_SIZE - 1); // 564
+
+// ---- drawBoard 中：最后一手标记 ----
+if (lastMove) {
+  const x = PADDING + lastMove.col * CELL_SIZE;
+  const y = PADDING + lastMove.row * CELL_SIZE;
+  ctx.beginPath();
+  ctx.arc(x, y, 5, 0, Math.PI * 2);
+  ctx.fillStyle = boardColors.lastMove;
+  ctx.fill();
+  ctx.beginPath();                      // 外光环
+  ctx.arc(x, y, 8, 0, Math.PI * 2);
+  ctx.strokeStyle = boardColors.lastMove;
+  ctx.lineWidth = 1.5;
+  ctx.globalAlpha = 0.5;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+// ---- 鼠标坐标 → 棋盘行列（最近格点吸附）----
+const getGridPos = (e: React.MouseEvent&lt;HTMLCanvasElement&gt;): [number, number] | null =&gt; {
+  const canvas = canvasRef.current;
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const col = Math.round((x - PADDING) / CELL_SIZE);
+  const row = Math.round((y - PADDING) / CELL_SIZE);
+  if (row &gt;= 0 &amp;&amp; row &lt; BOARD_SIZE &amp;&amp; col &gt;= 0 &amp;&amp; col &lt; BOARD_SIZE) {
+    return [row, col];
+  }
+  return null;
+};
+
+const handleClick = (e: React.MouseEvent&lt;HTMLCanvasElement&gt;) =&gt; {
+  if (disabled) return;                          // 非人类回合 / AI 思考中 / 已结束
+  const pos = getGridPos(e);
+  if (pos &amp;&amp; board[pos[0]][pos[1]] === 0) {      // 只允许落在空位
+    onMove(pos[0], pos[1]);
+  }
+};</code></pre>
+
+<p>回过头看，GomokuMind 的服务端并不复杂：一个手写路由、两张内存 map、一个 JSON 文件、两个常驻 Python 进程，<code>server</code> 包两个文件加起来 850 余行 Go。真正让它成为「一个可用的产品」的，是几处咬牙做对的边界——策略接口把三种语言写的五种算法抹平成同一签名，子进程桥接把秒级冷启动摊到整个服务生命周期，降级逻辑让缺 PyTorch 的机器照样能玩，前端把托管、代下、AI 对战这些模式收敛到两个判定函数和一条定时器链上。它离生产级还有明显距离（AI 计算占着全局写锁、无请求取消、无鉴权、对局只在内存），但作为一个把算法、服务、界面串起来的课程项目，这些取舍我认为是划算的。</p>
+<p><span>Go</span> <span>React</span> <span>TypeScript</span> <span>系统架构</span> <span>Docker</span></p>
+</article></div>
+    <script>
+      (() => {
+        const root = document.getElementById('loadback')
+        const app = document.getElementById('app')
+        const track = root.querySelector('.track')
+        const beam = root.querySelector('.beam')
+        const value = root.querySelector('#load-value')
+        const stage = root.querySelector('#load-stage')
+        const copy = root.querySelector('.copy')
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+        const started = performance.now()
+        const poems = [
+          '林深见鹿，海蓝见鲸',
+          '妄念浮响，昨梦今语',
+          '闲身翻为蜗争笑，世味聊从蝶梦看',
+          '冷影共玄眠雨夜，暖辉同皓醒黎曦',
+          '祸兮福之所倚，福兮祸之所伏',
+          '命不在我，时也命也'
+        ]
+        let target = 0, shown = 0, raf = 0, last = started, failed = false
+        let poem = 0, rotateTimer = 0, changeTimer = 0
+        app.inert = true
+        function rotate() {
+          copy.classList.add('changing')
+          changeTimer = setTimeout(() => {
+            copy.classList.add('poem')
+            root.querySelector('#loadbacktext').textContent = poems[poem++ % poems.length]
+            root.querySelector('#loadbacktexteng').textContent = ''
+            copy.classList.remove('changing')
+            rotateTimer = setTimeout(rotate, 4400)
+          }, reduce ? 0 : 500)
+        }
+        if (!reduce) rotateTimer = setTimeout(rotate, 3800)
+        function stopPoems() {
+          clearTimeout(rotateTimer)
+          clearTimeout(changeTimer)
+          copy.classList.remove('changing')
+        }
+        function report(label) {
+          if (stage.textContent !== label) stage.textContent = label
+        }
+        function paint(now) {
+          raf = 0
+          const dt = Math.max(0, now-last)
+          last = now
+          // 只插值到已完成的任务，网络中断时进度自然停住。
+          shown = reduce ? target : shown + (target-shown)*(1-Math.exp(-dt/135))
+          if (target-shown < .45) shown = target
+          const n = Math.floor(shown)
+          beam.style.width = shown + '%'
+          track.setAttribute('aria-valuenow', String(n))
+          value.textContent = n + '%'
+          if (shown < target) raf = requestAnimationFrame(paint)
+          else if (shown === 100) {
+            report('准备就绪')
+            setTimeout(leave, reduce ? 0 : Math.max(230, started+1570-now))
+          }
+        }
+        function progress(percent, label) {
+          if (failed || window.__loadingComplete) return
+          target = Math.max(target, Math.min(99,percent))
+          report(label)
+          if (!raf && target > shown) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function finish() {
+          if (failed || window.__loadingComplete) return
+          window.__loadingComplete = true
+          stopPoems()
+          window.dispatchEvent(new Event('loading-complete'))
+          target = 100
+          if (!raf) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function leave() {
+          if (window.__revealDone) return
+          window.__revealDone = true
+          root.classList.add('leaving')
+          window.removeEventListener('resize',resize)
+          clearTimeout(resizeId)
+          const remove = () => {
+            app.inert = false
+            root.remove()
+            window.removeEventListener('error', resourceError, true)
+            delete window.__siteLoader
+          }
+          if (reduce) remove()
+          else setTimeout(remove,740)
+        }
+        function error(label) {
+          if (failed || window.__loadingComplete) return
+          failed = true
+          cancelAnimationFrame(raf)
+          stopPoems()
+          report(label + '未能完成')
+        }
+        function resourceError(event) {
+          const el = event.target
+          if (el instanceof HTMLScriptElement && el.type === 'module') error('加载页面')
+          if (el instanceof HTMLLinkElement && el.rel === 'stylesheet') error('加载样式')
+        }
+        window.addEventListener('error', resourceError, true)
+        window.__siteLoader = { progress, finish, error }
+
+        // 静态星尘只在尺寸变化时采样。移动的光点和流星由独立小元素合成。
+        const sky = root.querySelector('.sky')
+        const canvas = sky.querySelector('canvas')
+        const ctx = canvas.getContext('2d')
+        let resizeId = 0
+        // 白天的云海沿屏幕边缘分层。只在首次绘制和调整窗口时生成。
+        function clouds(w, h, rand) {
+          const span = Math.min(w, h)
+          function bank(x, y, size, side, shades, opacity) {
+            ctx.save()
+            ctx.translate(x, y)
+            ctx.scale(side*size, size)
+            ctx.globalAlpha = opacity
+            const g = ctx.createLinearGradient(0, -130, 0, 120)
+            shades.forEach((color, i) => g.addColorStop(i/(shades.length-1), color))
+            ctx.fillStyle = g
+            ctx.fill(new Path2D('M-60 -101 Q-19 -153 26 -118 C76 -141 122 -93 115 -64 Q141 -74 159 -53 C172 -77 227 -61 224 -19 Q255 -40 276 -17 Q315 -43 333 3 Q366 -6 372 19 Q432 25 505 29 C380 43 256 33 225 43 Q315 45 386 62 C468 65 497 107 560 125 L-60 150Z'))
+            ctx.restore()
+          }
+          const cool = ['#fffefe','#fffaffbd','#d5deff57','#ebebff00']
+          const warm = ['#fff9ee','#fff8fcee','#ffc4d265','#ffe2ee00']
+          const size = Math.min(1.7,Math.max(.6, w/1050))
+          bank(0, h*.30,size*.76,1,cool,.76)
+          bank(w, h*.20,size*.61,-1,cool,.72)
+          bank(w, h*.66,size,-1,cool,.9)
+          bank(0, h*.75,size*1.17,1,warm,.85)
+          bank(w, h*.91,size*1.42,-1,warm,.98)
+          bank(0, h*1.04,size*1.5,1,cool,.91)
+          for (let i=0; i<Math.min(1000,w*h/1400); i++) {
+            const x=rand()*w, y=rand()*h, r=.35+rand()**6*span*.004
+            ctx.globalAlpha = .3+.64*rand()
+            ctx.fillStyle = i%8 ? '#fff' : '#ffc98b'
+            ctx.beginPath()
+            ctx.arc(x,y,r,0,2*Math.PI)
+            ctx.fill()
+          }
+        }
+        function field() {
+          if (!ctx) return
+          const w = sky.clientWidth, h = sky.clientHeight
+          const dpr = Math.min(2, window.devicePixelRatio || 1)
+          canvas.width = Math.round(w*dpr)
+          canvas.height = Math.round(h*dpr)
+          ctx.setTransform(dpr,0,0,dpr,0,0)
+          let seed = 8128
+          const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+          if (!document.documentElement.classList.contains('dark')) return clouds(w,h,rand)
+          const scatter = () => (rand()+rand()+rand()+rand()-2)*.5
+          const span = Math.min(w,h)
+          const band = t => h*(.84 - .69*t + .05*Math.sin(9*t))
+          ctx.globalCompositeOperation = 'lighter'
+          for (let i=0; i<170; i++) {
+            const t = rand()*1.2-.1
+            const x = t*w, y = band(t)+scatter()*span*.43, r = (rand()*.15+.02)*span
+            const g = ctx.createRadialGradient(x,y,0,x,y,r)
+            const color = t < .48 ? '87,165,255' : rand()<.5 ? '140,126,247' : '235,116,194'
+            g.addColorStop(0,'rgba('+color+','+(.075*Math.abs(t-.5)*2)+')')
+            g.addColorStop(1,'rgba('+color+',0)')
+            ctx.fillStyle = g
+            ctx.fillRect(x-r,y-r,2*r,2*r)
+          }
+          const count = Math.min(5200, w*h/320+500)
+          for (let i=0; i<count; i++) {
+            const t = rand(), x = w*t, y = i % 3 ? band(t)+scatter()*span*.4 : h*rand()
+            const r = .36+rand()**5*1.36
+            ctx.globalAlpha = (rand()*.7+.16) * Math.min(1,.32 + Math.abs(t-.5)*1.6)
+            ctx.fillStyle = i%7 ? '#cadaff' : '#ffcbde'
+            ctx.fillRect(x,y,r,r)
+            if (i%60===1) {
+              const g = ctx.createRadialGradient(x,y,0,x,y,9)
+              g.addColorStop(0,'#a2caff8a')
+              g.addColorStop(1,'#7389ff00')
+              ctx.fillStyle = g
+              ctx.fillRect(x-9,y-9,18,18)
+            }
+          }
+        }
+        function resize() {
+          clearTimeout(resizeId)
+          resizeId = setTimeout(field,120)
+        }
+        if (!document.documentElement.classList.contains('dark')) {
+          const petals = [[6,34,20],[21,22,15],[15,69,26],[36,84,16],[71,18,19],[81,41,14],[92,31,26],[88,76,23],[65,88,13]]
+          petals.forEach(([x,y,s],i) => {
+            const el = document.createElement('i')
+            el.className = 'petal'
+            el.style.cssText = 'left:'+x+'%;top:'+y+'%;--size:'+s+'px;--angle:'+(i*53)+'deg;--time:'+(5+i%4)+'s;--delay:-'+(i*1.7)+'s'
+            sky.appendChild(el)
+          })
+        }
+        field()
+        window.addEventListener('resize',resize)
+        ;[[9,63],[15,34],[28,53],[32,19],[24,78],[42,85],[63,12],[68,52],[76,34],[87,24],[94,43],[80,77],[9,18],[64,83],[5,83],[88,63]].forEach(([x,y],i)=>{
+          const el = document.createElement('i')
+          el.className = 'spark'
+          el.style.cssText = 'left:'+x+'%;top:'+y+'%;--s:'+(6+i*7%10)+'px;--period:'+(1.6+i%5*.44)+'s;animation-delay:-'+(i*.41)+'s'
+          sky.appendChild(el)
+        })
+      })()
+    </script>
+    
+    <!-- 结构化数据 -->
+    <link rel="stylesheet" crossorigin href="/assets/index-YqTBYW55.css">
+</body>
+</html>

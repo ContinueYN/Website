@@ -1,0 +1,1173 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+    <!--
+      内容安全策略（GitHub Pages 无法设置 HTTP 响应头，只能用 meta 标签）：
+      - script-src 限制为自身 + 加载动画内联脚本 + 诗词 SDK 的 CDN
+      - connect-src 限制为自身 + Web3Forms / 今日诗词 API
+      - img-src / connect-src 里的 blob: 是必须的：
+        three.js GLTFLoader 会把页脚 3D 角色模型（assets/3D/loli_web.glb）的内嵌贴图转成 blob: URL 再解码，
+        缺了会报"模型加载失败"
+      - style-src 需要 'unsafe-inline'（Vite 构建产物与 Vue 内联样式绑定）
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.jinrishici.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https://api.web3forms.com https://v2.jinrishici.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+
+    <!-- 短路径兼容：直接访问 /blog 或 /blog/1 时转换为 hash 路由 /#/blog -->
+    <script>
+      (function () {
+        var path = window.location.pathname.replace(/\/+$/, '');
+        if (!window.location.hash && path.indexOf('/blog') === 0) {
+          window.history.replaceState(null, '', '/#' + path + window.location.search);
+        }
+      })();
+    </script>
+
+    <!-- 基础 SEO -->
+    <title>生成艺术背景（上）：浅色晨曦湖岸的天空、云、叶片与湖面交互 - 余诺的博客</title>
+    <meta name="description" content="一块全屏 Canvas 用离屏烘焙、分层合成与指针交互，画出粉蓝天空、层叠云、发光叶脉与可被指尖划开的湖面。">
+    <meta name="keywords" content="Canvas,生成艺术,离屏烘焙,交互设计,余诺,技术博客">
+    <meta name="author" content="余诺">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="https://www.continueyn.site/blog/5/">
+    <link rel="alternate" type="application/rss+xml" title="余诺的技术博客" href="/feed.xml">
+    
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="星梦·幻生">
+    <meta property="og:url" content="https://www.continueyn.site/blog/5/">
+    <meta property="og:title" content="生成艺术背景（上）：浅色晨曦湖岸的天空、云、叶片与湖面交互 - 余诺的博客">
+    <meta property="og:description" content="一块全屏 Canvas 用离屏烘焙、分层合成与指针交互，画出粉蓝天空、层叠云、发光叶脉与可被指尖划开的湖面。">
+    <meta property="og:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    <meta property="og:image:alt" content="余诺的个人作品集">
+    <meta property="og:locale" content="zh_CN">
+    
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://www.continueyn.site/blog/5/">
+    <meta name="twitter:title" content="生成艺术背景（上）：浅色晨曦湖岸的天空、云、叶片与湖面交互 - 余诺的博客">
+    <meta name="twitter:description" content="一块全屏 Canvas 用离屏烘焙、分层合成与指针交互，画出粉蓝天空、层叠云、发光叶脉与可被指尖划开的湖面。">
+    <meta name="twitter:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    
+    <!-- 主题颜色 -->
+    <meta name="theme-color" content="#c3e3ff">
+    <meta name="color-scheme" content="light dark">
+    <!-- 首次绘制前确定主题。与页面共用同一个结果，不等 Vue 挂载后再换底色。 -->
+    <script>
+      (() => {
+        let theme
+        try {
+          const saved = localStorage.getItem('theme')
+          theme = saved === 'dark' || saved === 'light' ? saved : JSON.parse(saved)
+        } catch { /* 存储被禁用或格式无效时跟随系统 */ }
+        const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        const html = document.documentElement
+        html.dataset.theme = dark ? 'dark' : 'light'
+        html.classList.toggle('dark', dark)
+        if (dark) document.querySelector('meta[name="theme-color"]').content = '#090e24'
+      })()
+    </script>
+    
+    <!-- Favicon -->
+    <link rel="icon" href="/favicon.ico?v=fc9b86ff" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128">
+    
+    <!-- 注：字体使用系统字体栈（Inter/Georgia），无需加载 Google Fonts -->
+
+    <style>
+      /* 在入口脚本和站点样式到达前就能绘制，所有尺寸独立于站点的 rem 设置。 */
+      #loadback {
+        --pearl: #f5f4ff;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        isolation: isolate;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        color: var(--pearl);
+        background: #06091c;
+        text-align: center;
+        font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        transition: opacity .72s cubic-bezier(.45,0,.35,1);
+        touch-action: none;
+      }
+      #loadback *, #loadback *::before, #loadback *::after { box-sizing: border-box }
+      #loadback .sky, #loadback canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #loadback .sky {
+        background: radial-gradient(ellipse at 50% 40%, #4448814a, transparent 44%),
+          radial-gradient(ellipse at 12% 75%, #162c56aa, transparent 50%),
+          radial-gradient(ellipse at 95% 23%, #41286270, transparent 50%),
+          linear-gradient(156deg,#06091c,#0b102a 53%,#090b20);
+      }
+      #loadback .spark {
+        position: absolute;
+        width: var(--s);
+        height: var(--s);
+        background: #f8f8ff;
+        clip-path: polygon(50% 0,58% 39%,100% 50%,58% 61%,50% 100%,42% 61%,0 50%,42% 39%);
+        animation: yuno-spark var(--period) ease-in-out infinite alternate;
+      }
+      #loadback .comet {
+        position: absolute;
+        top: 9%;
+        right: 12%;
+        width: clamp(94px,14vw,230px);
+        height: 1px;
+        background: linear-gradient(90deg,#fff,#bbdaff88 23%,transparent);
+        box-shadow: -2px 0 9px #9cbcff52;
+        animation: yuno-comet 7.6s 1s ease-in-out infinite both;
+      }
+      #loadback .comet + .comet { top: 27%; right: 75%; animation-delay: 4.5s; width: 110px }
+      #loadback .greeting {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        transform: translateY(-1.5vh);
+      }
+      #loadback .moon {
+        width: min(550px, 95vw, 65vh);
+        height: auto;
+        overflow: visible;
+        animation: yuno-float 5.4s ease-in-out infinite;
+      }
+      #loadback .lucky-star { transform-origin: 319px 89px; animation: yuno-pulse 2.9s ease-in-out infinite }
+      #loadback .pendant { transform-origin: 168px 217px; animation: yuno-swing 4s ease-in-out infinite alternate }
+      #loadback .scarf { transform-origin: 243px 150px; animation: yuno-swing 3.1s ease-in-out infinite alternate }
+      #loadback .tail { transform-origin: 240px 190px; animation: yuno-swing 3.9s ease-in-out infinite alternate-reverse }
+      #loadback .eye { transform-origin: 286px 121px; animation: yuno-blink 6s infinite }
+      #loadback:not(.leaving) ~ #app .hero .fade-in-up { animation-play-state: paused }
+      #loadback .copy {
+        transition: opacity .5s, transform .5s;
+        animation: yuno-arrive .85s ease-out;
+        width: 96%;
+      }
+      #loadback .copy.changing { opacity: 0; transform: translateY(-5px) }
+      #loadback #loadbacktext, #loadback #loadbacktexteng { margin: 0; color: inherit; text-wrap: balance }
+      #loadback #loadbacktext {
+        font: 400 clamp(23px, min(3.3vw,5vh), 42px)/1.45 "STSong","Songti SC","SimSun",serif;
+        text-indent: .13em;
+        letter-spacing: .13em;
+        text-shadow: 0 0 24px #a1bdff72;
+      }
+      #loadback .poem #loadbacktext { font-size: clamp(17px,min(4.9vw,3.6vh),30px); letter-spacing: .055em }
+      #loadback #loadbacktexteng {
+        margin-top: 9px;
+        height: 1.5em;
+        color: #c9cff0;
+        font: italic 400 clamp(15px,2.25vh,20px)/1.5 Georgia,"Times New Roman",serif;
+        letter-spacing: .045em;
+      }
+      #loadback .meter {
+        position: relative;
+        width: clamp(214px,29vw,340px);
+        margin-top: clamp(38px,7.6vh,86px);
+      }
+      #loadback .track {
+        height: 2px;
+        background: #c8d8ff30;
+        border-radius: 2px;
+        position: relative;
+      }
+      #loadback .beam {
+        width: 0;
+        height: 100%;
+        position: relative;
+        border-radius: 2px;
+        background: linear-gradient(90deg,#81d6ff,#b3c0ff 53%,#ffe0f2);
+        box-shadow: 0 0 10px #8ebcff82;
+      }
+      #loadback .beam::before, #loadback .beam::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: 0;
+        transform: translate(50%,-50%);
+        width: 14px;
+        height: 17px;
+        background: #fff;
+        clip-path: polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);
+      }
+      #loadback .beam::before {
+        background: radial-gradient(circle,#fadfff9c,transparent 69%);
+        width: 34px;
+        height: 34px;
+        clip-path: none;
+      }
+      #loadback .readout {
+        margin-top: 15px;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        font-size: 12px;
+        color: #c7cfe7;
+        letter-spacing: .19em;
+      }
+      #loadback #load-value { color: var(--pearl); letter-spacing: .1em; font: 15px/1.4 Georgia,serif; font-variant-numeric: tabular-nums }
+      /* 日间是一幅独立的晨景，文字、进度与插画沿用夜间布局。 */
+      html:not(.dark) #loadback .nocturne, html.dark #loadback .daylight { display: none }
+      html:not(.dark) #loadback {
+        --pearl: #354869;
+        background: #f7f4fc;
+      }
+      html:not(.dark) #loadback .sky {
+        background:
+          radial-gradient(ellipse at 50% 51%, #fffcfae0 0%, #fffafa63 34%, transparent 63%),
+          radial-gradient(ellipse at 3% 40%, #fff3fb9c, transparent 48%),
+          radial-gradient(ellipse at 98% 64%, #ffcbdc9e, transparent 48%),
+          linear-gradient(166deg,#a6d8ff 0%,#cee9ff 33%,#f0f1ff 53%,#ffe1e8 74%,#ffeccb);
+      }
+      html:not(.dark) #loadback .spark { background: #fff }
+      html:not(.dark) #loadback .spark:nth-child(3n) { background: #ffb1b0 }
+      html:not(.dark) #loadback .comet { display: none }
+      html:not(.dark) #loadback #loadbacktext { text-shadow: 0 1px 6px #fff, 0 0 28px #fff }
+      html:not(.dark) #loadback #loadbacktexteng { color: #59688c }
+      html:not(.dark) #loadback .readout { color: #4c5b7b }
+      html:not(.dark) #loadback .track { background: #6979a730 }
+      html:not(.dark) #loadback .beam {
+        height: 3px;
+        background: linear-gradient(90deg,#49b2e6,#9996dc 55%,#f487a8);
+        box-shadow: 0 2px 8px #a498e94a;
+      }
+      html:not(.dark) #loadback .beam::after { background: #e66f97 }
+      html:not(.dark) #loadback .beam::before { background: radial-gradient(circle,#fff 15%,#ffe9ed96 42%,transparent 70%) }
+      #loadback .sun-rays { transform-origin: 228px 124px; animation: yuno-rays 65s linear infinite }
+      #loadback .butterfly { transform-origin: 321px 97px; animation: yuno-hover 4.5s ease-in-out infinite }
+      #loadback .wings { transform-origin: 321px 97px; animation: yuno-wings .92s ease-in-out infinite alternate }
+      #loadback .petal {
+        position: absolute;
+        width: var(--size);
+        height: calc(var(--size)*.61);
+        border-radius: 90% 16% 86% 14%;
+        background: linear-gradient(18deg,#f7a5b8 0%,#ffd6df 51%,#ffeff6 60%,#ffbdcf 100%);
+        box-shadow: inset 0 1px 1px #fff9;
+        transform: rotate(var(--angle));
+        animation: yuno-petal var(--time) var(--delay) ease-in-out infinite alternate;
+      }
+      @keyframes yuno-rays { to { transform: rotate(360deg) } }
+      @keyframes yuno-hover {
+        0%,100% { transform: translate(0,0) rotate(-7deg) }
+        40% { transform: translate(6px,-9px) rotate(12deg) }
+        78% { transform: translate(-3px,2px) rotate(-4deg) }
+      }
+      @keyframes yuno-wings { to { transform: scaleX(.56) } }
+      @keyframes yuno-petal {
+        0% { transform: translate(-2vw,-5vh) rotate(var(--angle)); opacity: .48 }
+        60% { transform: translate(2vw,2vh) rotate(calc(var(--angle) + 62deg)) scaleY(.62); opacity: .9 }
+        100% { transform: translate(-1vw,6vh) rotate(calc(var(--angle) + 104deg)); opacity: .64 }
+      }
+      #loadback.leaving { opacity: 0 }
+      #loadback.leaving .sky, #loadback.leaving .greeting { opacity: 0; transition: opacity .45s ease-in }
+      @keyframes yuno-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+      @keyframes yuno-blink { 0%,39%,43%,100% { transform: scaleY(1) } 41% { transform: scaleY(.09) } }
+      @keyframes yuno-swing { from { transform: rotate(-4deg) } to { transform: rotate(5deg) } }
+      @keyframes yuno-pulse { 0%,100% { transform: scale(.88) } 50% { transform: scale(1.15) } }
+      @keyframes yuno-spark { from { opacity: .16; transform: scale(.6) } to { opacity: .96; transform: scale(1.12) } }
+      @keyframes yuno-comet {
+        0% { opacity: 0; transform: rotate(-28deg) translateX(14vw) }
+        7% { opacity: 1 }
+        18%,100% { opacity: 0; transform: rotate(-28deg) translateX(-28vw) }
+      }
+      @keyframes yuno-arrive { from { opacity: 0; transform: translateY(9px) } }
+      @media (max-width: 520px) {
+        #loadback #loadbacktext { font-size: clamp(22px,6.8vw,30px) }
+        #loadback .poem #loadbacktext { font-size: 5vw }
+        #loadback .meter { width: 62vw }
+        #loadback .moon { width: min(100vw,58vh); margin-bottom: 10px }
+      }
+      @media (max-height: 490px) {
+        #loadback .moon { width: min(64vh,80vw) }
+        #loadback .meter { margin-top: 24px }
+        #loadback #loadbacktexteng { margin-top: 2px; font-size: 14px }
+        #loadback .readout { margin-top: 10px }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loadback, #loadback * { animation: none !important; transition: none !important }
+        #loadback .comet, #loadback .traveler { display: none }
+      }
+    </style>
+  <script type="module" crossorigin src="/assets/index-Cy3qrkBr.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/vendor-Cn4i2QXC.js">
+  <link rel="modulepreload" crossorigin href="/assets/lucide-xJR71AG3.js">
+  <link rel="modulepreload" crossorigin href="/assets/aos-B5LL9sPA.js">
+  
+<meta property="article:published_time" content="2026-12-21">
+<meta property="article:author" content="余诺">
+<meta property="article:section" content="设计">
+<meta property="article:tag" content="Canvas">
+<meta property="article:tag" content="生成艺术">
+<meta property="article:tag" content="离屏烘焙">
+<meta property="article:tag" content="交互设计">
+<script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.continueyn.site/#website",
+          "url": "https://www.continueyn.site/",
+          "name": "星梦·幻生",
+          "description": "余诺的个人作品集与技术博客",
+          "inLanguage": "zh-CN",
+          "publisher": { "@id": "https://www.continueyn.site/#person" }
+        },
+        {
+          "@type": "Person",
+          "@id": "https://www.continueyn.site/#person",
+          "name": "余诺",
+          "url": "https://www.continueyn.site/",
+          "image": "https://www.continueyn.site/assets/images/user.jpg",
+          "description": "全栈开发者，专注于前端开发、后端开发、编程竞赛",
+          "jobTitle": "全栈开发者",
+          "skills": ["前端开发", "后端开发", "Vue", "React", "TypeScript", "Node.js", "Python"],
+          "knowsAbout": ["Web开发", "全栈开发", "编程竞赛"],
+          "sameAs": [
+            "https://github.com/ContinueYN",
+            "https://blog.csdn.net"
+          ]
+        }
+      ]
+    }
+    </script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","@id":"https://www.continueyn.site/blog/5/#article","headline":"生成艺术背景（上）：浅色晨曦湖岸的天空、云、叶片与湖面交互","description":"一块全屏 Canvas 用离屏烘焙、分层合成与指针交互，画出粉蓝天空、层叠云、发光叶脉与可被指尖划开的湖面。","datePublished":"2026-12-21","dateModified":"2026-12-21","inLanguage":"zh-CN","articleSection":"设计","keywords":"Canvas,生成艺术,离屏烘焙,交互设计","url":"https://www.continueyn.site/blog/5/","mainEntityOfPage":{"@type":"WebPage","@id":"https://www.continueyn.site/blog/5/"},"image":"https://www.continueyn.site/assets/images/user.jpg","author":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"publisher":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"isPartOf":{"@type":"Blog","@id":"https://www.continueyn.site/blog/#blog","name":"余诺的技术博客"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://www.continueyn.site/"},{"@type":"ListItem","position":2,"name":"技术博客","item":"https://www.continueyn.site/blog/"},{"@type":"ListItem","position":3,"name":"生成艺术背景（上）：浅色晨曦湖岸的天空、云、叶片与湖面交互","item":"https://www.continueyn.site/blog/5/"}]}</script>
+</head>
+<body>
+    <div id="loadback" aria-label="正在加载余诺的作品集">
+      <div class="sky" aria-hidden="true"><canvas></canvas><i class="comet"></i><i class="comet"></i></div>
+      <div class="greeting">
+        <svg class="moon" viewBox="0 0 500 320" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="yn-halo">
+              <stop stop-color="#767fef" stop-opacity=".39"/>
+              <stop offset=".52" stop-color="#738df8" stop-opacity=".21"/>
+              <stop offset="1" stop-color="#4656b2" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="yn-glow">
+              <stop stop-color="#fff"/>
+              <stop offset=".12" stop-color="#fff3be" stop-opacity=".92"/>
+              <stop offset=".38" stop-color="#fcd9a6" stop-opacity=".25"/>
+              <stop offset="1" stop-color="#ffcf91" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-moon" x1="0" y1="0" x2=".75" y2="1">
+              <stop stop-color="#eafaff"/><stop offset=".3" stop-color="#b7deff"/>
+              <stop offset=".66" stop-color="#d5ccff"/><stop offset="1" stop-color="#ffe6ee"/>
+            </linearGradient>
+            <linearGradient id="yn-fur" x2=".85" y2=".65">
+              <stop stop-color="#151933"/><stop offset=".65" stop-color="#222447"/><stop offset="1" stop-color="#454578"/>
+            </linearGradient>
+            <linearGradient id="yn-ribbon">
+              <stop stop-color="#be94e9"/><stop offset=".6" stop-color="#eeacdb"/><stop offset="1" stop-color="#ffe1e8"/>
+            </linearGradient>
+            <linearGradient id="yn-ring">
+              <stop stop-color="#7ec8ff" stop-opacity=".5"/><stop offset=".4" stop-color="#e3efff"/>
+              <stop offset=".85" stop-color="#ecc3ff"/><stop offset="1" stop-color="#eec6ff" stop-opacity=".4"/>
+            </linearGradient>
+            <linearGradient id="yn-dawn" x1=".18" y1="0" x2=".8" y2="1">
+              <stop stop-color="#fff6bf"/><stop offset=".52" stop-color="#ffce8a"/><stop offset="1" stop-color="#ff9caa"/>
+            </linearGradient>
+            <radialGradient id="yn-daylight">
+              <stop stop-color="#fff9da"/><stop offset=".58" stop-color="#fff6d9" stop-opacity=".65"/>
+              <stop offset="1" stop-color="#fff9f1" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-cloud" x2=".22" y2="1">
+              <stop stop-color="#fffdf6"/><stop offset=".5" stop-color="#fffcff"/>
+              <stop offset=".78" stop-color="#daebff"/><stop offset="1" stop-color="#afc9f4"/>
+            </linearGradient>
+            <linearGradient id="yn-blush" x1=".36" y1=".1" x2=".35" y2="1">
+              <stop stop-color="#fff"/><stop offset=".6" stop-color="#ffe1ea"/><stop offset="1" stop-color="#efb4d3"/>
+            </linearGradient>
+            <linearGradient id="yn-wing" x1="0" y1="0" x2=".45" y2="1">
+              <stop stop-color="#ffcaaa"/><stop offset=".7" stop-color="#ff8fa4"/><stop offset="1" stop-color="#c677b3"/>
+            </linearGradient>
+            <path id="yn-ray" d="M228 14V1 M237.3 18l.6-6 M246.75 17.6l1.05-6"/>
+            <g id="yn-quarter">
+              <use href="#yn-ray"/><use href="#yn-ray" transform="rotate(15 228 124)"/>
+              <use href="#yn-ray" transform="rotate(30 228 124)"/><use href="#yn-ray" transform="rotate(45 228 124)"/>
+              <use href="#yn-ray" transform="rotate(60 228 124)"/><use href="#yn-ray" transform="rotate(75 228 124)"/>
+            </g>
+            <path id="yn-flare" d="M0-12 Q1.5-1.4 9 0 Q1.5 1.4 0 12 Q-1.5 1.4-9 0 Q-1.5-1.4 0-12Z"/>
+          </defs>
+          <g class="nocturne">
+            <ellipse cx="250" cy="152" rx="225" ry="190" fill="url(#yn-halo)"/>
+            <g stroke="url(#yn-ring)" stroke-width=".75">
+              <circle cx="248" cy="143" r="129" opacity=".36" stroke-dasharray="1 5"/>
+              <circle cx="248" cy="143" r="121" opacity=".2"/>
+              <path d="M53 213C29 175 420 16 449 88" opacity=".64"/>
+              <ellipse cx="250" cy="150" rx="206" ry="39" transform="rotate(-16 250 150)" opacity=".28"/>
+            </g>
+            <g fill="#deebff">
+              <use href="#yn-flare" transform="translate(106 111) scale(.72)"/>
+              <use href="#yn-flare" transform="translate(367 48) scale(.61)"/>
+              <use href="#yn-flare" transform="translate(414 171) scale(.46)"/>
+              <use href="#yn-flare" transform="translate(300 264) scale(.45)"/>
+              <use href="#yn-flare" transform="translate(278 58) scale(.42)"/>
+              <circle cx="91" cy="139" r="1.6"/><circle cx="378" cy="115" r="1.8"/>
+              <circle cx="399" cy="70" r="2.3"/><circle cx="196" cy="34" r="2"/>
+              <circle cx="355" cy="235" r="2"/><circle cx="85" cy="250" r="1.5"/>
+            </g>
+            <g class="pendant" stroke="#fcd4da" stroke-width=".9">
+              <path d="M168 217 V279"/><circle cx="168" cy="260" r="2.5" fill="#ffd8ee"/>
+              <use href="#yn-flare" transform="translate(168 280) scale(.75)" fill="#ffe7cf"/>
+            </g>
+            <!-- 月牙由三层不同曲率的弧线构成，内缘用猫身遮住。 -->
+            <path d="M244 39A107 107 0 1 0 349 166C300 246 176 197 188 106Q194 65 244 39Z" fill="url(#yn-moon)" stroke="#fffbfa" stroke-width="1.6"/>
+            <path d="M236 42C114 89 156 253 275 246A106 106 0 0 1 236 42Z" fill="#f0fdff" opacity=".59"/>
+            <path d="M223 51C119 116 210 262 320 194C247 238 146 139 223 51Z" fill="#9893e7" opacity=".3"/>
+            <g fill="#fff" opacity=".85">
+              <use href="#yn-flare" transform="translate(170 153) scale(.97)"/>
+              <use href="#yn-flare" transform="translate(192 191) scale(.48)"/>
+              <use href="#yn-flare" transform="translate(281 225) scale(.49)"/>
+              <circle cx="160" cy="119" r="2"/><circle cx="184" cy="170" r="2.2"/><circle cx="252" cy="238" r="1.8"/>
+            </g>
+            <g class="lucky-star">
+              <circle cx="319" cy="89" r="42" fill="url(#yn-glow)"/>
+              <use href="#yn-flare" transform="translate(319 89) scale(2.1)" fill="#fff6d6"/>
+              <use href="#yn-flare" transform="translate(338 72) scale(.54)" fill="#fff1cf"/>
+              <path d="M315 110 Q317 124 331 129" stroke="#ffecb5" stroke-dasharray="1 4"/>
+            </g>
+          </g>
+          <g class="daylight">
+            <ellipse cx="232" cy="130" rx="205" ry="184" fill="url(#yn-daylight)"/>
+            <g class="sun-rays" stroke="#eca36b" stroke-width="1.45" stroke-linecap="round" opacity=".78">
+              <use href="#yn-quarter"/><use href="#yn-quarter" transform="rotate(90 228 124)"/>
+              <use href="#yn-quarter" transform="rotate(180 228 124)"/><use href="#yn-quarter" transform="rotate(270 228 124)"/>
+            </g>
+            <circle cx="228" cy="124" r="101" stroke="#fff" stroke-width="1.6"/>
+            <circle cx="228" cy="124" r="96" fill="url(#yn-dawn)"/>
+            <path d="M158 84Q174 53 208 47" stroke="#fff9de" stroke-width="4.5" stroke-linecap="round" opacity=".82"/>
+            <!-- 两缕侧光和远处的飞鸟 -->
+            <g stroke="#6483ad" stroke-width="2.1" stroke-linecap="round" opacity=".8">
+              <path d="M65 98Q76 97 81 104Q83 95 93 90M100 72Q106 71 111 76Q113 69 119 67"/>
+              <path d="M368 46Q377 47 380 54Q385 48 393 49"/>
+            </g>
+            <g stroke="#fff" stroke-width="1.25" fill="url(#yn-blush)">
+              <path d="M51 143C42 141 44 130 56 131C57 118 76 114 82 126C92 120 102 122 107 129C130 128 144 128 155 133C169 137 181 137 193 138C164 144 87 144 51 143Z"/>
+              <path d="M347 125Q354 116 366 118C371 105 390 103 398 113C412 92 439 105 437 120Q457 117 458 130Q413 135 337 130L304 128Z"/>
+            </g>
+            <path d="M349 137H421M80 150H120M151 96H205M177 89H217" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".82"/>
+            <path d="M86 211C83 197 96 185 114 187C118 163 141 153 158 169C177 153 201 170 200 187C238 178 253 198 274 193C271 170 307 158 323 168C340 131 389 146 393 181Q424 172 431 201Z" fill="url(#yn-blush)" stroke="white" stroke-width="2"/>
+            <!-- 云朵托住猫的脚，尾巴垂在云前面 -->
+            <path d="M85 227C68 224 63 198 91 197C99 178 124 177 132 192C141 183 154 184 162 193C175 163 214 163 224 193Q240 193 245 200Q282 201 298 193C307 172 330 169 344 185C366 161 399 176 399 198C427 186 453 199 444 216C438 229 411 228 396 229Q381 247 358 238C353 262 314 269 297 252C282 273 246 265 239 251C219 262 199 255 192 244C180 258 149 254 147 237Q124 249 110 226Z" fill="url(#yn-cloud)" stroke="#fff" stroke-width="2.6"/>
+            <path d="M115 219Q144 226 158 205Q134 215 115 219M293 241Q338 257 352 220Q321 238 293 241M347 222Q368 240 389 221Q369 230 347 222" fill="#fff" opacity=".72"/>
+            <g fill="#ffb359">
+              <use href="#yn-flare" transform="translate(122 160) scale(.68)"/>
+              <use href="#yn-flare" transform="translate(398 160) scale(.98)"/>
+              <use href="#yn-flare" transform="translate(328 215) scale(.58)"/>
+              <use href="#yn-flare" transform="translate(149 266) scale(.66)"/>
+              <circle cx="363" cy="95" r="2.6"/><circle cx="113" cy="114" r="2"/>
+            </g>
+            <g fill="#fff">
+              <use href="#yn-flare" transform="translate(187 117) scale(.8)"/>
+              <use href="#yn-flare" transform="translate(277 65) scale(.55)"/>
+            </g>
+            <path d="M321 97Q363 59 413 79T456 56" stroke="#de8b94" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1 6"/>
+            <g class="butterfly">
+              <g class="wings" fill="url(#yn-wing)" stroke="#d97794" stroke-width=".9">
+                <path d="M321 98C303 95 302 73 310 74Q321 75 322 94Q335 62 349 74C354 82 340 94 332 95C351 102 334 118 321 98Z"/>
+                <path d="M324 95Q330 84 342 79M318 93L312 82" stroke="#fff7c6" stroke-width="2.4" stroke-linecap="round"/>
+                <circle cx="335" cy="101" r="2" fill="#fff5cc" stroke="none"/>
+              </g>
+              <path d="M316 103L326 90M318 101Q314 97 308 98M318 101L312 93" stroke="#a35777" stroke-width="1.5" stroke-linecap="round"/>
+            </g>
+          </g>
+          <!-- 两个主题共用同一只猫和飘带 -->
+          <g class="scarf" fill="url(#yn-ribbon)">
+            <path d="M245 147C229 130 217 143 202 128C209 146 220 143 235 151C222 150 210 155 197 153Q209 161 222 158L214 164Q236 161 246 151Z"/>
+            <path d="M237 147Q205 136 203 128Q207 139 237 147" fill="#ffe0f6"/>
+          </g>
+          <g class="tail" stroke-linecap="round">
+            <path d="M244 190C208 179 219 220 223 233C237 273 192 279 184 256C180 244 187 238 193 241" stroke="#202040" stroke-width="12"/>
+            <path d="M229 201C220 211 231 226 230 245C229 265 209 278 192 265" stroke="#57589c" stroke-width="2.8"/>
+          </g>
+          <path d="M247 143Q226 155 226 184Q220 193 230 201Q244 211 286 209Q293 202 281 199L278 176L283 181L280 167L284 171L273 141Z" fill="url(#yn-fur)"/>
+          <path d="M277 199Q273 179 274 167M262 205Q275 202 272 198" stroke="#b1b6e6" opacity=".6" stroke-linecap="round"/>
+          <path d="M239 182Q255 167 263 190Q267 202 253 204" stroke="#5a5c8e" stroke-width="1.5"/>
+          <path d="M237 117Q231 103 234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149L271 153Q248 157 232 142L227 137L233 136L228 131L234 131Q231 124 237 117Z" fill="url(#yn-fur)"/>
+          <path d="M236 91L239 111L250 105Z" fill="#b484b2"/><path d="M288 95L280 103L289 108Z" fill="#f3bdd6"/>
+          <path d="M234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149" stroke="#d2d4ff" stroke-width="1.25" stroke-linecap="round"/>
+          <g class="eye"><ellipse cx="286" cy="121" rx="3.3" ry="4.4" fill="#ffe4ad"/><circle cx="287" cy="120" r="1.3" fill="white"/></g>
+          <path d="M296 128L302 129L298 131Z" fill="#ffdce5"/>
+          <path d="M288 133L307 130M288 135L305 136" stroke="#dddcff" stroke-width=".8"/>
+          <path d="M239 145Q255 154 278 145L280 152Q259 163 237 151Z" fill="url(#yn-ribbon)"/>
+          <circle cx="274" cy="156" r="4" fill="#fff2b9"/>
+          <use href="#yn-flare" transform="translate(250 124) scale(.56)" fill="#ffe4bb"/>
+          <g class="nocturne">
+            <path d="M53 207C43 259 448 151 449 88" stroke="url(#yn-ring)" opacity=".9" stroke-width="1"/>
+            <path d="M41 198C19 262 444 169 462 85" stroke="url(#yn-ring)" opacity=".4" stroke-width=".75" stroke-dasharray="2 5"/>
+            <g class="traveler" transform="translate(53 207)">
+              <circle r="17" fill="url(#yn-glow)"/><circle r="3" fill="#fffcf2"/>
+              <animateMotion dur="8s" repeatCount="indefinite" path="M0 0C-10 52 395 -56 396 -119C367 -191 -24 -32 0 0"/>
+            </g>
+            <use href="#yn-flare" transform="translate(378 148) scale(.97)" fill="#fff1e3"/>
+            <use href="#yn-flare" transform="translate(89 222) scale(.78)" fill="#f3ebff"/>
+          </g>
+        </svg>
+        <div class="copy">
+          <p id="loadbacktext">太苦了就先放一放，因为时间会冲淡一切</p>
+          <p id="loadbacktexteng" lang="en">It’s good to see you again.</p>
+        </div>
+        <div class="meter">
+          <div class="track" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="beam"></div></div>
+          <div class="readout"><span id="load-stage" role="status">正在加载</span><span id="load-value" aria-hidden="true">0%</span></div>
+        </div>
+      </div>
+    </div>
+    <div id="app"><article class="seo-article">
+<nav aria-label="面包屑"><a href="/">首页</a> / <a href="/blog/">技术博客</a> / <span>生成艺术背景（上）：浅色晨曦湖岸的天空、云、叶片与湖面交互</span></nav>
+<h1>生成艺术背景（上）：浅色晨曦湖岸的天空、云、叶片与湖面交互</h1>
+<p><time datetime="2026-12-21">2026-12-21</time> · 设计 · 21 分钟</p>
+<p>作品集的背景不是一张图片，而是一块常驻页面最底层、尺寸等于视口的 Canvas。它随主题在「晨曦湖岸」与「银河夜」之间切换，本文先拆解浅色的白昼版本：粉蓝交融的天空、会互相遮挡的云、带发光叶脉的叶片，以及一片能被指尖压出凹痕、按住划出沟线又慢慢愈合的湖面。整幅画面全部由 <code>src/components/ArtBackground.vue</code> 在离屏画布上程序化烘焙，仓库里没有任何一张背景素材。</p>
+
+<h2>实现效果</h2>
+
+<h3>一块常驻最底层的画布</h3>
+<p><code>src/App.vue</code> 在根节点渲染艺术背景：<code>&lt;ArtBackground :particle-count="isDark ? 120 : 60" :connect-distance="isDark ? 150 : 100" :is-dark="isDark" /&gt;</code>。组件本身只输出一个 <code>aria-hidden="true"</code> 的 <code>&lt;canvas class="particle-canvas"&gt;</code>，样式是固定定位铺满视口、<code>z-index: -1</code>、<code>pointer-events: none</code>，并带 0.5s 的透明度过渡。正因为画布不接触指针，所有交互事件都直接监听在 <code>window</code> 上（<code>mousemove/mousedown/mouseup/mouseleave</code> 与 <code>touchstart/touchmove/touchend</code>）。</p>
+<p>浅色主题下页面内容浮在画布上方，你看到的是：天空、云、叶片、湖面四层静态或半静态的画面，加上少量持续运动的光点与涟漪，以及始终跟随指针的水面反馈。</p>
+
+<h3>天空：粉蓝交融的晨曦</h3>
+<ul>
+  <li>天空占据画布上方 74%：纵向渐变 <code>#cfe6fb → #e2e6fb（0.38）→ #fbdcea（0.72）→ #fdeaf1</code>，即浅蓝过渡到淡紫白再到浅粉。</li>
+  <li>叠 6 团大色晕（<code>wash</code>）：半径约为视口短边的 0.42～0.66 倍，蓝粉交替、位置错开，让两种颜色在画面上互相渗透而不是一条直线分界。</li>
+  <li>再铺一道斜向薄雾：从左上 <code>(0, 0)</code> 到 <code>(w, 0.7h)</code> 的「浅蓝 0.28 → 透明 → 浅粉 0.28」线性渐变。</li>
+  <li>晨光位于 <code>(0.78w, 0.17h)</code>，半径 <code>0.42 × min(w, h)</code>，柔白偏暖的三段径向渐变；这个坐标与深色模式的满月完全一致，是刻意保留的昼夜呼应。</li>
+</ul>
+
+<h3>云：九朵云按远近互相遮挡</h3>
+<p>浅色模式下恒定 9 朵云（减弱动效时 6 朵），从 6 组浅蓝 / 浅粉 / 蓝粉交融的渐变（<code>CLOUD_TINTS</code>）里循环取色。每朵云带一个 <code>depth ∈ (0, 1]</code>（第 i 朵为 <code>(i + rand(0, 0.8)) / cloudCount</code>），并且所有参数都由它推导：尺寸 <code>lerp(0.55, 1.3, depth) × clamp(cssW / 1440, 0.62, 1.25)</code>，横向速度 <code>lerp(5, 22, depth)</code> px/s，不透明度 <code>lerp(0.7, 0.96, depth)</code>。绘制前按 <code>depth</code> 升序排序，用 <code>source-over</code> 依次贴图——近处的云更大、更实，会实打实盖住远处的云；云底还有 ±5px 的缓慢上下浮动（<code>sin(time * 0.18 + bob) * 5</code>）。</p>
+<p>每朵云是一张 760×340 的预烘焙贴图，形状由 11～15 个大云包、5～7 个顶层小云包和一片椭圆云底组成，配色是「上浅下深」的纵向渐变，再加上左上方的受光。</p>
+
+<h3>叶片：发光叶脉在空中翻转</h3>
+<p>叶片数量按宽度取 <code>clamp(cssW / 90, 10, 20)</code>，1440 宽时是 16 片；4 组配色（<code>LEAF_TINTS</code>，两粉两蓝），叶脉色比叶身深一档。每片叶子：</p>
+<ul>
+  <li>以 26～74 px/s 的横向速度、16～48 px/s 的下落速度斜飘，并叠加 <code>sin(sway) * 22</code> 与 <code>cos(sway * 0.8) * 12</code> 的摇曳偏移；</li>
+  <li>自转速度 ±1.1 rad/s，翻转速度 0.9～2.4 rad/s（正负随机），绘制时横向按 <code>cos(flip)</code> 压缩；</li>
+  <li>飘出右缘或下缘后重新入场：55% 概率从左侧、45% 概率从上缘；</li>
+  <li>指针靠近时被推开（速度分量 <code>kx/ky</code> 按 1.6/s 的阻尼回落），离开指针后又回到正常风速。</li>
+</ul>
+
+<h3>湖面与指尖：一组可感知的反馈</h3>
+<p>湖面从画布高度 66% 处开始（<code>lakeTop = 0.66</code>）：一层带通透感的水色渐变（<code>rgba(255,248,251,0.88) → rgba(232,242,252,0.78) → rgba(208,232,246,0.82)</code>），在裁剪到湖面区域的范围内罩 3 团浅蓝 / 浅粉光晕和一道自右上（晨光方向）斜洒下来的浅色光带，然后是 6px 高的水平线微光与 7 条水平水纹带。湖面上还有 3 团半径 120～200px、透明度仅 0.05～0.09 的粼光慢慢漂移、按正弦呼吸；以及偶发的「雨滴」涟漪（第一滴在 6～10 秒后，之后每 8～14 秒一次，超过 8 个时丢弃最旧的）。</p>
+<p>指针交互全部围绕「指尖按入水面」这个隐喻设计：</p>
+<table>
+  <thead>
+    <tr><th>指针动作</th><th>视觉反馈</th><th>关键参数</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>移入窗口</td><td>一个短促的回拢圈（<code>pressPulse</code>）</td><td>寿命 0.34s，半径 6px → 26px 并淡出；最多 4 个</td></tr>
+    <tr><td>悬停移动</td><td>跟随指针的凹痕暗斑 + 一圈细亮环</td><td>凹痕直径 <code>30 + 速度 × 0.035</code>px，亮环 <code>34 + 速度 × 0.045</code>px</td></tr>
+    <tr><td>按住</td><td>凹痕与亮环变大、变实</td><td>凹痕 +18px、亮环 +20px，不透明度各 +0.28 / +0.3</td></tr>
+    <tr><td>按住拖动</td><td>留下划痕：深色沟线 + 亮色切光</td><td>点距 ≥ 6px，单条最多 160 点，最多 3 条；松手后 1s 愈合</td></tr>
+    <tr><td>指针靠近</td><td>浮尘与叶片被推开</td><td>浮尘半径 64px、叶片半径 115.2px；按住时半径 ×1.5、强度 ×2.2</td></tr>
+    <tr><td>静置</td><td>湖面偶尔落下「雨滴」涟漪</td><td>间隔 8～14s，最大半径 <code>min(w, h) × 0.2～0.3</code></td></tr>
+  </tbody>
+</table>
+<p>另外，约 30 颗浮尘（首页浅色传入 <code>particleCount = 60</code>，乘 0.5 后夹在 20～46 之间）在画面上半部缓慢上浮，颜色取自 5 色 <code>MOTE_COLORS</code>，每颗都画一层柔光加一个实心小亮核，亮度随时间脉动。</p>
+
+<h2>技术 / 设计 / 架构要点</h2>
+
+<p>整块背景是一个单画布、多图层的 2D 渲染器，每帧的绘制顺序与合成模式如下：</p>
+<table>
+  <thead>
+    <tr><th>#</th><th>图层</th><th>来源</th><th>合成模式</th><th>每帧开销</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>1</td><td>天空 + 湖面（<code>lightSky</code>）</td><td>全幅离屏画布，场景重建时烘焙一次</td><td><code>source-over</code></td><td>1 次 <code>drawImage</code></td></tr>
+    <tr><td>2</td><td>云</td><td>9 张 760×340 贴图（按配色 + 种子缓存）</td><td><code>source-over</code>，按 depth 升序</td><td>9 次</td></tr>
+    <tr><td>3</td><td>叶片</td><td>10～20 张 160×160 贴图</td><td><code>source-over</code></td><td>≤ 20 次</td></tr>
+    <tr><td>4</td><td>湖面粼光</td><td><code>glowSprite(color)</code> 缓存</td><td><code>lighter</code></td><td>3 次</td></tr>
+    <tr><td>5</td><td>浮尘</td><td><code>glowSprite</code> + 实心圆</td><td><code>lighter</code></td><td>约 60 次</td></tr>
+    <tr><td>6</td><td>雨滴涟漪</td><td><code>ringSprite('#d89a4e')</code> + 柔光</td><td><code>lighter</code></td><td>约 8 组</td></tr>
+    <tr><td>7</td><td>凹痕、划痕暗部</td><td><code>dentSprite()</code> + 折线路径</td><td><code>source-over</code></td><td>常数</td></tr>
+    <tr><td>8</td><td>划痕亮部、亮环、回拢圈</td><td><code>dimpleRimSprite()</code> / <code>ringSprite</code></td><td><code>lighter</code></td><td>常数</td></tr>
+  </tbody>
+</table>
+
+<ul>
+  <li><strong>零图片素材</strong>：云、叶、水波环、凹痕、亮环全部是「创建离屏 canvas → 画径向/线性渐变或贝塞尔路径 → 存进 <code>Map</code> 缓存」。没有网络请求，也没有解码开销。</li>
+  <li><strong>烘焙一次，每帧只贴图</strong>：最贵的静态画面（天空 + 6 团大色晕 + 湖面 + 光带 + 水纹带）只在 <code>buildLightSky()</code> 里画一次；每帧只做一次全幅 <code>drawImage</code> 加若干小贴图。</li>
+  <li><strong>贴图缓存跨重建复用</strong>：<code>spriteCache / cloudCache / leafCache</code> 是模块级 <code>Map</code>，键由颜色、尺寸、种子拼成（如 <code>cloud:${top}:${bottom}:${seed}</code>）。窗口缩放会重跑 <code>buildLight()</code>，但云和叶片的贴图直接命中缓存，不会重画。</li>
+  <li><strong>一个 <code>depth</code> 驱动全部远近参数</strong>：尺寸、速度、透明度都写成 <code>depth</code> 的线性插值，云的遮挡顺序直接由它排序，避免了多套互相对不上的「层级」字段。</li>
+  <li><strong>DPR 感知但有上限</strong>：<code>dpr = Math.min(devicePixelRatio || 1, 1.75)</code>，离屏静态层与主画布都按物理像素分配，静态层靠 <code>setTransform(dpr, 0, 0, dpr, 0, 0)</code> 继续用 CSS 像素坐标作画，高分屏不糊，又不会在 3x 屏上把像素量翻三倍。</li>
+  <li><strong>随机性的两套来源</strong>：云和叶片的形状用「种子 + 线性同余」自带的 <code>rnd()</code>（<code>sd = (sd * 16807) % 2147483647</code>），保证同一张缓存贴图每次画出来一致；位置、速度这类运动参数则用 <code>Math.random()</code>，每次进入页面构图略有不同。</li>
+  <li><strong>主题切换</strong>：<code>watch(() =&gt; props.isDark)</code> 先把 <code>isSwitching</code> 置真、画布透明度设 0，260ms 后重建场景再淡入；切到浅色是同步烘焙，立即亮出。</li>
+  <li><strong>窗口缩放</strong>：140ms 防抖，期间旧画布内容保留；重建时 <code>initCanvas()</code> 重设物理尺寸，<code>rebuildScene()</code> 按当前主题重跑 <code>buildLight()</code> 或 <code>buildDark()</code>。</li>
+  <li><strong>页面隐藏时</strong>：<code>animate()</code> 里 <code>if (document.hidden) return</code> 直接跳过更新与绘制（rAF 仍在排队，回到前台自动续上），没有额外的 <code>visibilitychange</code> 监听。</li>
+  <li><strong>沿用旧接口</strong>：<code>particleCount</code> 与 <code>connectDistance</code> 是早期「粒子连线」背景留下的 props。现在浅色模式只用到两处：<code>particleCount</code> 决定浮尘数量，<code>connectDistance</code> 决定雨滴涟漪的最大半径倍率 <code>clamp(connectDistance / 100, 0.8, 1.4)</code>；深色模式不再引用它们。</li>
+</ul>
+
+<blockquote>
+  <p>设计取舍：全部用 CPU 2D Canvas 而不是 WebGL，换来的是零依赖、低内存占用和无着色器编译风险；代价是每帧都要把整屏静态层重新贴一遍。因为这个背景的图层数量和像素填充都很可控，在 1.75 倍 DPR 上限下这个代价是值得的。早期版本用 <code>lighter</code> 叠白色软椭圆做云、用三片正弦山脊做远景，前者云一多就糊成白团，后者因观感简陋被删掉，最终都让位给了现在的贴图方案。</p>
+</blockquote>
+
+<h2>原理拆解</h2>
+
+<h3>烘焙流水线：白模 → 上色 → 受光</h3>
+<p><code>cloudSprite(top, bottom, seed)</code> 用的是 Canvas 2D 里很经典的三步合成，每一步都依赖一个 <code>globalCompositeOperation</code>：</p>
+<ol>
+  <li><strong>画白模</strong>：在透明画布上，把每个云包画成一颗 <code>rgba(255,255,255,1)</code> 的径向渐变，色标在 0.6 处仍保持 0.94、0.86 处跌到 0.42、1 处归零。这一步只产出「形状与透明度」，云包之间因为核心实、边缘软，重叠处能看出清晰的前后轮廓。</li>
+  <li><strong><code>source-in</code> 上色</strong>：公式是 <code>结果 = 源像素 × 目标 alpha</code>。用一条纵向渐变铺满整张画布，只有原先云形不透明的区域会被保留，透明区域继续透明，于是白色云体整体染成「上浅下深」的指定配色，同时保留原有的半透明边缘。</li>
+  <li><strong><code>source-atop</code> 受光</strong>：公式是 <code>结果 = 源像素 × 目标 alpha + 目标像素 × (1 − 源 alpha)</code>。每个云包在左上偏移 <code>(−0.28rx, −0.34rx)</code> 处补一团半径 <code>0.9rx</code>、白色 0.3 → 0 的柔光，光只会落在已有云体的地方，云外不会多出一圈光晕。</li>
+</ol>
+<p>叶片的贴图不需要着色，但用了同样的「一条路径画两遍」思路：先把 <code>shadowBlur = 9</code>、<code>lineWidth = 4.4</code>、透明度 0.46 的宽笔触画一遍作为柔光，再关掉阴影、用 <code>lineWidth = 1.5</code>、透明度 0.95 画一遍细亮芯。两次调用的是同一个 <code>veins()</code> 路径构造器，主脉与 5～6 对羽状侧脉的坐标只算一次。</p>
+
+<h3>一个 depth 驱动伪 3D</h3>
+<p>云的「远近」不是真正的 z 轴，而是三条映射同时生效：</p>
+<ul>
+  <li>视觉大小：<code>s = lerp(0.55, 1.3, depth)</code>（再乘视口宽度系数），越近越大；</li>
+  <li>运动速度：<code>vx = lerp(5, 22, depth)</code> px/s，越近越快；</li>
+  <li>不透明度：<code>alpha = lerp(0.7, 0.96, depth)</code>，越远越淡；</li>
+  <li>遮挡顺序：<code>clouds.sort((a, b) =&gt; a.depth - b.depth)</code> 后按序用 <code>source-over</code> 绘制，近云后画，自然盖住远云。</li>
+</ul>
+<p>人的深度感知对「大小 + 速度 + 遮挡」这三样最敏感，所以只用一个归一化参数就能让 9 朵云看起来分布在不同的距离上。浮尘也用同样的手法：<code>depth = rand(0.3, 1)</code> 同时决定半径 <code>rand(0.8, 2.2) * depth + 0.4</code>、上浮速度 <code>−rand(4, 12) * depth</code> 与透明度 <code>rand(0.3, 0.66) * depth</code>。</p>
+
+<h3>翻转为什么只需要一个 scale</h3>
+<p>叶片在空中的翻面并没有做 3D 变换，而是让一个相位 <code>flip</code> 按 <code>flipSpeed</code> 匀速累加，绘制时取 <code>cs = Math.cos(flip)</code>，用 <code>|cs|</code> 作为横向缩放：<code>|cos|</code> 从 1 变到 0 再回到 1，叶片就像绕竖轴转了一整圈；<code>cos</code> 为负时横向缩放为负，相当于把贴图水平镜像，正好是「翻到背面」的效果。直接让缩放趋近 0 会让叶片在临界帧变成一条细线甚至消失，所以代码把幅度夹在 ±0.28 以内：</p>
+<pre><code class="language-ts">const cs = Math.cos(lf.flip)
+const squash = Math.abs(cs) &lt; 0.28 ? (cs &lt; 0 ? -0.28 : 0.28) : cs
+x.scale(lf.size * squash, lf.size)</code></pre>
+<p>被夹住之后，叶片在侧面角度会保持一条 28% 宽的窄片，翻转的节奏不变，但不会出现硬切或闪烁。</p>
+
+<h3>指针推开：距离衰减 + 阻尼回归</h3>
+<p>指针的原始坐标不会直接参与绘制，而是每帧向 <code>mouse.x/y</code> 做一次指数式平滑：<code>k = Math.min(1, 7 * dt)</code>，<code>smoothX += (mouse.x - smoothX) * k</code>。同时用平滑后的位移求出瞬时速度，再以 <code>Math.min(1, 8 * dt)</code> 平滑成 <code>smoothSpd</code>（上限 2600 px/s），这个速度只用来放大凹痕与亮环的直径——划得越快，水面被压开得越大。</p>
+<p>推开的力学很简单：对半径 <code>R</code> 内每个对象，计算 <code>f = (1 − d / R) * strength * dt</code>，沿「指针 → 对象」方向把速度加上 <code>f</code>。越靠近指针 <code>f</code> 越大，出圈即不受影响。浮尘直接把 <code>f</code> 加到 <code>vx/vy</code>，之后每帧乘以 <code>1 − 2.6dt</code> 衰减；叶片把 <code>f * 6</code> 加到 <code>kx/ky</code>，衰减系数是 <code>1 − 1.6dt</code>。因为位置更新写的是「基础速度 + 偏移速度 + 摇曳项」，阻尼只会消掉偏移，叶片最终会回到原本的风速，而不是停下来。整个过程是单次遍历 <code>O(n)</code>，没有嵌套循环。</p>
+
+<h3>凹痕和划痕的平滑与生命周期</h3>
+<ul>
+  <li><strong>凹痕圆</strong>由两张固定 128px 的贴图组成：<code>dentSprite()</code> 是 <code>rgba(37,84,96,0.4)</code> 中心的暗斑（在 <code>lighter</code> 之后切回 <code>source-over</code> 绘制，起「压暗水面」的作用），<code>dimpleRimSprite()</code> 是半径 <code>0.34n</code> 处两道同心线——宽 8px、<code>rgba(255,236,190,0.26)</code> 的柔边加宽 2.4px、<code>rgba(255,255,255,0.85)</code> 的亮线，放在 <code>lighter</code> 下画成高光。</li>
+  <li><strong>划痕</strong>是点列：按下时 <code>beginScratch</code> 新建一条并放入起点；拖动中 <code>appendScratchPoint</code> 只在距上一点 ≥ 6px 时追加，达到 <code>SCRATCH_MAX_PTS = 160</code> 后标记 <code>done = true</code> 并另起一条；松手时 <code>sealScratch</code> 若发现不足 2 个点（只是点了一下）就整条丢弃，否则开始计时。只有 <code>done</code> 的划痕才会以 <code>1 / SCRATCH_LIFE</code>（1.0s）的速度掉血，因此按住不放时沟线一直清晰，松手后才用 <code>fade = clamp(life / maxLife, 0, 1)</code> 整体淡出。最多保留 3 条，超出时丢弃最旧的。</li>
+  <li><strong>回拢圈</strong>（<code>pressPulse</code>）只记录位置和寿命，绘制时 <code>f = life / maxLife</code>，半径 <code>r = 6 + (1 − f) * 20</code>，再用 <code>size = r / 0.42</code> 去贴 <code>ringSprite</code>——因为贴图里最外圈波环正好位于 <code>0.42n</code> 处，这样换算能让波环的半径精确等于 <code>r</code>。雨滴涟漪同样用 <code>s = rp.r / 0.42</code> 定位，并额外旋转 <code>rp.seed</code>、纵向压扁 <code>0.9 + 0.1 * sin(rp.seed * 7)</code>，避免每个涟漪看起来都一模一样。</li>
+</ul>
+
+<h3>DPR 与静态层</h3>
+<p><code>initCanvas()</code> 先取 <code>cssW/cssH</code>（<code>innerWidth/innerHeight</code>）和上限 1.75 的 <code>dpr</code>，然后把主画布物理尺寸设为 <code>round(cssW * dpr) × round(cssH * dpr)</code>，并 <code>setTransform(dpr, 0, 0, dpr, 0, 0)</code>，此后所有绘制都可以继续用 CSS 像素思考。<code>makeFullLayer()</code> 用同样的规则创建离屏全幅层，所以 <code>buildLightSky()</code> 的渐变按 CSS 像素描述、实际落在物理像素上；每帧再用 <code>drawImage(lightSky, 0, 0, cssW, cssH)</code> 以 CSS 尺寸贴回（主画布此时仍处在 dpr 变换中），结果是一比一映射，没有二次缩放。坐标换算上唯一要小心的是指针位置：鼠标事件的 <code>clientX/Y</code> 本来就是 CSS 像素，与主画布的逻辑坐标系一致，不需要乘 dpr。</p>
+
+<h3>主题切换、缩放与可见性</h3>
+<p>这三件事都落在组件生命周期里：</p>
+<ul>
+  <li><strong>切换主题</strong>：<code>isSwitching</code> 期间动画循环照常跑但不更新、不绘制；画布先淡出（0.5s 过渡），260ms 后重建场景。切到深色时若静态层还在后台分片烘焙，会先记住令牌等它完成再淡入（详见下篇）；切到浅色和「烘焙失败」的情况则立即恢复。</li>
+  <li><strong>缩放</strong>：<code>handleResize</code> 用 140ms 防抖，避免拖拽窗口时反复重建；超时后 <code>initCanvas()</code>、<code>rebuildScene()</code>。</li>
+  <li><strong>页面隐藏</strong>：<code>animate</code> 每帧第一件事判断 <code>document.hidden</code>，隐藏时只保留 rAF 预约，不推进 <code>time</code>、不衰减任何速度，回前台时因为 <code>dtMs</code> 被夹在 50ms 以内，也不会出现一次巨大的步进。</li>
+</ul>
+
+<h2>代码讲解</h2>
+
+<h3>1. 云贴图：白模、上色、受光</h3>
+<p><code>cloudSprite</code> 的完整骨架。先由种子生成一维随机序列，摆出 11～15 个沿正弦拱形分布的大云包（中间高两端低，压扁成椭圆），并用 5～7 个更小的云包叠出顶部起伏，最后用一个椭圆补平云底：</p>
+<pre><code class="language-ts">let sd = seed * 9301 + 49297
+const rnd = () => {
+  sd = (sd * 16807) % 2147483647
+  return sd / 2147483647
+}
+// puffs 已在前一步按正弦拱形摆好：11~15 个大云包 + 5~7 个顶层小云包
+// 每个云包画成压扁的白色径向渐变（核心实、边缘软）
+for (const [px, py, rx, ry] of puffs) {
+  const g = x.createRadialGradient(px, py, 0, px, py, rx)
+  g.addColorStop(0, 'rgba(255, 255, 255, 1)')
+  g.addColorStop(0.6, 'rgba(255, 255, 255, 0.94)')
+  g.addColorStop(0.86, 'rgba(255, 255, 255, 0.42)')
+  g.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  x.save()
+  x.translate(px, py)
+  x.scale(1, ry / rx)
+  x.translate(-px, -py)
+  x.fillStyle = g
+  x.beginPath()
+  x.arc(px, py, rx, 0, Math.PI * 2)
+  x.fill()
+  x.restore()
+}</code></pre>
+<p>白模画完，接下来的两段合成决定了云的颜色和体积感。注意<code>source-in</code> 的渐变是「上浅下深」的 <code>top → bottom</code>，而 <code>source-atop</code> 的光源统一偏左上，让所有云包共享同一个受光方向：</p>
+<pre><code class="language-ts">// 着色：只给已有的云形上色（source-in），上浅下深
+x.globalCompositeOperation = 'source-in'
+const tint = x.createLinearGradient(0, CLOUD_H * 0.1, 0, CLOUD_H * 0.95)
+tint.addColorStop(0, top)
+tint.addColorStop(1, bottom)
+x.fillStyle = tint
+x.fillRect(0, 0, CLOUD_W, CLOUD_H)
+
+// 体积：左上受光的柔光（source-atop 只落在云上）
+x.globalCompositeOperation = 'source-atop'
+for (const [px, py, rx] of puffs) {
+  const hx = px - rx * 0.28
+  const hy = py - rx * 0.34
+  const g = x.createRadialGradient(hx, hy, 0, hx, hy, rx * 0.9)
+  g.addColorStop(0, 'rgba(255, 255, 255, 0.3)')
+  g.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  x.fillStyle = g
+  x.beginPath()
+  x.arc(hx, hy, rx * 0.9, 0, Math.PI * 2)
+  x.fill()
+}
+x.globalCompositeOperation = 'source-over'</code></pre>
+
+<h3>2. 叶片贴图：一条叶脉路径画两遍</h3>
+<p>叶形是一对闭合的贝塞尔曲线（叶尖朝上、略向 <code>bend</code> 偏移），叶身用横向渐变做出「两侧略深、中间通透」的半透明质感。真正让叶片有辨识度的是叶脉：主脉从叶柄弯向叶尖，两侧各伸出 5～6 条越往叶尖越短的侧脉，全部放进同一个 <code>veins()</code> 路径，先带阴影宽描、再关阴影细描：</p>
+<pre><code class="language-ts">const veins = () => {
+  x.beginPath()
+  x.moveTo(0, L / 2)
+  x.quadraticCurveTo(bend * L * 0.4, 0, bend * L, -L / 2)
+  const pairs = 5 + Math.floor(rnd() * 2)
+  for (let i = 0; i &lt; pairs; i++) {
+    const t = 0.14 + (i / pairs) * 0.72
+    const y0 = L / 2 - L * t
+    const reach = Wd * 0.44 * (1 - t * 0.62)
+    const rise = L * 0.12
+    for (const sgn of [-1, 1]) {
+      x.moveTo(bend * L * t * t, y0)
+      x.quadraticCurveTo(sgn * reach * 0.55, y0 - rise * 0.35, sgn * reach, y0 - rise)
+    }
+  }
+}
+x.lineCap = 'round'
+x.shadowColor = rgba(vein, 0.9)
+x.shadowBlur = 9
+x.strokeStyle = rgba(vein, 0.46)
+x.lineWidth = 4.4
+veins()
+x.stroke()
+x.shadowBlur = 0
+x.strokeStyle = rgba(vein, 0.95)
+x.lineWidth = 1.5
+veins()
+x.stroke()</code></pre>
+<p>叶脉的发光只存在于烘焙阶段，运行时的每帧绘制完全没有阴影模糊——这是把「贵的效果」压进一次性贴图的典型做法。</p>
+
+<h3>3. 静态层：天空与湖面一次画完</h3>
+<p><code>buildLightSky()</code> 里的 <code>wash()</code> 是一个局部辅助函数：画一团「中心 <code>a</code> → 0.55 处 <code>0.45a</code> → 边缘 0」的径向渐变。天空的部分直接用它在 6 个位置铺色；湖面的部分则是先画完水色渐变，再 <code>clip</code> 到湖面矩形里，罩上 3 团浅蓝浅粉光晕和一道斜向光带——光只叠加，不改动水色本身：</p>
+<pre><code class="language-ts">const lakeY = h * lakeTop           // lakeTop = 0.66
+const lakeH = h - lakeY
+const water = x.createLinearGradient(0, lakeY, 0, h)
+water.addColorStop(0, 'rgba(255, 248, 251, 0.88)')
+water.addColorStop(0.25, 'rgba(232, 242, 252, 0.78)')
+water.addColorStop(1, 'rgba(208, 232, 246, 0.82)')
+x.fillStyle = water
+x.fillRect(0, lakeY, w, lakeH)
+
+// 江面再罩一层浅蓝 / 浅粉的光：clip 到湖面后叠加
+x.save()
+x.beginPath()
+x.rect(0, lakeY, w, lakeH)
+x.clip()
+wash(w * 0.2, lakeY + lakeH * 0.32, minSide * 0.58, '#b7dcfb', 0.52)
+wash(w * 0.8, lakeY + lakeH * 0.26, minSide * 0.62, '#fbc2db', 0.52)
+wash(w * 0.48, h * 1.02, minSide * 0.52, '#d3e8fd', 0.42)
+// 自右上（晨光方向）斜洒下来的一片浅色光带
+const spill = x.createLinearGradient(w * 0.96, lakeY, w * 0.22, h)
+spill.addColorStop(0, 'rgba(255, 236, 245, 0.6)')
+spill.addColorStop(0.45, 'rgba(255, 255, 255, 0.14)')
+spill.addColorStop(1, 'rgba(204, 231, 253, 0.36)')
+x.fillStyle = spill
+x.fillRect(0, lakeY, w, lakeH)
+x.restore()</code></pre>
+<p>紧接着在同一张离屏画布上画水平线与 7 条水纹带：水平线是一条只有 6px 高、中心白色 0.6 的纵向渐变；水纹带按 <code>0.12 + i * 0.13</code> 的比例从湖面向下排开，每条是一个上下透明、中间白色 0.1 或 0.15 的窄渐变条（高度 <code>amp * 2 + 8</code>，<code>amp = 3 + (i % 3) * 2</code>），相邻两条的透明度交替：</p>
+<pre><code class="language-ts">// 水平线微光
+const hl = x.createLinearGradient(0, lakeY - 3, 0, lakeY + 3)
+hl.addColorStop(0, 'rgba(255,255,255,0)')
+hl.addColorStop(0.5, 'rgba(255,255,255,0.6)')
+hl.addColorStop(1, 'rgba(255,255,255,0)')
+x.fillStyle = hl
+x.fillRect(0, lakeY - 3, w, 6)
+
+// 波光粼粼的水纹带
+for (let i = 0; i &lt; 7; i++) {
+  const wy = lakeY + (h - lakeY) * (0.12 + i * 0.13)
+  const amp = 3 + (i % 3) * 2
+  const wave = x.createLinearGradient(0, wy - amp - 4, 0, wy + amp + 4)
+  wave.addColorStop(0, 'rgba(255,255,255,0)')
+  wave.addColorStop(0.5, `rgba(255, 255, 255, ${0.1 + (i % 2) * 0.05})`)
+  wave.addColorStop(1, 'rgba(255,255,255,0)')
+  x.fillStyle = wave
+  x.fillRect(0, wy - amp - 4, w, amp * 2 + 8)
+}</code></pre>
+
+<h3>4. 每帧绘制：云按层序、叶片按 cos 翻转</h3>
+<p><code>drawLight()</code> 先清屏、贴静态层，然后用同一个 <code>source-over</code> 循环画云与叶片。云每次按 <code>CLOUD_W * cl.s</code> 的目标尺寸绘制并叠加上下浮动；叶片每次 <code>save/translate/rotate/scale</code> 后贴图，缩放里的 <code>squash</code> 就是上一节的翻转压缩：</p>
+<pre><code class="language-ts">// 云：由远及近依次绘制（source-over），近处的云遮住远处的云
+x.globalCompositeOperation = 'source-over'
+for (const cl of clouds) {
+  const cw = CLOUD_W * cl.s
+  const ch = CLOUD_H * cl.s
+  const y = cl.y + Math.sin(time * 0.18 + cl.bob) * 5
+  x.globalAlpha = lerp(0.7, 0.96, cl.depth)
+  x.drawImage(cl.sprite, cl.x - cw / 2, y - ch / 2, cw, ch)
+}
+x.globalAlpha = 1
+
+// 叶片：横向按 cos 压缩 = 叶片在空中翻转
+for (const lf of leaves) {
+  const cs = Math.cos(lf.flip)
+  const squash = Math.abs(cs) &lt; 0.28 ? (cs &lt; 0 ? -0.28 : 0.28) : cs
+  x.save()
+  x.translate(lf.x, lf.y)
+  x.rotate(lf.rot)
+  x.scale(lf.size * squash, lf.size)
+  x.globalAlpha = lf.alpha
+  x.drawImage(lf.sprite, -LEAF_SIZE / 2, -LEAF_SIZE / 2)
+  x.restore()
+}
+x.globalAlpha = 1</code></pre>
+<p>接下来的粼光、浮尘、雨滴涟漪都画在 <code>lighter</code> 模式下（注意代码直到第 7 步才切回 <code>source-over</code>，所以浮尘和涟漪也是加法叠加）；第 7、8 步才处理凹痕、划痕与回拢圈。划痕不裁剪到湖面区域，直接画在指针所在处，所以划过天空时也能看到压痕。</p>
+
+<h3>5. 指针推动与叶片运动</h3>
+<p>推离逻辑在 <code>updateLight(dt)</code> 末尾，一次遍历完成。浮尘和叶片只差一个距离阈值与强度系数，按住指针时两个系数同时放大：</p>
+<pre><code class="language-ts">if (mouse.inWindow) {
+  const R = 64 * (pointerDown ? 1.5 : 1)
+  const strength = 30 * (pointerDown ? 2.2 : 1)
+  for (const m of motes) {
+    const dx = m.x - smoothX
+    const dy = m.y - smoothY
+    const d2 = dx * dx + dy * dy
+    if (d2 &gt;= R * R) continue
+    const d = Math.sqrt(d2) || 1
+    const f = (1 - d / R) * strength * dt
+    m.vx += (dx / d) * f * m.depth
+    m.vy += (dy / d) * f * m.depth
+  }
+  const LR = R * 1.8
+  for (const lf of leaves) {
+    const dx = lf.x - smoothX
+    const dy = lf.y - smoothY
+    const d2 = dx * dx + dy * dy
+    if (d2 &gt;= LR * LR) continue
+    const d = Math.sqrt(d2) || 1
+    const f = (1 - d / LR) * strength * dt * 6
+    lf.kx += (dx / d) * f
+    lf.ky += (dy / d) * f
+  }
+}</code></pre>
+<p>叶片自己的积分则把「风速 + 被推偏移 + 摇曳」相加，偏移项独立衰减，出界后重置 <code>kx/ky</code> 并从左侧或上缘重新入场：</p>
+<pre><code class="language-ts">for (const lf of leaves) {
+  lf.sway += lf.swaySpeed * dt
+  lf.flip += lf.flipSpeed * dt
+  lf.rot += lf.vrot * dt
+  lf.x += (lf.vx + lf.kx + Math.sin(lf.sway) * 22) * dt
+  lf.y += (lf.vy + lf.ky + Math.cos(lf.sway * 0.8) * 12) * dt
+  lf.kx *= Math.max(0, 1 - 1.6 * dt)
+  lf.ky *= Math.max(0, 1 - 1.6 * dt)
+  const m = 70
+  if (lf.x &gt; cssW + m || lf.y &gt; cssH + m) {
+    if (Math.random() &lt; 0.55) {
+      lf.x = -m
+      lf.y = rand(-0.1, 0.9) * cssH
+    } else {
+      lf.x = rand(-0.1, 0.9) * cssW
+      lf.y = -m
+    }
+    lf.kx = 0
+    lf.ky = 0
+  }
+}</code></pre>
+
+<h3>6. 水面反馈：凹痕、亮环、回拢圈与划痕</h3>
+<p>暗部与亮部被拆成两段绘制，中间切一次合成模式。凹痕和亮环的尺寸都由 <code>smoothSpd</code> 驱动，按下时再加一档：</p>
+<pre><code class="language-ts">// 暗部：指尖凹痕（切回 source-over，把水面压暗）
+x.globalCompositeOperation = 'source-over'
+if (mouse.inWindow) {
+  const ds = 30 + smoothSpd * 0.035 + (pointerDown ? 18 : 0)
+  x.globalAlpha = 0.5 + (pointerDown ? 0.28 : 0)
+  x.drawImage(dentSprite(), smoothX - ds / 2, smoothY - ds / 2, ds, ds)
+}
+x.globalAlpha = 1
+
+// 亮部：凹痕反光 + 按压回拢圈（lighter）
+x.globalCompositeOperation = 'lighter'
+if (mouse.inWindow) {
+  const rs = 34 + smoothSpd * 0.045 + (pointerDown ? 20 : 0)
+  x.globalAlpha = 0.55 + (pointerDown ? 0.3 : 0)
+  x.drawImage(dimpleRimSprite(), smoothX - rs / 2, smoothY - rs / 2, rs, rs)
+}
+for (const p of pressPulses) {
+  const f = clamp(p.life / p.maxLife, 0, 1)
+  const r = 6 + (1 - f) * 20
+  const size = r / 0.42
+  x.globalAlpha = 0.55 * f
+  x.drawImage(ring, p.x - size / 2, p.y - size / 2, size, size)
+}
+x.globalAlpha = 1
+x.globalCompositeOperation = 'source-over'</code></pre>
+<p>循环里的 <code>ring</code> 是循环外一次性取出的 <code>ringSprite('#d89a4e')</code>，与雨滴涟漪共用同一张琥珀色波环贴图。划痕在完整代码里分两遍描边：切到 <code>lighter</code> 之前，先用 <code>rgba(44, 94, 107, 0.22 * fade)</code>、线宽 4.5 画出暗沟；切到 <code>lighter</code> 之后，再用同一组点列以 <code>rgba(255, 247, 224, 0.4 * fade)</code>、线宽 1.6 描一道亮线。两条线叠在一起，形成「沟 + 切光」的立体感。</p>
+
+<h3>7. 主循环与平滑指针</h3>
+<p><code>animate(ts)</code> 是整个组件的节拍器：<code>dtMs</code> 被夹在 50ms 以内，避免切换标签页回来时出现巨大步进；指针位置与速度在这里平滑；主题切换期间（<code>isSwitching</code>）跳过更新与绘制：</p>
+<pre><code class="language-ts">function animate(ts: number) {
+  rafId = requestAnimationFrame(animate)
+  if (document.hidden) return
+  const dtMs = Math.min(ts - lastTs, 50)
+  lastTs = ts
+  const dt = dtMs / 1000
+  time += dt
+
+  if (mouse.inWindow) {
+    const k = Math.min(1, 7 * dt)
+    smoothX += (mouse.x - smoothX) * k
+    smoothY += (mouse.y - smoothY) * k
+    const inst = Math.hypot(smoothX - prevSx, smoothY - prevSy) / Math.max(dt, 1e-3)
+    smoothSpd += (Math.min(inst, 2600) - smoothSpd) * Math.min(1, 8 * dt)
+    prevSx = smoothX
+    prevSy = smoothY
+  } else {
+    smoothSpd *= Math.max(0, 1 - 6 * dt)
+  }
+
+  if (!isSwitching.value) {
+    if (props.isDark) {
+      updateDark(dt)
+      drawDark()
+    } else {
+      updateLight(dt)
+      drawLight()
+    }
+  }
+}</code></pre>
+<p>完整代码里还有两处入口细节：首次进入时若 <code>smoothX &lt; -500</code>，会先把平滑指针直接对位到 <code>mouse.x/y</code>，而不是从屏幕外飞过来；<code>interactMove</code> 里则用 <code>lastMouseX &lt; -500</code> 判断「是否刚进入窗口」——刚进入只弹一个回拢圈，之后除非按住指针，移动本身不会再生成任何划痕。另外 <code>lastTs</code> 在挂载时用 <code>performance.now()</code> 初始化，循环里再以 <code>if (lastTs === 0) lastTs = ts</code> 兜底。</p>
+
+<h3>8. 减弱动效下的精确行为</h3>
+<p><code>REDUCED</code> 在模块加载时读取一次 <code>prefers-reduced-motion: reduce</code>。它并不等于「完全静止」，而是针对性地减量与去动态：</p>
+<pre><code class="language-ts">const leafCount = Math.round(clamp(cssW / 90, 10, 20) * (REDUCED ? 0.5 : 1))
+for (let i = 0; i &lt; leafCount; i++) {
+  const tint = LEAF_TINTS[i % LEAF_TINTS.length]!
+  leaves.push({
+    x: rand(-0.1, 1.1) * cssW,
+    y: rand(-0.1, 1.05) * cssH,
+    vx: REDUCED ? 0 : rand(26, 74),
+    vy: REDUCED ? 0 : rand(16, 48),
+    kx: 0,
+    ky: 0,
+    rot: rand(0, Math.PI * 2),
+    vrot: REDUCED ? 0 : rand(-1.1, 1.1),
+    flip: rand(0, Math.PI * 2),
+    flipSpeed: REDUCED ? 0 : rand(0.9, 2.4) * (Math.random() &lt; 0.5 ? -1 : 1),
+    sway: rand(0, Math.PI * 2),
+    swaySpeed: REDUCED ? 0 : rand(0.6, 1.5),
+    size: rand(0.5, 1),
+    alpha: rand(0.55, 0.9),
+    sprite: leafSprite(tint.vein, tint.body, i + 1)
+  })
+}</code></pre>
+<p>具体来说：云 9 → 6 朵且 <code>vx = 0</code>（但仍保留 5px 的上下浮动）；叶片数量减半、风速 / 旋转 / 翻转 / 摇曳速度全部归零（位置更新里的 <code>sin(sway) * 22</code> 与 <code>cos(sway * 0.8) * 12</code> 在 <code>swaySpeed = 0</code> 时退化成常量偏移，所以叶片仍会匀速飘移，而不是完全钉住）；浮尘数量乘 0.6（首页 60 时受下限 20 约束，从 30 颗降到 20 颗）但仍会上浮；偶发的雨滴涟漪被关掉（<code>if (!REDUCED)</code>）；粼光呼吸与指针交互不受影响。这些细节在代码里都是逐项判断的，没有「一档全关」的偷懒开关，所以开启减弱动效后的画面依然是完整的「晨曦湖岸」，只是安静了很多。</p>
+<p><span>Canvas</span> <span>生成艺术</span> <span>离屏烘焙</span> <span>交互设计</span></p>
+</article></div>
+    <script>
+      (() => {
+        const root = document.getElementById('loadback')
+        const app = document.getElementById('app')
+        const track = root.querySelector('.track')
+        const beam = root.querySelector('.beam')
+        const value = root.querySelector('#load-value')
+        const stage = root.querySelector('#load-stage')
+        const copy = root.querySelector('.copy')
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+        const started = performance.now()
+        const poems = [
+          '林深见鹿，海蓝见鲸',
+          '妄念浮响，昨梦今语',
+          '闲身翻为蜗争笑，世味聊从蝶梦看',
+          '冷影共玄眠雨夜，暖辉同皓醒黎曦',
+          '祸兮福之所倚，福兮祸之所伏',
+          '命不在我，时也命也'
+        ]
+        let target = 0, shown = 0, raf = 0, last = started, failed = false
+        let poem = 0, rotateTimer = 0, changeTimer = 0
+        app.inert = true
+        function rotate() {
+          copy.classList.add('changing')
+          changeTimer = setTimeout(() => {
+            copy.classList.add('poem')
+            root.querySelector('#loadbacktext').textContent = poems[poem++ % poems.length]
+            root.querySelector('#loadbacktexteng').textContent = ''
+            copy.classList.remove('changing')
+            rotateTimer = setTimeout(rotate, 4400)
+          }, reduce ? 0 : 500)
+        }
+        if (!reduce) rotateTimer = setTimeout(rotate, 3800)
+        function stopPoems() {
+          clearTimeout(rotateTimer)
+          clearTimeout(changeTimer)
+          copy.classList.remove('changing')
+        }
+        function report(label) {
+          if (stage.textContent !== label) stage.textContent = label
+        }
+        function paint(now) {
+          raf = 0
+          const dt = Math.max(0, now-last)
+          last = now
+          // 只插值到已完成的任务，网络中断时进度自然停住。
+          shown = reduce ? target : shown + (target-shown)*(1-Math.exp(-dt/135))
+          if (target-shown < .45) shown = target
+          const n = Math.floor(shown)
+          beam.style.width = shown + '%'
+          track.setAttribute('aria-valuenow', String(n))
+          value.textContent = n + '%'
+          if (shown < target) raf = requestAnimationFrame(paint)
+          else if (shown === 100) {
+            report('准备就绪')
+            setTimeout(leave, reduce ? 0 : Math.max(230, started+1570-now))
+          }
+        }
+        function progress(percent, label) {
+          if (failed || window.__loadingComplete) return
+          target = Math.max(target, Math.min(99,percent))
+          report(label)
+          if (!raf && target > shown) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function finish() {
+          if (failed || window.__loadingComplete) return
+          window.__loadingComplete = true
+          stopPoems()
+          window.dispatchEvent(new Event('loading-complete'))
+          target = 100
+          if (!raf) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function leave() {
+          if (window.__revealDone) return
+          window.__revealDone = true
+          root.classList.add('leaving')
+          window.removeEventListener('resize',resize)
+          clearTimeout(resizeId)
+          const remove = () => {
+            app.inert = false
+            root.remove()
+            window.removeEventListener('error', resourceError, true)
+            delete window.__siteLoader
+          }
+          if (reduce) remove()
+          else setTimeout(remove,740)
+        }
+        function error(label) {
+          if (failed || window.__loadingComplete) return
+          failed = true
+          cancelAnimationFrame(raf)
+          stopPoems()
+          report(label + '未能完成')
+        }
+        function resourceError(event) {
+          const el = event.target
+          if (el instanceof HTMLScriptElement && el.type === 'module') error('加载页面')
+          if (el instanceof HTMLLinkElement && el.rel === 'stylesheet') error('加载样式')
+        }
+        window.addEventListener('error', resourceError, true)
+        window.__siteLoader = { progress, finish, error }
+
+        // 静态星尘只在尺寸变化时采样。移动的光点和流星由独立小元素合成。
+        const sky = root.querySelector('.sky')
+        const canvas = sky.querySelector('canvas')
+        const ctx = canvas.getContext('2d')
+        let resizeId = 0
+        // 白天的云海沿屏幕边缘分层。只在首次绘制和调整窗口时生成。
+        function clouds(w, h, rand) {
+          const span = Math.min(w, h)
+          function bank(x, y, size, side, shades, opacity) {
+            ctx.save()
+            ctx.translate(x, y)
+            ctx.scale(side*size, size)
+            ctx.globalAlpha = opacity
+            const g = ctx.createLinearGradient(0, -130, 0, 120)
+            shades.forEach((color, i) => g.addColorStop(i/(shades.length-1), color))
+            ctx.fillStyle = g
+            ctx.fill(new Path2D('M-60 -101 Q-19 -153 26 -118 C76 -141 122 -93 115 -64 Q141 -74 159 -53 C172 -77 227 -61 224 -19 Q255 -40 276 -17 Q315 -43 333 3 Q366 -6 372 19 Q432 25 505 29 C380 43 256 33 225 43 Q315 45 386 62 C468 65 497 107 560 125 L-60 150Z'))
+            ctx.restore()
+          }
+          const cool = ['#fffefe','#fffaffbd','#d5deff57','#ebebff00']
+          const warm = ['#fff9ee','#fff8fcee','#ffc4d265','#ffe2ee00']
+          const size = Math.min(1.7,Math.max(.6, w/1050))
+          bank(0, h*.30,size*.76,1,cool,.76)
+          bank(w, h*.20,size*.61,-1,cool,.72)
+          bank(w, h*.66,size,-1,cool,.9)
+          bank(0, h*.75,size*1.17,1,warm,.85)
+          bank(w, h*.91,size*1.42,-1,warm,.98)
+          bank(0, h*1.04,size*1.5,1,cool,.91)
+          for (let i=0; i<Math.min(1000,w*h/1400); i++) {
+            const x=rand()*w, y=rand()*h, r=.35+rand()**6*span*.004
+            ctx.globalAlpha = .3+.64*rand()
+            ctx.fillStyle = i%8 ? '#fff' : '#ffc98b'
+            ctx.beginPath()
+            ctx.arc(x,y,r,0,2*Math.PI)
+            ctx.fill()
+          }
+        }
+        function field() {
+          if (!ctx) return
+          const w = sky.clientWidth, h = sky.clientHeight
+          const dpr = Math.min(2, window.devicePixelRatio || 1)
+          canvas.width = Math.round(w*dpr)
+          canvas.height = Math.round(h*dpr)
+          ctx.setTransform(dpr,0,0,dpr,0,0)
+          let seed = 8128
+          const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+          if (!document.documentElement.classList.contains('dark')) return clouds(w,h,rand)
+          const scatter = () => (rand()+rand()+rand()+rand()-2)*.5
+          const span = Math.min(w,h)
+          const band = t => h*(.84 - .69*t + .05*Math.sin(9*t))
+          ctx.globalCompositeOperation = 'lighter'
+          for (let i=0; i<170; i++) {
+            const t = rand()*1.2-.1
+            const x = t*w, y = band(t)+scatter()*span*.43, r = (rand()*.15+.02)*span
+            const g = ctx.createRadialGradient(x,y,0,x,y,r)
+            const color = t < .48 ? '87,165,255' : rand()<.5 ? '140,126,247' : '235,116,194'
+            g.addColorStop(0,'rgba('+color+','+(.075*Math.abs(t-.5)*2)+')')
+            g.addColorStop(1,'rgba('+color+',0)')
+            ctx.fillStyle = g
+            ctx.fillRect(x-r,y-r,2*r,2*r)
+          }
+          const count = Math.min(5200, w*h/320+500)
+          for (let i=0; i<count; i++) {
+            const t = rand(), x = w*t, y = i % 3 ? band(t)+scatter()*span*.4 : h*rand()
+            const r = .36+rand()**5*1.36
+            ctx.globalAlpha = (rand()*.7+.16) * Math.min(1,.32 + Math.abs(t-.5)*1.6)
+            ctx.fillStyle = i%7 ? '#cadaff' : '#ffcbde'
+            ctx.fillRect(x,y,r,r)
+            if (i%60===1) {
+              const g = ctx.createRadialGradient(x,y,0,x,y,9)
+              g.addColorStop(0,'#a2caff8a')
+              g.addColorStop(1,'#7389ff00')
+              ctx.fillStyle = g
+              ctx.fillRect(x-9,y-9,18,18)
+            }
+          }
+        }
+        function resize() {
+          clearTimeout(resizeId)
+          resizeId = setTimeout(field,120)
+        }
+        if (!document.documentElement.classList.contains('dark')) {
+          const petals = [[6,34,20],[21,22,15],[15,69,26],[36,84,16],[71,18,19],[81,41,14],[92,31,26],[88,76,23],[65,88,13]]
+          petals.forEach(([x,y,s],i) => {
+            const el = document.createElement('i')
+            el.className = 'petal'
+            el.style.cssText = 'left:'+x+'%;top:'+y+'%;--size:'+s+'px;--angle:'+(i*53)+'deg;--time:'+(5+i%4)+'s;--delay:-'+(i*1.7)+'s'
+            sky.appendChild(el)
+          })
+        }
+        field()
+        window.addEventListener('resize',resize)
+        ;[[9,63],[15,34],[28,53],[32,19],[24,78],[42,85],[63,12],[68,52],[76,34],[87,24],[94,43],[80,77],[9,18],[64,83],[5,83],[88,63]].forEach(([x,y],i)=>{
+          const el = document.createElement('i')
+          el.className = 'spark'
+          el.style.cssText = 'left:'+x+'%;top:'+y+'%;--s:'+(6+i*7%10)+'px;--period:'+(1.6+i%5*.44)+'s;animation-delay:-'+(i*.41)+'s'
+          sky.appendChild(el)
+        })
+      })()
+    </script>
+    
+    <!-- 结构化数据 -->
+    <link rel="stylesheet" crossorigin href="/assets/index-YqTBYW55.css">
+</body>
+</html>

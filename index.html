@@ -10,7 +10,8 @@
       - script-src 限制为自身 + 加载动画内联脚本 + 诗词 SDK 的 CDN
       - connect-src 限制为自身 + Web3Forms / 今日诗词 API
       - img-src / connect-src 里的 blob: 是必须的：
-        three.js GLTFLoader 会把 VRM 模型的内嵌贴图转成 blob: URL 再解码，缺了会报"模型加载失败"
+        three.js GLTFLoader 会把页脚 3D 角色模型（assets/3D/loli_web.glb）的内嵌贴图转成 blob: URL 再解码，
+        缺了会报"模型加载失败"
       - style-src 需要 'unsafe-inline'（Vite 构建产物与 Vue 内联样式绑定）
     -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.jinrishici.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https://api.web3forms.com https://v2.jinrishici.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
@@ -18,7 +19,7 @@
     <!-- 短路径兼容：直接访问 /blog 或 /blog/1 时转换为 hash 路由 /#/blog -->
     <script>
       (function () {
-        var path = window.location.pathname;
+        var path = window.location.pathname.replace(/\/+$/, '');
         if (!window.location.hash && path.indexOf('/blog') === 0) {
           window.history.replaceState(null, '', '/#' + path + window.location.search);
         }
@@ -26,27 +27,30 @@
     </script>
 
     <!-- 基础 SEO -->
-    <title>星梦·幻生</title>
-    <meta name="description" content="余诺的个人作品集网站 - 全栈开发者，专注于前端开发、后端开发、编程竞赛。展示我的项目作品、技术博客和技能经验。">
+    <title>余诺 - 全栈开发者 | 星梦·幻生 个人作品集</title>
+    <meta name="description" content="余诺的个人作品集与技术博客：全栈开发者，专注前端开发、后端开发与编程竞赛，展示项目作品、技术文章和技能经验。">
     <meta name="keywords" content="余诺,全栈开发,前端开发,后端开发,Vue,React,TypeScript,Node.js,编程,作品集,技术博客">
     <meta name="author" content="余诺">
-    <meta name="robots" content="index, follow">
-    <link rel="canonical" href="https://www.continueyn.site">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="https://www.continueyn.site/">
+    <link rel="alternate" type="application/rss+xml" title="余诺的技术博客" href="/feed.xml">
     
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
-    <meta property="og:url" content="https://www.continueyn.site">
-    <meta property="og:title" content="余诺 - 全栈开发者 | 个人作品集">
-    <meta property="og:description" content="余诺的个人作品集网站 - 全栈开发者，专注于前端开发、后端开发、编程竞赛。展示我的项目作品、技术博客和技能经验。">
+    <meta property="og:site_name" content="星梦·幻生">
+    <meta property="og:url" content="https://www.continueyn.site/">
+    <meta property="og:title" content="余诺 - 全栈开发者 | 星梦·幻生 个人作品集">
+    <meta property="og:description" content="余诺的个人作品集与技术博客：全栈开发者，专注前端开发、后端开发与编程竞赛，展示项目作品、技术文章和技能经验。">
     <meta property="og:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    <meta property="og:image:alt" content="余诺的个人作品集">
     <meta property="og:locale" content="zh_CN">
     
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:url" content="https://www.continueyn.site">
-    <meta name="twitter:title" content="余诺 - 全栈开发者 | 个人作品集">
-    <meta name="twitter:description" content="余诺的个人作品集网站 - 全栈开发者，专注于前端开发、后端开发、编程竞赛。展示我的项目作品、技术博客和技能经验。">
-    <meta name="twitter:image" content="https://continueyn.github.io/assets/images/user.jpg">
+    <meta name="twitter:url" content="https://www.continueyn.site/">
+    <meta name="twitter:title" content="余诺 - 全栈开发者 | 星梦·幻生 个人作品集">
+    <meta name="twitter:description" content="余诺的个人作品集与技术博客：全栈开发者，专注前端开发、后端开发与编程竞赛，展示项目作品、技术文章和技能经验。">
+    <meta name="twitter:image" content="https://www.continueyn.site/assets/images/user.jpg">
     
     <!-- 主题颜色 -->
     <meta name="theme-color" content="#c3e3ff">
@@ -292,9 +296,9 @@
         #loadback .comet, #loadback .traveler { display: none }
       }
     </style>
-  <script type="module" crossorigin src="/assets/index-CCfKeFGd.js"></script>
+  <script type="module" crossorigin src="/assets/index-Cy3qrkBr.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/vendor-Cn4i2QXC.js">
-  <link rel="modulepreload" crossorigin href="/assets/lucide-B-_Bdbnx.js">
+  <link rel="modulepreload" crossorigin href="/assets/lucide-xJR71AG3.js">
   <link rel="modulepreload" crossorigin href="/assets/aos-B5LL9sPA.js">
   
 </head>
@@ -479,7 +483,33 @@
         </div>
       </div>
     </div>
-    <div id="app"></div>
+    <div id="app"><main class="seo-static">
+<h1>余诺的个人作品集 · 星梦·幻生</h1>
+<p>余诺的个人作品集与技术博客：全栈开发者，专注前端开发、后端开发与编程竞赛，展示项目作品、技术文章和技能经验。</p>
+<nav aria-label="站点导航">
+<ul>
+<li><a href="/">首页</a></li>
+<li><a href="/blog/">技术博客</a></li>
+<li><a href="https://github.com/ContinueYN" rel="me">GitHub</a></li>
+</ul>
+</nav>
+<section>
+<h2>最新文章</h2>
+<ul>
+<li><a href="/blog/42/">作品集性能复盘（六）浅色首页里，谁在画银河</a> <time datetime="2026-12-29">2026-12-29</time></li>
+<li><a href="/blog/41/">作品集性能复盘（五）切了五次页面，谁还留着上一页</a> <time datetime="2026-12-29">2026-12-29</time></li>
+<li><a href="/blog/40/">作品集性能复盘（四）黑洞的泛光和猫耳少女的骨骼</a> <time datetime="2026-12-29">2026-12-29</time></li>
+<li><a href="/blog/39/">作品集性能复盘（三）玻璃移动时，谁在反复量尺寸</a> <time datetime="2026-12-29">2026-12-29</time></li>
+<li><a href="/blog/38/">作品集性能复盘（二）一条流沙要擦掉多少画布</a> <time datetime="2026-12-29">2026-12-29</time></li>
+<li><a href="/blog/37/">作品集性能复盘（一）从 MY SKILL 的两个 L 说起</a> <time datetime="2026-12-29">2026-12-29</time></li>
+<li><a href="/blog/28/">STU-auto-auth：校园网自动认证守护进程的连接检测与重试设计</a> <time datetime="2026-12-21">2026-12-21</time></li>
+<li><a href="/blog/27/">GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈</a> <time datetime="2026-12-21">2026-12-21</time></li>
+<li><a href="/blog/26/">GomokuMind（上）：五种五子棋策略的搜索算法与性能对比</a> <time datetime="2026-12-21">2026-12-21</time></li>
+<li><a href="/blog/25/">dsh-vscode：把编码智能体接进编辑器——MCP 桥、会话管理与 Diff 审批流</a> <time datetime="2026-12-21">2026-12-21</time></li>
+</ul>
+<p><a href="/blog/">查看全部 42 篇文章</a></p>
+</section>
+</main></div>
     <script>
       (() => {
         const root = document.getElementById('loadback')
@@ -693,19 +723,34 @@
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
-      "@type": "Person",
-      "name": "余诺",
-      "url": "https://continueyn.github.io",
-      "description": "全栈开发者，专注于前端开发、后端开发、编程竞赛",
-      "jobTitle": "全栈开发者",
-      "skills": ["前端开发", "后端开发", "Vue", "React", "TypeScript", "Node.js", "Python"],
-      "knowsAbout": ["Web开发", "全栈开发", "编程竞赛"],
-      "sameAs": [
-        "https://github.com/ContinueYN",
-        "https://blog.csdn.net"
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.continueyn.site/#website",
+          "url": "https://www.continueyn.site/",
+          "name": "星梦·幻生",
+          "description": "余诺的个人作品集与技术博客",
+          "inLanguage": "zh-CN",
+          "publisher": { "@id": "https://www.continueyn.site/#person" }
+        },
+        {
+          "@type": "Person",
+          "@id": "https://www.continueyn.site/#person",
+          "name": "余诺",
+          "url": "https://www.continueyn.site/",
+          "image": "https://www.continueyn.site/assets/images/user.jpg",
+          "description": "全栈开发者，专注于前端开发、后端开发、编程竞赛",
+          "jobTitle": "全栈开发者",
+          "skills": ["前端开发", "后端开发", "Vue", "React", "TypeScript", "Node.js", "Python"],
+          "knowsAbout": ["Web开发", "全栈开发", "编程竞赛"],
+          "sameAs": [
+            "https://github.com/ContinueYN",
+            "https://blog.csdn.net"
+          ]
+        }
       ]
     }
     </script>
-<link rel="stylesheet" crossorigin href="/assets/index-B7-98aOY.css">
+<link rel="stylesheet" crossorigin href="/assets/index-YqTBYW55.css">
 </body>
 </html>

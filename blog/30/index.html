@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+    <!--
+      内容安全策略（GitHub Pages 无法设置 HTTP 响应头，只能用 meta 标签）：
+      - script-src 限制为自身 + 加载动画内联脚本 + 诗词 SDK 的 CDN
+      - connect-src 限制为自身 + Web3Forms / 今日诗词 API
+      - img-src / connect-src 里的 blob: 是必须的：
+        three.js GLTFLoader 会把页脚 3D 角色模型（assets/3D/loli_web.glb）的内嵌贴图转成 blob: URL 再解码，
+        缺了会报"模型加载失败"
+      - style-src 需要 'unsafe-inline'（Vite 构建产物与 Vue 内联样式绑定）
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.jinrishici.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https://api.web3forms.com https://v2.jinrishici.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+
+    <!-- 短路径兼容：直接访问 /blog 或 /blog/1 时转换为 hash 路由 /#/blog -->
+    <script>
+      (function () {
+        var path = window.location.pathname.replace(/\/+$/, '');
+        if (!window.location.hash && path.indexOf('/blog') === 0) {
+          window.history.replaceState(null, '', '/#' + path + window.location.search);
+        }
+      })();
+    </script>
+
+    <!-- 基础 SEO -->
+    <title>npm run build 到 GitHub Pages：类型检查、Rollup 打包与产物交付链路 - 余诺的博客</title>
+    <meta name="description" content="vue-tsc 查类型、Rollup 打包、Actions 发布 dist 到 Pages，附 Docker 备选。">
+    <meta name="keywords" content="Vite,TypeScript,Rollup,GitHub Actions,CI/CD,余诺,技术博客">
+    <meta name="author" content="余诺">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="https://www.continueyn.site/blog/30/">
+    <link rel="alternate" type="application/rss+xml" title="余诺的技术博客" href="/feed.xml">
+    
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="星梦·幻生">
+    <meta property="og:url" content="https://www.continueyn.site/blog/30/">
+    <meta property="og:title" content="npm run build 到 GitHub Pages：类型检查、Rollup 打包与产物交付链路 - 余诺的博客">
+    <meta property="og:description" content="vue-tsc 查类型、Rollup 打包、Actions 发布 dist 到 Pages，附 Docker 备选。">
+    <meta property="og:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    <meta property="og:image:alt" content="余诺的个人作品集">
+    <meta property="og:locale" content="zh_CN">
+    
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://www.continueyn.site/blog/30/">
+    <meta name="twitter:title" content="npm run build 到 GitHub Pages：类型检查、Rollup 打包与产物交付链路 - 余诺的博客">
+    <meta name="twitter:description" content="vue-tsc 查类型、Rollup 打包、Actions 发布 dist 到 Pages，附 Docker 备选。">
+    <meta name="twitter:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    
+    <!-- 主题颜色 -->
+    <meta name="theme-color" content="#c3e3ff">
+    <meta name="color-scheme" content="light dark">
+    <!-- 首次绘制前确定主题。与页面共用同一个结果，不等 Vue 挂载后再换底色。 -->
+    <script>
+      (() => {
+        let theme
+        try {
+          const saved = localStorage.getItem('theme')
+          theme = saved === 'dark' || saved === 'light' ? saved : JSON.parse(saved)
+        } catch { /* 存储被禁用或格式无效时跟随系统 */ }
+        const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        const html = document.documentElement
+        html.dataset.theme = dark ? 'dark' : 'light'
+        html.classList.toggle('dark', dark)
+        if (dark) document.querySelector('meta[name="theme-color"]').content = '#090e24'
+      })()
+    </script>
+    
+    <!-- Favicon -->
+    <link rel="icon" href="/favicon.ico?v=fc9b86ff" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128">
+    
+    <!-- 注：字体使用系统字体栈（Inter/Georgia），无需加载 Google Fonts -->
+
+    <style>
+      /* 在入口脚本和站点样式到达前就能绘制，所有尺寸独立于站点的 rem 设置。 */
+      #loadback {
+        --pearl: #f5f4ff;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        isolation: isolate;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        color: var(--pearl);
+        background: #06091c;
+        text-align: center;
+        font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        transition: opacity .72s cubic-bezier(.45,0,.35,1);
+        touch-action: none;
+      }
+      #loadback *, #loadback *::before, #loadback *::after { box-sizing: border-box }
+      #loadback .sky, #loadback canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #loadback .sky {
+        background: radial-gradient(ellipse at 50% 40%, #4448814a, transparent 44%),
+          radial-gradient(ellipse at 12% 75%, #162c56aa, transparent 50%),
+          radial-gradient(ellipse at 95% 23%, #41286270, transparent 50%),
+          linear-gradient(156deg,#06091c,#0b102a 53%,#090b20);
+      }
+      #loadback .spark {
+        position: absolute;
+        width: var(--s);
+        height: var(--s);
+        background: #f8f8ff;
+        clip-path: polygon(50% 0,58% 39%,100% 50%,58% 61%,50% 100%,42% 61%,0 50%,42% 39%);
+        animation: yuno-spark var(--period) ease-in-out infinite alternate;
+      }
+      #loadback .comet {
+        position: absolute;
+        top: 9%;
+        right: 12%;
+        width: clamp(94px,14vw,230px);
+        height: 1px;
+        background: linear-gradient(90deg,#fff,#bbdaff88 23%,transparent);
+        box-shadow: -2px 0 9px #9cbcff52;
+        animation: yuno-comet 7.6s 1s ease-in-out infinite both;
+      }
+      #loadback .comet + .comet { top: 27%; right: 75%; animation-delay: 4.5s; width: 110px }
+      #loadback .greeting {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        transform: translateY(-1.5vh);
+      }
+      #loadback .moon {
+        width: min(550px, 95vw, 65vh);
+        height: auto;
+        overflow: visible;
+        animation: yuno-float 5.4s ease-in-out infinite;
+      }
+      #loadback .lucky-star { transform-origin: 319px 89px; animation: yuno-pulse 2.9s ease-in-out infinite }
+      #loadback .pendant { transform-origin: 168px 217px; animation: yuno-swing 4s ease-in-out infinite alternate }
+      #loadback .scarf { transform-origin: 243px 150px; animation: yuno-swing 3.1s ease-in-out infinite alternate }
+      #loadback .tail { transform-origin: 240px 190px; animation: yuno-swing 3.9s ease-in-out infinite alternate-reverse }
+      #loadback .eye { transform-origin: 286px 121px; animation: yuno-blink 6s infinite }
+      #loadback:not(.leaving) ~ #app .hero .fade-in-up { animation-play-state: paused }
+      #loadback .copy {
+        transition: opacity .5s, transform .5s;
+        animation: yuno-arrive .85s ease-out;
+        width: 96%;
+      }
+      #loadback .copy.changing { opacity: 0; transform: translateY(-5px) }
+      #loadback #loadbacktext, #loadback #loadbacktexteng { margin: 0; color: inherit; text-wrap: balance }
+      #loadback #loadbacktext {
+        font: 400 clamp(23px, min(3.3vw,5vh), 42px)/1.45 "STSong","Songti SC","SimSun",serif;
+        text-indent: .13em;
+        letter-spacing: .13em;
+        text-shadow: 0 0 24px #a1bdff72;
+      }
+      #loadback .poem #loadbacktext { font-size: clamp(17px,min(4.9vw,3.6vh),30px); letter-spacing: .055em }
+      #loadback #loadbacktexteng {
+        margin-top: 9px;
+        height: 1.5em;
+        color: #c9cff0;
+        font: italic 400 clamp(15px,2.25vh,20px)/1.5 Georgia,"Times New Roman",serif;
+        letter-spacing: .045em;
+      }
+      #loadback .meter {
+        position: relative;
+        width: clamp(214px,29vw,340px);
+        margin-top: clamp(38px,7.6vh,86px);
+      }
+      #loadback .track {
+        height: 2px;
+        background: #c8d8ff30;
+        border-radius: 2px;
+        position: relative;
+      }
+      #loadback .beam {
+        width: 0;
+        height: 100%;
+        position: relative;
+        border-radius: 2px;
+        background: linear-gradient(90deg,#81d6ff,#b3c0ff 53%,#ffe0f2);
+        box-shadow: 0 0 10px #8ebcff82;
+      }
+      #loadback .beam::before, #loadback .beam::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: 0;
+        transform: translate(50%,-50%);
+        width: 14px;
+        height: 17px;
+        background: #fff;
+        clip-path: polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);
+      }
+      #loadback .beam::before {
+        background: radial-gradient(circle,#fadfff9c,transparent 69%);
+        width: 34px;
+        height: 34px;
+        clip-path: none;
+      }
+      #loadback .readout {
+        margin-top: 15px;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        font-size: 12px;
+        color: #c7cfe7;
+        letter-spacing: .19em;
+      }
+      #loadback #load-value { color: var(--pearl); letter-spacing: .1em; font: 15px/1.4 Georgia,serif; font-variant-numeric: tabular-nums }
+      /* 日间是一幅独立的晨景，文字、进度与插画沿用夜间布局。 */
+      html:not(.dark) #loadback .nocturne, html.dark #loadback .daylight { display: none }
+      html:not(.dark) #loadback {
+        --pearl: #354869;
+        background: #f7f4fc;
+      }
+      html:not(.dark) #loadback .sky {
+        background:
+          radial-gradient(ellipse at 50% 51%, #fffcfae0 0%, #fffafa63 34%, transparent 63%),
+          radial-gradient(ellipse at 3% 40%, #fff3fb9c, transparent 48%),
+          radial-gradient(ellipse at 98% 64%, #ffcbdc9e, transparent 48%),
+          linear-gradient(166deg,#a6d8ff 0%,#cee9ff 33%,#f0f1ff 53%,#ffe1e8 74%,#ffeccb);
+      }
+      html:not(.dark) #loadback .spark { background: #fff }
+      html:not(.dark) #loadback .spark:nth-child(3n) { background: #ffb1b0 }
+      html:not(.dark) #loadback .comet { display: none }
+      html:not(.dark) #loadback #loadbacktext { text-shadow: 0 1px 6px #fff, 0 0 28px #fff }
+      html:not(.dark) #loadback #loadbacktexteng { color: #59688c }
+      html:not(.dark) #loadback .readout { color: #4c5b7b }
+      html:not(.dark) #loadback .track { background: #6979a730 }
+      html:not(.dark) #loadback .beam {
+        height: 3px;
+        background: linear-gradient(90deg,#49b2e6,#9996dc 55%,#f487a8);
+        box-shadow: 0 2px 8px #a498e94a;
+      }
+      html:not(.dark) #loadback .beam::after { background: #e66f97 }
+      html:not(.dark) #loadback .beam::before { background: radial-gradient(circle,#fff 15%,#ffe9ed96 42%,transparent 70%) }
+      #loadback .sun-rays { transform-origin: 228px 124px; animation: yuno-rays 65s linear infinite }
+      #loadback .butterfly { transform-origin: 321px 97px; animation: yuno-hover 4.5s ease-in-out infinite }
+      #loadback .wings { transform-origin: 321px 97px; animation: yuno-wings .92s ease-in-out infinite alternate }
+      #loadback .petal {
+        position: absolute;
+        width: var(--size);
+        height: calc(var(--size)*.61);
+        border-radius: 90% 16% 86% 14%;
+        background: linear-gradient(18deg,#f7a5b8 0%,#ffd6df 51%,#ffeff6 60%,#ffbdcf 100%);
+        box-shadow: inset 0 1px 1px #fff9;
+        transform: rotate(var(--angle));
+        animation: yuno-petal var(--time) var(--delay) ease-in-out infinite alternate;
+      }
+      @keyframes yuno-rays { to { transform: rotate(360deg) } }
+      @keyframes yuno-hover {
+        0%,100% { transform: translate(0,0) rotate(-7deg) }
+        40% { transform: translate(6px,-9px) rotate(12deg) }
+        78% { transform: translate(-3px,2px) rotate(-4deg) }
+      }
+      @keyframes yuno-wings { to { transform: scaleX(.56) } }
+      @keyframes yuno-petal {
+        0% { transform: translate(-2vw,-5vh) rotate(var(--angle)); opacity: .48 }
+        60% { transform: translate(2vw,2vh) rotate(calc(var(--angle) + 62deg)) scaleY(.62); opacity: .9 }
+        100% { transform: translate(-1vw,6vh) rotate(calc(var(--angle) + 104deg)); opacity: .64 }
+      }
+      #loadback.leaving { opacity: 0 }
+      #loadback.leaving .sky, #loadback.leaving .greeting { opacity: 0; transition: opacity .45s ease-in }
+      @keyframes yuno-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+      @keyframes yuno-blink { 0%,39%,43%,100% { transform: scaleY(1) } 41% { transform: scaleY(.09) } }
+      @keyframes yuno-swing { from { transform: rotate(-4deg) } to { transform: rotate(5deg) } }
+      @keyframes yuno-pulse { 0%,100% { transform: scale(.88) } 50% { transform: scale(1.15) } }
+      @keyframes yuno-spark { from { opacity: .16; transform: scale(.6) } to { opacity: .96; transform: scale(1.12) } }
+      @keyframes yuno-comet {
+        0% { opacity: 0; transform: rotate(-28deg) translateX(14vw) }
+        7% { opacity: 1 }
+        18%,100% { opacity: 0; transform: rotate(-28deg) translateX(-28vw) }
+      }
+      @keyframes yuno-arrive { from { opacity: 0; transform: translateY(9px) } }
+      @media (max-width: 520px) {
+        #loadback #loadbacktext { font-size: clamp(22px,6.8vw,30px) }
+        #loadback .poem #loadbacktext { font-size: 5vw }
+        #loadback .meter { width: 62vw }
+        #loadback .moon { width: min(100vw,58vh); margin-bottom: 10px }
+      }
+      @media (max-height: 490px) {
+        #loadback .moon { width: min(64vh,80vw) }
+        #loadback .meter { margin-top: 24px }
+        #loadback #loadbacktexteng { margin-top: 2px; font-size: 14px }
+        #loadback .readout { margin-top: 10px }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loadback, #loadback * { animation: none !important; transition: none !important }
+        #loadback .comet, #loadback .traveler { display: none }
+      }
+    </style>
+  <script type="module" crossorigin src="/assets/index-Cy3qrkBr.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/vendor-Cn4i2QXC.js">
+  <link rel="modulepreload" crossorigin href="/assets/lucide-xJR71AG3.js">
+  <link rel="modulepreload" crossorigin href="/assets/aos-B5LL9sPA.js">
+  
+<meta property="article:published_time" content="2026-04-19">
+<meta property="article:author" content="余诺">
+<meta property="article:section" content="工程">
+<meta property="article:tag" content="Vite">
+<meta property="article:tag" content="TypeScript">
+<meta property="article:tag" content="Rollup">
+<meta property="article:tag" content="GitHub Actions">
+<meta property="article:tag" content="CI/CD">
+<script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.continueyn.site/#website",
+          "url": "https://www.continueyn.site/",
+          "name": "星梦·幻生",
+          "description": "余诺的个人作品集与技术博客",
+          "inLanguage": "zh-CN",
+          "publisher": { "@id": "https://www.continueyn.site/#person" }
+        },
+        {
+          "@type": "Person",
+          "@id": "https://www.continueyn.site/#person",
+          "name": "余诺",
+          "url": "https://www.continueyn.site/",
+          "image": "https://www.continueyn.site/assets/images/user.jpg",
+          "description": "全栈开发者，专注于前端开发、后端开发、编程竞赛",
+          "jobTitle": "全栈开发者",
+          "skills": ["前端开发", "后端开发", "Vue", "React", "TypeScript", "Node.js", "Python"],
+          "knowsAbout": ["Web开发", "全栈开发", "编程竞赛"],
+          "sameAs": [
+            "https://github.com/ContinueYN",
+            "https://blog.csdn.net"
+          ]
+        }
+      ]
+    }
+    </script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","@id":"https://www.continueyn.site/blog/30/#article","headline":"npm run build 到 GitHub Pages：类型检查、Rollup 打包与产物交付链路","description":"vue-tsc 查类型、Rollup 打包、Actions 发布 dist 到 Pages，附 Docker 备选。","datePublished":"2026-04-19","dateModified":"2026-04-19","inLanguage":"zh-CN","articleSection":"工程","keywords":"Vite,TypeScript,Rollup,GitHub Actions,CI/CD","url":"https://www.continueyn.site/blog/30/","mainEntityOfPage":{"@type":"WebPage","@id":"https://www.continueyn.site/blog/30/"},"image":"https://www.continueyn.site/assets/images/user.jpg","author":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"publisher":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"isPartOf":{"@type":"Blog","@id":"https://www.continueyn.site/blog/#blog","name":"余诺的技术博客"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://www.continueyn.site/"},{"@type":"ListItem","position":2,"name":"技术博客","item":"https://www.continueyn.site/blog/"},{"@type":"ListItem","position":3,"name":"npm run build 到 GitHub Pages：类型检查、Rollup 打包与产物交付链路","item":"https://www.continueyn.site/blog/30/"}]}</script>
+</head>
+<body>
+    <div id="loadback" aria-label="正在加载余诺的作品集">
+      <div class="sky" aria-hidden="true"><canvas></canvas><i class="comet"></i><i class="comet"></i></div>
+      <div class="greeting">
+        <svg class="moon" viewBox="0 0 500 320" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="yn-halo">
+              <stop stop-color="#767fef" stop-opacity=".39"/>
+              <stop offset=".52" stop-color="#738df8" stop-opacity=".21"/>
+              <stop offset="1" stop-color="#4656b2" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="yn-glow">
+              <stop stop-color="#fff"/>
+              <stop offset=".12" stop-color="#fff3be" stop-opacity=".92"/>
+              <stop offset=".38" stop-color="#fcd9a6" stop-opacity=".25"/>
+              <stop offset="1" stop-color="#ffcf91" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-moon" x1="0" y1="0" x2=".75" y2="1">
+              <stop stop-color="#eafaff"/><stop offset=".3" stop-color="#b7deff"/>
+              <stop offset=".66" stop-color="#d5ccff"/><stop offset="1" stop-color="#ffe6ee"/>
+            </linearGradient>
+            <linearGradient id="yn-fur" x2=".85" y2=".65">
+              <stop stop-color="#151933"/><stop offset=".65" stop-color="#222447"/><stop offset="1" stop-color="#454578"/>
+            </linearGradient>
+            <linearGradient id="yn-ribbon">
+              <stop stop-color="#be94e9"/><stop offset=".6" stop-color="#eeacdb"/><stop offset="1" stop-color="#ffe1e8"/>
+            </linearGradient>
+            <linearGradient id="yn-ring">
+              <stop stop-color="#7ec8ff" stop-opacity=".5"/><stop offset=".4" stop-color="#e3efff"/>
+              <stop offset=".85" stop-color="#ecc3ff"/><stop offset="1" stop-color="#eec6ff" stop-opacity=".4"/>
+            </linearGradient>
+            <linearGradient id="yn-dawn" x1=".18" y1="0" x2=".8" y2="1">
+              <stop stop-color="#fff6bf"/><stop offset=".52" stop-color="#ffce8a"/><stop offset="1" stop-color="#ff9caa"/>
+            </linearGradient>
+            <radialGradient id="yn-daylight">
+              <stop stop-color="#fff9da"/><stop offset=".58" stop-color="#fff6d9" stop-opacity=".65"/>
+              <stop offset="1" stop-color="#fff9f1" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-cloud" x2=".22" y2="1">
+              <stop stop-color="#fffdf6"/><stop offset=".5" stop-color="#fffcff"/>
+              <stop offset=".78" stop-color="#daebff"/><stop offset="1" stop-color="#afc9f4"/>
+            </linearGradient>
+            <linearGradient id="yn-blush" x1=".36" y1=".1" x2=".35" y2="1">
+              <stop stop-color="#fff"/><stop offset=".6" stop-color="#ffe1ea"/><stop offset="1" stop-color="#efb4d3"/>
+            </linearGradient>
+            <linearGradient id="yn-wing" x1="0" y1="0" x2=".45" y2="1">
+              <stop stop-color="#ffcaaa"/><stop offset=".7" stop-color="#ff8fa4"/><stop offset="1" stop-color="#c677b3"/>
+            </linearGradient>
+            <path id="yn-ray" d="M228 14V1 M237.3 18l.6-6 M246.75 17.6l1.05-6"/>
+            <g id="yn-quarter">
+              <use href="#yn-ray"/><use href="#yn-ray" transform="rotate(15 228 124)"/>
+              <use href="#yn-ray" transform="rotate(30 228 124)"/><use href="#yn-ray" transform="rotate(45 228 124)"/>
+              <use href="#yn-ray" transform="rotate(60 228 124)"/><use href="#yn-ray" transform="rotate(75 228 124)"/>
+            </g>
+            <path id="yn-flare" d="M0-12 Q1.5-1.4 9 0 Q1.5 1.4 0 12 Q-1.5 1.4-9 0 Q-1.5-1.4 0-12Z"/>
+          </defs>
+          <g class="nocturne">
+            <ellipse cx="250" cy="152" rx="225" ry="190" fill="url(#yn-halo)"/>
+            <g stroke="url(#yn-ring)" stroke-width=".75">
+              <circle cx="248" cy="143" r="129" opacity=".36" stroke-dasharray="1 5"/>
+              <circle cx="248" cy="143" r="121" opacity=".2"/>
+              <path d="M53 213C29 175 420 16 449 88" opacity=".64"/>
+              <ellipse cx="250" cy="150" rx="206" ry="39" transform="rotate(-16 250 150)" opacity=".28"/>
+            </g>
+            <g fill="#deebff">
+              <use href="#yn-flare" transform="translate(106 111) scale(.72)"/>
+              <use href="#yn-flare" transform="translate(367 48) scale(.61)"/>
+              <use href="#yn-flare" transform="translate(414 171) scale(.46)"/>
+              <use href="#yn-flare" transform="translate(300 264) scale(.45)"/>
+              <use href="#yn-flare" transform="translate(278 58) scale(.42)"/>
+              <circle cx="91" cy="139" r="1.6"/><circle cx="378" cy="115" r="1.8"/>
+              <circle cx="399" cy="70" r="2.3"/><circle cx="196" cy="34" r="2"/>
+              <circle cx="355" cy="235" r="2"/><circle cx="85" cy="250" r="1.5"/>
+            </g>
+            <g class="pendant" stroke="#fcd4da" stroke-width=".9">
+              <path d="M168 217 V279"/><circle cx="168" cy="260" r="2.5" fill="#ffd8ee"/>
+              <use href="#yn-flare" transform="translate(168 280) scale(.75)" fill="#ffe7cf"/>
+            </g>
+            <!-- 月牙由三层不同曲率的弧线构成，内缘用猫身遮住。 -->
+            <path d="M244 39A107 107 0 1 0 349 166C300 246 176 197 188 106Q194 65 244 39Z" fill="url(#yn-moon)" stroke="#fffbfa" stroke-width="1.6"/>
+            <path d="M236 42C114 89 156 253 275 246A106 106 0 0 1 236 42Z" fill="#f0fdff" opacity=".59"/>
+            <path d="M223 51C119 116 210 262 320 194C247 238 146 139 223 51Z" fill="#9893e7" opacity=".3"/>
+            <g fill="#fff" opacity=".85">
+              <use href="#yn-flare" transform="translate(170 153) scale(.97)"/>
+              <use href="#yn-flare" transform="translate(192 191) scale(.48)"/>
+              <use href="#yn-flare" transform="translate(281 225) scale(.49)"/>
+              <circle cx="160" cy="119" r="2"/><circle cx="184" cy="170" r="2.2"/><circle cx="252" cy="238" r="1.8"/>
+            </g>
+            <g class="lucky-star">
+              <circle cx="319" cy="89" r="42" fill="url(#yn-glow)"/>
+              <use href="#yn-flare" transform="translate(319 89) scale(2.1)" fill="#fff6d6"/>
+              <use href="#yn-flare" transform="translate(338 72) scale(.54)" fill="#fff1cf"/>
+              <path d="M315 110 Q317 124 331 129" stroke="#ffecb5" stroke-dasharray="1 4"/>
+            </g>
+          </g>
+          <g class="daylight">
+            <ellipse cx="232" cy="130" rx="205" ry="184" fill="url(#yn-daylight)"/>
+            <g class="sun-rays" stroke="#eca36b" stroke-width="1.45" stroke-linecap="round" opacity=".78">
+              <use href="#yn-quarter"/><use href="#yn-quarter" transform="rotate(90 228 124)"/>
+              <use href="#yn-quarter" transform="rotate(180 228 124)"/><use href="#yn-quarter" transform="rotate(270 228 124)"/>
+            </g>
+            <circle cx="228" cy="124" r="101" stroke="#fff" stroke-width="1.6"/>
+            <circle cx="228" cy="124" r="96" fill="url(#yn-dawn)"/>
+            <path d="M158 84Q174 53 208 47" stroke="#fff9de" stroke-width="4.5" stroke-linecap="round" opacity=".82"/>
+            <!-- 两缕侧光和远处的飞鸟 -->
+            <g stroke="#6483ad" stroke-width="2.1" stroke-linecap="round" opacity=".8">
+              <path d="M65 98Q76 97 81 104Q83 95 93 90M100 72Q106 71 111 76Q113 69 119 67"/>
+              <path d="M368 46Q377 47 380 54Q385 48 393 49"/>
+            </g>
+            <g stroke="#fff" stroke-width="1.25" fill="url(#yn-blush)">
+              <path d="M51 143C42 141 44 130 56 131C57 118 76 114 82 126C92 120 102 122 107 129C130 128 144 128 155 133C169 137 181 137 193 138C164 144 87 144 51 143Z"/>
+              <path d="M347 125Q354 116 366 118C371 105 390 103 398 113C412 92 439 105 437 120Q457 117 458 130Q413 135 337 130L304 128Z"/>
+            </g>
+            <path d="M349 137H421M80 150H120M151 96H205M177 89H217" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".82"/>
+            <path d="M86 211C83 197 96 185 114 187C118 163 141 153 158 169C177 153 201 170 200 187C238 178 253 198 274 193C271 170 307 158 323 168C340 131 389 146 393 181Q424 172 431 201Z" fill="url(#yn-blush)" stroke="white" stroke-width="2"/>
+            <!-- 云朵托住猫的脚，尾巴垂在云前面 -->
+            <path d="M85 227C68 224 63 198 91 197C99 178 124 177 132 192C141 183 154 184 162 193C175 163 214 163 224 193Q240 193 245 200Q282 201 298 193C307 172 330 169 344 185C366 161 399 176 399 198C427 186 453 199 444 216C438 229 411 228 396 229Q381 247 358 238C353 262 314 269 297 252C282 273 246 265 239 251C219 262 199 255 192 244C180 258 149 254 147 237Q124 249 110 226Z" fill="url(#yn-cloud)" stroke="#fff" stroke-width="2.6"/>
+            <path d="M115 219Q144 226 158 205Q134 215 115 219M293 241Q338 257 352 220Q321 238 293 241M347 222Q368 240 389 221Q369 230 347 222" fill="#fff" opacity=".72"/>
+            <g fill="#ffb359">
+              <use href="#yn-flare" transform="translate(122 160) scale(.68)"/>
+              <use href="#yn-flare" transform="translate(398 160) scale(.98)"/>
+              <use href="#yn-flare" transform="translate(328 215) scale(.58)"/>
+              <use href="#yn-flare" transform="translate(149 266) scale(.66)"/>
+              <circle cx="363" cy="95" r="2.6"/><circle cx="113" cy="114" r="2"/>
+            </g>
+            <g fill="#fff">
+              <use href="#yn-flare" transform="translate(187 117) scale(.8)"/>
+              <use href="#yn-flare" transform="translate(277 65) scale(.55)"/>
+            </g>
+            <path d="M321 97Q363 59 413 79T456 56" stroke="#de8b94" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1 6"/>
+            <g class="butterfly">
+              <g class="wings" fill="url(#yn-wing)" stroke="#d97794" stroke-width=".9">
+                <path d="M321 98C303 95 302 73 310 74Q321 75 322 94Q335 62 349 74C354 82 340 94 332 95C351 102 334 118 321 98Z"/>
+                <path d="M324 95Q330 84 342 79M318 93L312 82" stroke="#fff7c6" stroke-width="2.4" stroke-linecap="round"/>
+                <circle cx="335" cy="101" r="2" fill="#fff5cc" stroke="none"/>
+              </g>
+              <path d="M316 103L326 90M318 101Q314 97 308 98M318 101L312 93" stroke="#a35777" stroke-width="1.5" stroke-linecap="round"/>
+            </g>
+          </g>
+          <!-- 两个主题共用同一只猫和飘带 -->
+          <g class="scarf" fill="url(#yn-ribbon)">
+            <path d="M245 147C229 130 217 143 202 128C209 146 220 143 235 151C222 150 210 155 197 153Q209 161 222 158L214 164Q236 161 246 151Z"/>
+            <path d="M237 147Q205 136 203 128Q207 139 237 147" fill="#ffe0f6"/>
+          </g>
+          <g class="tail" stroke-linecap="round">
+            <path d="M244 190C208 179 219 220 223 233C237 273 192 279 184 256C180 244 187 238 193 241" stroke="#202040" stroke-width="12"/>
+            <path d="M229 201C220 211 231 226 230 245C229 265 209 278 192 265" stroke="#57589c" stroke-width="2.8"/>
+          </g>
+          <path d="M247 143Q226 155 226 184Q220 193 230 201Q244 211 286 209Q293 202 281 199L278 176L283 181L280 167L284 171L273 141Z" fill="url(#yn-fur)"/>
+          <path d="M277 199Q273 179 274 167M262 205Q275 202 272 198" stroke="#b1b6e6" opacity=".6" stroke-linecap="round"/>
+          <path d="M239 182Q255 167 263 190Q267 202 253 204" stroke="#5a5c8e" stroke-width="1.5"/>
+          <path d="M237 117Q231 103 234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149L271 153Q248 157 232 142L227 137L233 136L228 131L234 131Q231 124 237 117Z" fill="url(#yn-fur)"/>
+          <path d="M236 91L239 111L250 105Z" fill="#b484b2"/><path d="M288 95L280 103L289 108Z" fill="#f3bdd6"/>
+          <path d="M234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149" stroke="#d2d4ff" stroke-width="1.25" stroke-linecap="round"/>
+          <g class="eye"><ellipse cx="286" cy="121" rx="3.3" ry="4.4" fill="#ffe4ad"/><circle cx="287" cy="120" r="1.3" fill="white"/></g>
+          <path d="M296 128L302 129L298 131Z" fill="#ffdce5"/>
+          <path d="M288 133L307 130M288 135L305 136" stroke="#dddcff" stroke-width=".8"/>
+          <path d="M239 145Q255 154 278 145L280 152Q259 163 237 151Z" fill="url(#yn-ribbon)"/>
+          <circle cx="274" cy="156" r="4" fill="#fff2b9"/>
+          <use href="#yn-flare" transform="translate(250 124) scale(.56)" fill="#ffe4bb"/>
+          <g class="nocturne">
+            <path d="M53 207C43 259 448 151 449 88" stroke="url(#yn-ring)" opacity=".9" stroke-width="1"/>
+            <path d="M41 198C19 262 444 169 462 85" stroke="url(#yn-ring)" opacity=".4" stroke-width=".75" stroke-dasharray="2 5"/>
+            <g class="traveler" transform="translate(53 207)">
+              <circle r="17" fill="url(#yn-glow)"/><circle r="3" fill="#fffcf2"/>
+              <animateMotion dur="8s" repeatCount="indefinite" path="M0 0C-10 52 395 -56 396 -119C367 -191 -24 -32 0 0"/>
+            </g>
+            <use href="#yn-flare" transform="translate(378 148) scale(.97)" fill="#fff1e3"/>
+            <use href="#yn-flare" transform="translate(89 222) scale(.78)" fill="#f3ebff"/>
+          </g>
+        </svg>
+        <div class="copy">
+          <p id="loadbacktext">太苦了就先放一放，因为时间会冲淡一切</p>
+          <p id="loadbacktexteng" lang="en">It’s good to see you again.</p>
+        </div>
+        <div class="meter">
+          <div class="track" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="beam"></div></div>
+          <div class="readout"><span id="load-stage" role="status">正在加载</span><span id="load-value" aria-hidden="true">0%</span></div>
+        </div>
+      </div>
+    </div>
+    <div id="app"><article class="seo-article">
+<nav aria-label="面包屑"><a href="/">首页</a> / <a href="/blog/">技术博客</a> / <span>npm run build 到 GitHub Pages：类型检查、Rollup 打包与产物交付链路</span></nav>
+<h1>npm run build 到 GitHub Pages：类型检查、Rollup 打包与产物交付链路</h1>
+<p><time datetime="2026-04-19">2026-04-19</time> · 工程 · 12 分钟</p>
+<p>本地敲下 <code>npm run build</code>，<code>dist/</code> 里多出一份带 hash 的静态站点；把改动 push 到 <code>main</code>，GitHub Actions 在云端再跑一遍同样的命令，然后把 <code>./dist</code> 推到 <code>gh-pages</code> 分支，<code>https://www.continueyn.site</code> 随之更新。本地与线上的分界其实是三段：把类型错误拦下来的 <code>vue-tsc --build</code>、把模块图切成 chunk 并加上内容 hash 的 Rollup 打包、以及把产物交给静态托管并把域名、缓存、回退路径都对齐的交付环节。这篇按这三段讲清 <code>website_3.0</code> 的构建与发布链路。</p>
+
+<h2>实现效果</h2>
+
+<h3>一条命令，两个任务并行</h3>
+<p><code>npm run build</code> 实际执行的是 <code>run-p type-check "build-only {@}" --</code>，于是终端里同时出现两路输出：一路是 <code>vue-tsc --build</code>，通过时安静无输出，有错时按文件列出行号与错误码；另一路是 <code>vite build</code>，依次打印 <code>transforming</code>、<code>rendering chunks</code>、<code>computing gzip size</code>，最后列出每个产物的体积并以 <code>built in …</code> 收尾。任何一路非零退出，整条命令就以非零码结束。想只做其中一件事也很方便：<code>npm run build-only</code> 只打包，<code>npm run type-check</code> 只查类型。</p>
+
+<h3>dist 目录里有什么</h3>
+<p>当前产物根目录只有四样东西：<code>index.html</code>（约 14.3 KB，保留源 HTML 的 SEO 与加载遮罩，只替换资源引用）、<code>assets/</code>（31 个文件）、<code>favicon.ico</code>，以及从 <code>public/</code> 原样复制过来的 <code>CNAME</code>（内容为 <code>www.continueyn.site</code>）。<code>dist/index.html</code> 中对入口与公共库的引用长这样：入口脚本 <code>&lt;script type="module" crossorigin src="/assets/index-RCx7sUbx.js"&gt;</code>，三行 <code>&lt;link rel="modulepreload"&gt;</code> 指向 <code>vendor</code>、<code>lucide</code>、<code>aos</code>，以及一行 <code>&lt;link rel="stylesheet"&gt;</code> 指向提取出的入口 CSS。modulepreload 让浏览器在入口执行之前就并行下载这三个库，不必等 JS 解析到 <code>import</code> 才发现它们。</p>
+<table>
+<thead>
+<tr><th>产物文件</th><th>未压缩大小</th><th>来自哪里</th></tr>
+</thead>
+<tbody>
+<tr><td><code>index-RCx7sUbx.js</code></td><td>305.5 KB</td><td>入口：<code>main.ts</code> 与 <code>App.vue</code> 静态引入的首页各组件</td></tr>
+<tr><td><code>vendor-1DyqL0BI.js</code></td><td>75.7 KB</td><td><code>manualChunks.vendor</code>：<code>vue</code></td></tr>
+<tr><td><code>lucide-DwW-B9o2.js</code></td><td>6.6 KB</td><td><code>manualChunks.lucide</code>：只含实际 import 的那几个图标</td></tr>
+<tr><td><code>aos-B5LL9sPA.js</code></td><td>14.2 KB</td><td><code>manualChunks.aos</code></td></tr>
+<tr><td><code>index-D-aPl2Ib.css</code></td><td>104.4 KB</td><td>入口样式：<code>layers.css</code>、<code>globals.css</code>、<code>aos.css</code> 与首屏组件样式</td></tr>
+<tr><td><code>Home-*.js</code> / <code>Blog-*.js</code> / <code>BlogPost-*.js</code> / <code>NotFound-*.js</code></td><td>1.0 / 4.0 / 7.4 / 1.0 KB</td><td>四条路由懒加载产生的视图 chunk，各自带同名 CSS</td></tr>
+<tr><td><code>useBlogPosts-DqaxpXMn.js</code></td><td>1062.3 KB</td><td>Blog 与 BlogPost 共享，内含约 1.07 MB 的 <code>blogPosts.json</code></td></tr>
+<tr><td><code>clusterIntro-iND51qUw.js</code></td><td>609.6 KB</td><td><code>ClusterIntro.vue</code> 里 <code>await import('../utils/clusterIntro')</code>，含 <code>three/webgpu</code> 与 <code>three/tsl</code></td></tr>
+<tr><td><code>VRoidViewer-DGmvY-h9.js</code> / <code>.css</code></td><td>399.7 KB / 8.9 KB</td><td><code>Footer.vue</code> 的 <code>defineAsyncComponent(() =&gt; import('./VRoidViewer.vue'))</code></td></tr>
+<tr><td><code>index-DO1pxBzh.js</code> / <code>style-JARD439b.css</code></td><td>323.5 KB / 41.6 KB</td><td><code>Contact.vue</code> 动态 import 的液态玻璃组件库与样式（后者首行即 <code>--liquid-glass-css:1</code>）</td></tr>
+<tr><td><code>three.core-DfasspJs.js</code> / <code>runtime-Dk2EXLjt-B8ay6LG2.js</code></td><td>240.0 KB / 20.8 KB</td><td>3D 与动态 import 相关的共享块</td></tr>
+</tbody>
+</table>
+<p>这些数字背后是两条规律：入口 chunk 里只有首屏真正用到的代码，其余都被动态 import 切成按需加载的块；共享模块不会重复进两份，比如 <code>useBlogPosts.ts</code> 里 <code>import blogPostsData from '../data/blogPosts.json'</code> 被 Blog 与 BlogPost 同时引用，最终只落在一个 1 MB 的共享块里，而且 JSON 被输出成 <code>JSON.parse(…)</code> 形式的字面量（文件开头就是 <code>const a=JSON.parse(…)</code>），解析比对象字面量更快。</p>
+
+<h3>push 之后发生的事</h3>
+<p>把提交推到 <code>main</code> 后，工作流 <code>Deploy to GitHub Pages</code> 被触发：检出代码 → 装 Node 20 并恢复 npm 缓存 → <code>npm ci</code> → <code>npm run build</code> → 用 <code>peaceiris/actions-gh-pages@v4</code> 把 <code>./dist</code> 发布到 <code>gh-pages</code> 分支。整个过程约几分钟，不需要本地开着任何东西。因为 <code>public/CNAME</code> 被复制进 <code>dist</code>，<code>gh-pages</code> 分支根目录同样带着这份 CNAME，GitHub Pages 据此把站点绑定到自定义域名，并从根路径提供 <code>/assets/…</code>。</p>
+
+<h3>备选的 Docker 交付</h3>
+<p>仓库里还有一套不依赖 Pages 的容器方案。<code>Dockerfile</code> 基于 <code>node:22-alpine</code>，<code>COPY . .</code> 之后执行 <code>npm install</code> 与 <code>npm run build</code>，暴露 5173 端口，默认命令是 <code>npm run preview</code>，也就是把镜像内已构建好的 <code>dist/</code> 用静态服务跑起来。<code>docker-compose.yml</code> 则在构建镜像后覆盖了启动命令：<code>command: npm run dev</code>，并把 <code>./src</code>、<code>./public</code> 挂进容器，设 <code>NODE_ENV=development</code> 与 <code>CHICKID_INSECT=false</code>，容器名 <code>web_frontend</code>、端口映射 <code>5173:5173</code>、<code>restart: unless-stopped</code>、自建 bridge 网络 <code>website_net</code>。这是给“在自己服务器上开发或临时演示”准备的一套，真正上线仍以 Pages 为主。两套方式能共用一个端口，靠的正是 <code>server</code>/<code>preview</code> 都监听 <code>0.0.0.0:5173</code>。</p>
+
+<h2>技术 / 设计 / 架构要点</h2>
+<table>
+<thead>
+<tr><th>阶段</th><th>工具与版本</th><th>输入 → 输出</th><th>是否检查类型</th></tr>
+</thead>
+<tbody>
+<tr><td>类型检查</td><td><code>vue-tsc</code> 3.1.1（<code>typescript</code> ~5.9.0）</td><td><code>src/</code>、<code>env.d.ts</code>、三份 tsconfig → 不产出文件，只写 tsbuildinfo</td><td>是</td></tr>
+<tr><td>打包</td><td><code>vite</code> 7.1.10（Rollup + esbuild）</td><td><code>index.html</code> + <code>src/</code> + <code>public/</code> → <code>dist/</code></td><td>否</td></tr>
+<tr><td>本地预览</td><td><code>vite preview</code></td><td><code>dist/</code> → <code>http://localhost:5173/</code></td><td>否</td></tr>
+<tr><td>CI 发布</td><td>Actions + <code>peaceiris/actions-gh-pages@v4</code></td><td><code>main</code> → <code>gh-pages</code> 分支</td><td>由 <code>npm run build</code> 决定</td></tr>
+<tr><td>容器交付</td><td>Docker（<code>node:22-alpine</code>）</td><td>仓库 → 镜像；compose 下跑 dev，单独 run 镜像跑 preview</td><td>构建时由 <code>npm run build</code> 决定</td></tr>
+</tbody>
+</table>
+<ul>
+<li><strong>类型检查与打包并行，因为互不写对方要读的东西</strong>：<code>vue-tsc</code> 只读源码、tsconfig 与 <code>node_modules</code> 里的类型声明，写出的 tsbuildinfo 在 <code>node_modules/.tmp</code>；<code>vite build</code> 读同样的源码却只写 <code>dist/</code>。两者没有写冲突，串行执行只会让等待时间相加，所以用 <code>npm-run-all2</code> 的 <code>run-p</code> 并行启动。</li>
+<li><strong>并行不改变失败语义</strong>：<code>run-p</code> 默认在任一子任务以非零码结束时终止其余子任务（POSIX 下发 <code>SIGTERM</code>，Windows 下用 <code>taskkill /F /T</code>），并且自身也以非零码退出。项目没有加 <code>--continue-on-error</code>，所以类型错了构建就会被中断，npm 退出码非零 → CI 的 Build 步骤失败 → 后续 Deploy 步骤不会执行。</li>
+<li><strong><code>build</code> 与 <code>build-only</code> 拆成两个脚本</strong>：<code>build</code> 是带类型检查的完整构建，CI 用它；<code>build-only</code> 只跑 <code>vite build</code>，本地改样式时快速出包用。<code>{@}</code> 是 npm-run-all 的参数占位符，会把 <code>npm run build</code> 后面附加的参数转发给它，末尾的 <code>--</code> 表示选项到此结束。</li>
+<li><strong>分块策略是“静态归入口、公用归 manualChunks、异步归动态 import”</strong>：三组人工分组只覆盖最稳定、复用最多的库；其余切分全部由 Rollup 依据 import 关系自动完成，不需要手工维护清单。</li>
+<li><strong>CI 用 <code>npm ci</code> 而不是 <code>npm install</code></strong>：前者严格按 <code>package-lock.json</code> 安装、拒绝改动 lock、lock 与 <code>package.json</code> 不一致时直接失败；后者会按 semver 范围解析并可能改写 lock。CI 需要的是可复现。</li>
+</ul>
+
+<h2>原理拆解</h2>
+
+<h3>为什么必须有 vue-tsc：打包器只转译，不检查</h3>
+<p>Vite 在 build 阶段用 esbuild 把 TypeScript 与 <code>.vue</code> 转成 JS，这一步的本质是“逐文件擦除类型”：<code>interface</code>、类型标注、泛型参数在输出里全部消失，esbuild 不会跨文件推断类型是否匹配，也不会检查模板里的绑定是否存在。速度正来自这种“不检查”，但代价是类型错误不会被 <code>vite build</code> 发现，可能一路带到线上才炸。所以类型把关必须由独立进程完成：<code>vue-tsc</code> 在 TypeScript 编译器之上加了 <code>.vue</code> 支持，把 SFC 的脚本与模板一起纳入类型系统，<code>--build</code> 则对应 <code>tsc --build</code> 的项目引用模式。</p>
+
+<h3>三个 tsconfig 的分工</h3>
+<p>根目录的 <code>tsconfig.json</code> 是一份“解决方案”文件：<code>"files": []</code> 表示它自己不编译任何文件，只用 <code>references</code> 指向两个子项目。这种结构把同一仓库里的两类运行环境隔开：</p>
+<ul>
+<li><code>tsconfig.app.json</code> 管应用代码。它继承 <code>@vue/tsconfig/tsconfig.dom.json</code>（那套配置开启 <code>strict</code>、<code>noEmit</code>、<code>verbatimModuleSyntax</code>、<code>noUncheckedIndexedAccess</code>、<code>moduleResolution: "bundler"</code>、<code>resolveJsonModule</code>，并把 <code>lib</code> 限定为 ES2020 + DOM、<code>types</code> 设为空数组，避免 Node 的全局类型污染浏览器代码）。<code>include</code> 是 <code>env.d.ts</code> 加 <code>src</code> 下的所有文件，<code>paths</code> 里把 <code>@/*</code> 映射到 <code>./src/*</code>，与 Vite 的 alias 保持一致。</li>
+<li><code>tsconfig.node.json</code> 管在 Node 里运行的文件：<code>vite.config.*</code>、<code>vitest.config.*</code>、<code>cypress.config.*</code>、<code>eslint.config.*</code> 等。它继承 <code>@tsconfig/node22</code>，<code>types</code> 只留 <code>node</code>，模块解析同样是 Bundler，这样 <code>vite.config.ts</code> 里 <code>import { fileURLToPath, URL } from 'node:url'</code> 才有类型。</li>
+</ul>
+<p>两个子项目都把 <code>tsBuildInfoFile</code> 指向 <code>node_modules/.tmp/</code> 下的 <code>tsconfig.app.tsbuildinfo</code> 与 <code>tsconfig.node.tsbuildinfo</code>（构建后这两个文件确实存在）。<code>--build</code> 模式据此做增量：第二次执行时只重新检查受影响的文件，这也是为什么本地 <code>npm run build</code> 里的类型检查通常几乎瞬间完成。把 tsbuildinfo 放进 <code>node_modules</code> 的好处是不会污染仓库，<code>.gitignore</code> 里另有一行 <code>*.tsbuildinfo</code> 兜底。</p>
+
+<h3>env.d.ts：给类型系统和打包器搭桥</h3>
+<p><code>src</code> 里到处是 <code>import App from './App.vue'</code>，但 TypeScript 只认识 <code>.ts</code>，所以 <code>env.d.ts</code> 用 <code>declare module '*.vue'</code> 把任意 <code>.vue</code> 文件声明成一个 <code>DefineComponent</code>，让这些导入有类型可依。文件后半段是几组 <code>declare module</code>：<code>three/webgpu</code>、<code>three/tsl</code> 与两个 <code>three/addons/…</code> 子路径，因为项目没有安装 <code>@types/three</code>，这些子路径一律按 <code>any</code> 处理，与 <code>import * as THREE from 'three'</code> 的既有行为保持一致。最后是 <code>ImportMetaEnv</code> 扩展，声明了一个可选的 <code>VITE_WEB3FORMS_ACCESS_KEY</code>（<code>Contact.vue</code> 通过 <code>import.meta.env</code> 读取它；这里只声明变量名与类型，真实值放在本地环境变量里，不写进仓库）。<code>tsconfig.app.json</code> 把 <code>env.d.ts</code> 列进 <code>include</code> 是必要的，否则这些声明不生效。</p>
+
+<h3>Rollup 如何把模块图切成这些 chunk</h3>
+<p><code>vite build</code> 以 <code>index.html</code> 为入口：Vite 解析 HTML 里的模块脚本与样式链接，把 <code>src/main.ts</code> 交给 Rollup 作为 JS 入口，然后沿 import 关系建图。切分规则可以用本项目的产物验证：</p>
+<ol>
+<li><strong>静态 import 进入口或手动分组</strong>。<code>main.ts</code> 与 <code>App.vue</code> 静态引入的组件落进入口 chunk；<code>manualChunks</code> 里的 <code>vue</code>、<code>lucide-vue-next</code>、<code>aos</code> 被强制拆成独立文件。它们既被入口引用也被异步块引用，单独成块后只需下载一次，内容不变时 hash 不变，可以长期缓存。lucide 只有 6.6 KB，说明未被 import 的图标已被 tree-shaking 去掉。</li>
+<li><strong>动态 import 自动成块</strong>。<code>router/index.ts</code> 里四个 <code>() =&gt; import('../views/X.vue')</code> 让每个视图成为独立 chunk；<code>Footer.vue</code> 的 <code>defineAsyncComponent</code> 拆出 <code>VRoidViewer</code>；<code>ClusterIntro.vue</code> 的 <code>await import('../utils/clusterIntro')</code> 拆出 609.6 KB 的 <code>clusterIntro</code>。其中 <code>Home.vue</code> 只有 1.0 KB，因为它只是对 Header、Hero、About 等组件的组合，而这些组件同时被 <code>App.vue</code> 静态引入，真正的大头都落在入口 chunk 里。</li>
+<li><strong>被多个异步块共享的模块单独成块</strong>。<code>useBlogPosts.ts</code> 同时被 Blog 与 BlogPost 引用，Rollup 不会复制两份，而是提升为共享 chunk <code>useBlogPosts-*.js</code>，由两边各自 import。</li>
+<li><strong>CSS 按 chunk 提取</strong>。入口 CSS 汇总为 <code>index-D-aPl2Ib.css</code>；每个异步视图带自己的 CSS（如 <code>BlogPost-DCHlR5j7.css</code>），借助 Rollup 的 CSS 加载映射在 chunk 加载时一并注入，未访问的页面不会下载它们的样式。</li>
+<li><strong>文件名带内容 hash</strong>。<code>index-RCx7sUbx.js</code> 里的 <code>RCx7sUbx</code> 由内容计算：文件内容不变名字就不变，浏览器可放心缓存；内容一变 URL 就变，旧缓存自然失效。<code>dist/index.html</code> 每次构建都会重写，引用永远指向最新文件名。顺带一提，GitHub Pages 给静态文件的默认缓存只有 <code>max-age=600</code>，十分钟，配合内容 hash 已经足够。</li>
+</ol>
+
+<h3>base、hash 路由与 CNAME：静态托管的三处约定</h3>
+<ul>
+<li><strong><code>base: '/'</code></strong>：<code>vite.config.ts</code> 的注释写得很直白——原值 <code>'/website_3.0/'</code> 只适用于 <code>continueyn.github.io/website_3.0</code> 这种项目页，换成自定义域名后站点位于根路径，<code>base</code> 必须是 <code>'/'</code>。构建时所有资源 URL（HTML 里的 <code>src</code>/<code>href</code>、CSS 里的 <code>url()</code>、动态 import 的 chunk 路径）都会带上这个前缀，前缀错了就是大片 404、页面白屏。</li>
+<li><strong><code>createWebHashHistory()</code></strong>：<code>src/router/index.ts</code> 用的是 hash 路由（<code>#/blog/29</code>）。静态托管没有服务器重写规则，history 模式下用户在 <code>/blog/29</code> 直接刷新会拿到 404；hash 永远回落到同一个 <code>index.html</code>，所以纯静态托管里它最省心。这也是“砍掉后端”之后整个交付链路能保持简单的原因之一。</li>
+<li><strong><code>public/CNAME</code></strong>：<code>public/</code> 目录内容会原样复制到 <code>dist/</code> 根，所以 <code>CNAME</code> 与 <code>favicon.ico</code> 都出现在产物里。发布到 <code>gh-pages</code> 后，Pages 读 CNAME 绑定自定义域名。</li>
+</ul>
+
+<h3>CI 链路里的两个关键决定</h3>
+<p><strong>触发与权限</strong>：工作流只监听 <code>push</code> 到 <code>main</code>，功能分支上的提交不会触发发布；<code>permissions: contents: write</code> 是必须写的，因为发布插件要用 <code>GITHUB_TOKEN</code> 向 <code>gh-pages</code> 分支推送内容，而新仓库的 token 默认只有只读权限。</p>
+<p><strong>Node 与缓存</strong>：<code>actions/setup-node@v4</code> 写 <code>node-version: 20</code>，会装 20.x 的最新小版本，正好落在 <code>engines</code> 的 <code>^20.19.0</code> 区间内；<code>cache: npm</code> 会按 <code>package-lock.json</code> 的哈希缓存 npm 全局下载目录，lock 不变时 <code>npm ci</code> 只做本地链接、不再走网络。</p>
+
+<h2>代码讲解</h2>
+
+<h3>package.json：一条 build 串起两件事</h3>
+<pre><code class="language-json">"scripts": {
+  "dev": "vite",
+  "build": "run-p type-check \"build-only {@}\" --",
+  "preview": "vite preview",
+  "build-only": "vite build",
+  "type-check": "vue-tsc --build"
+},
+"devDependencies": {
+  "@tsconfig/node22": "^22.0.2",
+  "@vue/tsconfig": "^0.8.1",
+  "npm-run-all2": "^8.0.4",
+  "typescript": "~5.9.0",
+  "vite": "^7.1.7",
+  "vue-tsc": "^3.1.1"
+}</code></pre>
+<p><code>run-p</code> 来自 devDependencies 的 <code>npm-run-all2</code>，它和 <code>vite</code>、<code>vue-tsc</code> 一样通过 <code>node_modules/.bin</code> 被执行。<code>type-check</code> 就是 <code>vue-tsc --build</code>：<code>--build</code> 会沿着根 tsconfig 的 <code>references</code> 依次检查两个子项目，并读写各自的 tsbuildinfo 做增量。注意 <code>typescript</code> 用的是 <code>~5.9.0</code> 而不是 <code>^</code>，锁定补丁版本避免编译器行为随小版本漂移。</p>
+
+<h3>tsconfig.json：只做引用，不编译任何文件</h3>
+<pre><code class="language-json">{
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.node.json" },
+    { "path": "./tsconfig.app.json" }
+  ]
+}</code></pre>
+<p><code>"files": []</code> 让根项目自身是空的，所有工作都交给被引用的子项目。IDE 与 <code>vue-tsc --build</code> 都按这份引用关系找配置，所以平时在编辑器里打开 <code>src/</code> 下的文件用的是 <code>tsconfig.app.json</code>，打开 <code>vite.config.ts</code> 用的是 <code>tsconfig.node.json</code>。</p>
+
+<h3>tsconfig.app.json：应用代码的类型边界</h3>
+<pre><code class="language-json">{
+  "extends": "@vue/tsconfig/tsconfig.dom.json",
+  "include": ["env.d.ts", "src/**/*", "src/**/*.vue"],
+  "exclude": ["src/**/__tests__/*"],
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  }
+}</code></pre>
+<p>三行关键配置各有职责：<code>include</code> 里的 <code>env.d.ts</code> 让 <code>*.vue</code> 与 <code>three/webgpu</code> 的声明进入工程；<code>src/&#42;&#42;/*.vue</code> 显式列出组件文件；<code>paths</code> 让 <code>import { useTheme } from '@/composables/useTheme'</code> 这类写法通过检查，必须与 <code>vite.config.ts</code> 里 <code>'@'</code> 的 alias 同步修改。<code>tsconfig.node.json</code> 的结构类似，只是 <code>include</code> 换成了 <code>vite.config.*</code> 等配置文件、<code>types</code> 写 <code>["node"]</code>、<code>tsBuildInfoFile</code> 指向 <code>tsconfig.node.tsbuildinfo</code>。</p>
+
+<h3>env.d.ts：模块声明与 import.meta.env 类型</h3>
+<pre><code class="language-ts">declare module '*.vue' {
+  import type { DefineComponent } from 'vue'
+  const component: DefineComponent&lt;{}, {}, any&gt;
+  export default component
+}
+
+// three 无内置类型（@types/three 未安装），子路径模块按 any 处理
+declare module 'three/webgpu' {
+  const three: any
+  export = three
+}
+
+interface ImportMetaEnv {
+  readonly VITE_WEB3FORMS_ACCESS_KEY?: string
+}
+
+interface ImportMeta {
+  readonly env: ImportMetaEnv
+}</code></pre>
+<p>没有第一段，所有 <code>import X from './X.vue'</code> 在 <code>vue-tsc</code> 眼里都是“找不到模块”。中间是对 <code>three/webgpu</code>、<code>three/tsl</code> 与两个 addons 子路径的 <code>any</code> 声明，只服务于 <code>clusterIntro.ts</code> 的 WebGPU 场景。最后两段扩展了 <code>import.meta.env</code> 的类型，让 <code>Contact.vue</code> 读取 <code>VITE_WEB3FORMS_ACCESS_KEY</code> 时是 <code>string | undefined</code>，不会报属性不存在。</p>
+
+<h3>vite.config.ts：base 与手动分块</h3>
+<pre><code class="language-ts">export default defineConfig({
+  // 使用自定义域名时部署在站点根路径，base 必须为 '/'
+  // （原 '/website_3.0/' 仅适用于 continueyn.github.io/website_3.0 项目页）
+  base: '/',
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ['vue'],
+          lucide: ['lucide-vue-next'],
+          aos: ['aos'],
+        },
+      },
+    },
+  },
+})</code></pre>
+<p>这里只保留与构建相关的部分（插件、alias、dev/preview 配置在开发篇讲过）。<code>manualChunks</code> 的对象写法是“chunk 名 → 模块列表”，映射到的模块及其私有依赖会被放进同一个文件，产物里就是带原名前缀的 <code>vendor-…js</code>、<code>lucide-…js</code>、<code>aos-…js</code>。把 <code>vue</code> 单独拆出的收益最直接：入口与多个异步 chunk 都依赖它，独立成块后命中一次缓存即可全局复用。</p>
+
+<h3>src/router/index.ts：路由懒加载是分块的源头</h3>
+<pre><code class="language-ts">const routes = [
+  { path: '/', name: 'Home', component: () =&gt; import('../views/Home.vue') },
+  { path: '/blog', name: 'Blog', component: () =&gt; import('../views/Blog.vue') },
+  {
+    path: '/blog/:id',
+    name: 'BlogPost',
+    component: () =&gt; import('../views/BlogPost.vue'),
+    props: true
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    component: () =&gt; import('../views/NotFound.vue')
+  }
+]
+
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes,</code></pre>
+<p>Rollup 看到 <code>import()</code> 就创建一个新的 chunk 入口，这四个箭头函数直接对应 <code>Home-*</code>、<code>Blog-*</code>、<code>BlogPost-*</code>、<code>NotFound-*</code> 四个 JS 文件与它们各自的 CSS。同时，因为两个博客视图写操作的是同一套 <code>useBlogPosts</code> 与 1 MB 的文章 JSON，Rollup 把这份共享依赖提升成 <code>useBlogPosts-*</code> 共享块，避免两处重复打包。这也是为什么博客文章再多，首页的入口 chunk 体积都不会跟着涨。</p>
+
+<h3>.github/workflows/deploy.yml：从 main 到 gh-pages</h3>
+<pre><code class="language-yaml">name: Deploy to GitHub Pages
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./dist</code></pre>
+<p>文件去掉了空行，内容与仓库一致。几个细节值得留意：<code>branches: [main]</code> 限定只有主分支推送才发布；<code>contents: write</code> 是让 <code>GITHUB_TOKEN</code> 有权限向 <code>gh-pages</code> 分支推送；<code>cache: npm</code> 依赖仓库里的 <code>package-lock.json</code>；Build 这一步跑的就是本地那条 <code>npm run build</code>，所以 <code>vue-tsc</code> 的类型错误在这里会直接让 workflow 变红，Deploy 步骤根本不会开始。最后一步把 <code>./dist</code> 整个目录推到 <code>gh-pages</code> 分支，Pages 从那里提供服务。</p>
+
+<h3>Dockerfile：同一份构建的另一种交付</h3>
+<pre><code class="language-dockerfile">FROM node:22-alpine
+
+WORKDIR /app
+
+COPY . .
+RUN npm install
+RUN npm run build
+
+EXPOSE 5173
+
+CMD ["npm", "run", "preview"]</code></pre>
+<p>镜像构建时同样执行 <code>npm run build</code>，所以类型检查与打包在这条路径上一样会跑；区别是依赖用 <code>npm install</code>（镜像构建场景允许按 semver 解析）。<code>CMD</code> 选择 <code>preview</code>，因为镜像里已有 <code>dist/</code>，预览模式不需要再编译任何东西；配合 <code>vite.config.ts</code> 的 <code>preview: { host: '0.0.0.0', port: 5173 }</code>，容器外的 <code>5173:5173</code> 映射才能访问到。而 <code>docker-compose.yml</code> 把 <code>command</code> 覆盖成 <code>npm run dev</code> 并挂载源码目录，得到的是一个可热更新的开发容器——同一份配置、同一个端口，只换了一个子命令。</p>
+<p><span>Vite</span> <span>TypeScript</span> <span>Rollup</span> <span>GitHub Actions</span> <span>CI/CD</span></p>
+</article></div>
+    <script>
+      (() => {
+        const root = document.getElementById('loadback')
+        const app = document.getElementById('app')
+        const track = root.querySelector('.track')
+        const beam = root.querySelector('.beam')
+        const value = root.querySelector('#load-value')
+        const stage = root.querySelector('#load-stage')
+        const copy = root.querySelector('.copy')
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+        const started = performance.now()
+        const poems = [
+          '林深见鹿，海蓝见鲸',
+          '妄念浮响，昨梦今语',
+          '闲身翻为蜗争笑，世味聊从蝶梦看',
+          '冷影共玄眠雨夜，暖辉同皓醒黎曦',
+          '祸兮福之所倚，福兮祸之所伏',
+          '命不在我，时也命也'
+        ]
+        let target = 0, shown = 0, raf = 0, last = started, failed = false
+        let poem = 0, rotateTimer = 0, changeTimer = 0
+        app.inert = true
+        function rotate() {
+          copy.classList.add('changing')
+          changeTimer = setTimeout(() => {
+            copy.classList.add('poem')
+            root.querySelector('#loadbacktext').textContent = poems[poem++ % poems.length]
+            root.querySelector('#loadbacktexteng').textContent = ''
+            copy.classList.remove('changing')
+            rotateTimer = setTimeout(rotate, 4400)
+          }, reduce ? 0 : 500)
+        }
+        if (!reduce) rotateTimer = setTimeout(rotate, 3800)
+        function stopPoems() {
+          clearTimeout(rotateTimer)
+          clearTimeout(changeTimer)
+          copy.classList.remove('changing')
+        }
+        function report(label) {
+          if (stage.textContent !== label) stage.textContent = label
+        }
+        function paint(now) {
+          raf = 0
+          const dt = Math.max(0, now-last)
+          last = now
+          // 只插值到已完成的任务，网络中断时进度自然停住。
+          shown = reduce ? target : shown + (target-shown)*(1-Math.exp(-dt/135))
+          if (target-shown < .45) shown = target
+          const n = Math.floor(shown)
+          beam.style.width = shown + '%'
+          track.setAttribute('aria-valuenow', String(n))
+          value.textContent = n + '%'
+          if (shown < target) raf = requestAnimationFrame(paint)
+          else if (shown === 100) {
+            report('准备就绪')
+            setTimeout(leave, reduce ? 0 : Math.max(230, started+1570-now))
+          }
+        }
+        function progress(percent, label) {
+          if (failed || window.__loadingComplete) return
+          target = Math.max(target, Math.min(99,percent))
+          report(label)
+          if (!raf && target > shown) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function finish() {
+          if (failed || window.__loadingComplete) return
+          window.__loadingComplete = true
+          stopPoems()
+          window.dispatchEvent(new Event('loading-complete'))
+          target = 100
+          if (!raf) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function leave() {
+          if (window.__revealDone) return
+          window.__revealDone = true
+          root.classList.add('leaving')
+          window.removeEventListener('resize',resize)
+          clearTimeout(resizeId)
+          const remove = () => {
+            app.inert = false
+            root.remove()
+            window.removeEventListener('error', resourceError, true)
+            delete window.__siteLoader
+          }
+          if (reduce) remove()
+          else setTimeout(remove,740)
+        }
+        function error(label) {
+          if (failed || window.__loadingComplete) return
+          failed = true
+          cancelAnimationFrame(raf)
+          stopPoems()
+          report(label + '未能完成')
+        }
+        function resourceError(event) {
+          const el = event.target
+          if (el instanceof HTMLScriptElement && el.type === 'module') error('加载页面')
+          if (el instanceof HTMLLinkElement && el.rel === 'stylesheet') error('加载样式')
+        }
+        window.addEventListener('error', resourceError, true)
+        window.__siteLoader = { progress, finish, error }
+
+        // 静态星尘只在尺寸变化时采样。移动的光点和流星由独立小元素合成。
+        const sky = root.querySelector('.sky')
+        const canvas = sky.querySelector('canvas')
+        const ctx = canvas.getContext('2d')
+        let resizeId = 0
+        // 白天的云海沿屏幕边缘分层。只在首次绘制和调整窗口时生成。
+        function clouds(w, h, rand) {
+          const span = Math.min(w, h)
+          function bank(x, y, size, side, shades, opacity) {
+            ctx.save()
+            ctx.translate(x, y)
+            ctx.scale(side*size, size)
+            ctx.globalAlpha = opacity
+            const g = ctx.createLinearGradient(0, -130, 0, 120)
+            shades.forEach((color, i) => g.addColorStop(i/(shades.length-1), color))
+            ctx.fillStyle = g
+            ctx.fill(new Path2D('M-60 -101 Q-19 -153 26 -118 C76 -141 122 -93 115 -64 Q141 -74 159 -53 C172 -77 227 -61 224 -19 Q255 -40 276 -17 Q315 -43 333 3 Q366 -6 372 19 Q432 25 505 29 C380 43 256 33 225 43 Q315 45 386 62 C468 65 497 107 560 125 L-60 150Z'))
+            ctx.restore()
+          }
+          const cool = ['#fffefe','#fffaffbd','#d5deff57','#ebebff00']
+          const warm = ['#fff9ee','#fff8fcee','#ffc4d265','#ffe2ee00']
+          const size = Math.min(1.7,Math.max(.6, w/1050))
+          bank(0, h*.30,size*.76,1,cool,.76)
+          bank(w, h*.20,size*.61,-1,cool,.72)
+          bank(w, h*.66,size,-1,cool,.9)
+          bank(0, h*.75,size*1.17,1,warm,.85)
+          bank(w, h*.91,size*1.42,-1,warm,.98)
+          bank(0, h*1.04,size*1.5,1,cool,.91)
+          for (let i=0; i<Math.min(1000,w*h/1400); i++) {
+            const x=rand()*w, y=rand()*h, r=.35+rand()**6*span*.004
+            ctx.globalAlpha = .3+.64*rand()
+            ctx.fillStyle = i%8 ? '#fff' : '#ffc98b'
+            ctx.beginPath()
+            ctx.arc(x,y,r,0,2*Math.PI)
+            ctx.fill()
+          }
+        }
+        function field() {
+          if (!ctx) return
+          const w = sky.clientWidth, h = sky.clientHeight
+          const dpr = Math.min(2, window.devicePixelRatio || 1)
+          canvas.width = Math.round(w*dpr)
+          canvas.height = Math.round(h*dpr)
+          ctx.setTransform(dpr,0,0,dpr,0,0)
+          let seed = 8128
+          const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+          if (!document.documentElement.classList.contains('dark')) return clouds(w,h,rand)
+          const scatter = () => (rand()+rand()+rand()+rand()-2)*.5
+          const span = Math.min(w,h)
+          const band = t => h*(.84 - .69*t + .05*Math.sin(9*t))
+          ctx.globalCompositeOperation = 'lighter'
+          for (let i=0; i<170; i++) {
+            const t = rand()*1.2-.1
+            const x = t*w, y = band(t)+scatter()*span*.43, r = (rand()*.15+.02)*span
+            const g = ctx.createRadialGradient(x,y,0,x,y,r)
+            const color = t < .48 ? '87,165,255' : rand()<.5 ? '140,126,247' : '235,116,194'
+            g.addColorStop(0,'rgba('+color+','+(.075*Math.abs(t-.5)*2)+')')
+            g.addColorStop(1,'rgba('+color+',0)')
+            ctx.fillStyle = g
+            ctx.fillRect(x-r,y-r,2*r,2*r)
+          }
+          const count = Math.min(5200, w*h/320+500)
+          for (let i=0; i<count; i++) {
+            const t = rand(), x = w*t, y = i % 3 ? band(t)+scatter()*span*.4 : h*rand()
+            const r = .36+rand()**5*1.36
+            ctx.globalAlpha = (rand()*.7+.16) * Math.min(1,.32 + Math.abs(t-.5)*1.6)
+            ctx.fillStyle = i%7 ? '#cadaff' : '#ffcbde'
+            ctx.fillRect(x,y,r,r)
+            if (i%60===1) {
+              const g = ctx.createRadialGradient(x,y,0,x,y,9)
+              g.addColorStop(0,'#a2caff8a')
+              g.addColorStop(1,'#7389ff00')
+              ctx.fillStyle = g
+              ctx.fillRect(x-9,y-9,18,18)
+            }
+          }
+        }
+        function resize() {
+          clearTimeout(resizeId)
+          resizeId = setTimeout(field,120)
+        }
+        if (!document.documentElement.classList.contains('dark')) {
+          const petals = [[6,34,20],[21,22,15],[15,69,26],[36,84,16],[71,18,19],[81,41,14],[92,31,26],[88,76,23],[65,88,13]]
+          petals.forEach(([x,y,s],i) => {
+            const el = document.createElement('i')
+            el.className = 'petal'
+            el.style.cssText = 'left:'+x+'%;top:'+y+'%;--size:'+s+'px;--angle:'+(i*53)+'deg;--time:'+(5+i%4)+'s;--delay:-'+(i*1.7)+'s'
+            sky.appendChild(el)
+          })
+        }
+        field()
+        window.addEventListener('resize',resize)
+        ;[[9,63],[15,34],[28,53],[32,19],[24,78],[42,85],[63,12],[68,52],[76,34],[87,24],[94,43],[80,77],[9,18],[64,83],[5,83],[88,63]].forEach(([x,y],i)=>{
+          const el = document.createElement('i')
+          el.className = 'spark'
+          el.style.cssText = 'left:'+x+'%;top:'+y+'%;--s:'+(6+i*7%10)+'px;--period:'+(1.6+i%5*.44)+'s;animation-delay:-'+(i*.41)+'s'
+          sky.appendChild(el)
+        })
+      })()
+    </script>
+    
+    <!-- 结构化数据 -->
+    <link rel="stylesheet" crossorigin href="/assets/index-YqTBYW55.css">
+</body>
+</html>

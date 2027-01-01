@@ -1,0 +1,1215 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+    <!--
+      内容安全策略（GitHub Pages 无法设置 HTTP 响应头，只能用 meta 标签）：
+      - script-src 限制为自身 + 加载动画内联脚本 + 诗词 SDK 的 CDN
+      - connect-src 限制为自身 + Web3Forms / 今日诗词 API
+      - img-src / connect-src 里的 blob: 是必须的：
+        three.js GLTFLoader 会把页脚 3D 角色模型（assets/3D/loli_web.glb）的内嵌贴图转成 blob: URL 再解码，
+        缺了会报"模型加载失败"
+      - style-src 需要 'unsafe-inline'（Vite 构建产物与 Vue 内联样式绑定）
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.jinrishici.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https://api.web3forms.com https://v2.jinrishici.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+
+    <!-- 短路径兼容：直接访问 /blog 或 /blog/1 时转换为 hash 路由 /#/blog -->
+    <script>
+      (function () {
+        var path = window.location.pathname.replace(/\/+$/, '');
+        if (!window.location.hash && path.indexOf('/blog') === 0) {
+          window.history.replaceState(null, '', '/#' + path + window.location.search);
+        }
+      })();
+    </script>
+
+    <!-- 基础 SEO -->
+    <title>GomokuMind（上）：五种五子棋策略的搜索算法与性能对比 - 余诺的博客</title>
+    <meta name="description" content="五种五子棋策略的真实实现、83 局循环赛成绩与响应耗时对比，含 AlphaZero 自博弈。">
+    <meta name="keywords" content="Go,五子棋,AlphaZero,MCTS,算法,余诺,技术博客">
+    <meta name="author" content="余诺">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="https://www.continueyn.site/blog/26/">
+    <link rel="alternate" type="application/rss+xml" title="余诺的技术博客" href="/feed.xml">
+    
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="星梦·幻生">
+    <meta property="og:url" content="https://www.continueyn.site/blog/26/">
+    <meta property="og:title" content="GomokuMind（上）：五种五子棋策略的搜索算法与性能对比 - 余诺的博客">
+    <meta property="og:description" content="五种五子棋策略的真实实现、83 局循环赛成绩与响应耗时对比，含 AlphaZero 自博弈。">
+    <meta property="og:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    <meta property="og:image:alt" content="余诺的个人作品集">
+    <meta property="og:locale" content="zh_CN">
+    
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://www.continueyn.site/blog/26/">
+    <meta name="twitter:title" content="GomokuMind（上）：五种五子棋策略的搜索算法与性能对比 - 余诺的博客">
+    <meta name="twitter:description" content="五种五子棋策略的真实实现、83 局循环赛成绩与响应耗时对比，含 AlphaZero 自博弈。">
+    <meta name="twitter:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    
+    <!-- 主题颜色 -->
+    <meta name="theme-color" content="#c3e3ff">
+    <meta name="color-scheme" content="light dark">
+    <!-- 首次绘制前确定主题。与页面共用同一个结果，不等 Vue 挂载后再换底色。 -->
+    <script>
+      (() => {
+        let theme
+        try {
+          const saved = localStorage.getItem('theme')
+          theme = saved === 'dark' || saved === 'light' ? saved : JSON.parse(saved)
+        } catch { /* 存储被禁用或格式无效时跟随系统 */ }
+        const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        const html = document.documentElement
+        html.dataset.theme = dark ? 'dark' : 'light'
+        html.classList.toggle('dark', dark)
+        if (dark) document.querySelector('meta[name="theme-color"]').content = '#090e24'
+      })()
+    </script>
+    
+    <!-- Favicon -->
+    <link rel="icon" href="/favicon.ico?v=fc9b86ff" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128">
+    
+    <!-- 注：字体使用系统字体栈（Inter/Georgia），无需加载 Google Fonts -->
+
+    <style>
+      /* 在入口脚本和站点样式到达前就能绘制，所有尺寸独立于站点的 rem 设置。 */
+      #loadback {
+        --pearl: #f5f4ff;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        isolation: isolate;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        color: var(--pearl);
+        background: #06091c;
+        text-align: center;
+        font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        transition: opacity .72s cubic-bezier(.45,0,.35,1);
+        touch-action: none;
+      }
+      #loadback *, #loadback *::before, #loadback *::after { box-sizing: border-box }
+      #loadback .sky, #loadback canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #loadback .sky {
+        background: radial-gradient(ellipse at 50% 40%, #4448814a, transparent 44%),
+          radial-gradient(ellipse at 12% 75%, #162c56aa, transparent 50%),
+          radial-gradient(ellipse at 95% 23%, #41286270, transparent 50%),
+          linear-gradient(156deg,#06091c,#0b102a 53%,#090b20);
+      }
+      #loadback .spark {
+        position: absolute;
+        width: var(--s);
+        height: var(--s);
+        background: #f8f8ff;
+        clip-path: polygon(50% 0,58% 39%,100% 50%,58% 61%,50% 100%,42% 61%,0 50%,42% 39%);
+        animation: yuno-spark var(--period) ease-in-out infinite alternate;
+      }
+      #loadback .comet {
+        position: absolute;
+        top: 9%;
+        right: 12%;
+        width: clamp(94px,14vw,230px);
+        height: 1px;
+        background: linear-gradient(90deg,#fff,#bbdaff88 23%,transparent);
+        box-shadow: -2px 0 9px #9cbcff52;
+        animation: yuno-comet 7.6s 1s ease-in-out infinite both;
+      }
+      #loadback .comet + .comet { top: 27%; right: 75%; animation-delay: 4.5s; width: 110px }
+      #loadback .greeting {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        transform: translateY(-1.5vh);
+      }
+      #loadback .moon {
+        width: min(550px, 95vw, 65vh);
+        height: auto;
+        overflow: visible;
+        animation: yuno-float 5.4s ease-in-out infinite;
+      }
+      #loadback .lucky-star { transform-origin: 319px 89px; animation: yuno-pulse 2.9s ease-in-out infinite }
+      #loadback .pendant { transform-origin: 168px 217px; animation: yuno-swing 4s ease-in-out infinite alternate }
+      #loadback .scarf { transform-origin: 243px 150px; animation: yuno-swing 3.1s ease-in-out infinite alternate }
+      #loadback .tail { transform-origin: 240px 190px; animation: yuno-swing 3.9s ease-in-out infinite alternate-reverse }
+      #loadback .eye { transform-origin: 286px 121px; animation: yuno-blink 6s infinite }
+      #loadback:not(.leaving) ~ #app .hero .fade-in-up { animation-play-state: paused }
+      #loadback .copy {
+        transition: opacity .5s, transform .5s;
+        animation: yuno-arrive .85s ease-out;
+        width: 96%;
+      }
+      #loadback .copy.changing { opacity: 0; transform: translateY(-5px) }
+      #loadback #loadbacktext, #loadback #loadbacktexteng { margin: 0; color: inherit; text-wrap: balance }
+      #loadback #loadbacktext {
+        font: 400 clamp(23px, min(3.3vw,5vh), 42px)/1.45 "STSong","Songti SC","SimSun",serif;
+        text-indent: .13em;
+        letter-spacing: .13em;
+        text-shadow: 0 0 24px #a1bdff72;
+      }
+      #loadback .poem #loadbacktext { font-size: clamp(17px,min(4.9vw,3.6vh),30px); letter-spacing: .055em }
+      #loadback #loadbacktexteng {
+        margin-top: 9px;
+        height: 1.5em;
+        color: #c9cff0;
+        font: italic 400 clamp(15px,2.25vh,20px)/1.5 Georgia,"Times New Roman",serif;
+        letter-spacing: .045em;
+      }
+      #loadback .meter {
+        position: relative;
+        width: clamp(214px,29vw,340px);
+        margin-top: clamp(38px,7.6vh,86px);
+      }
+      #loadback .track {
+        height: 2px;
+        background: #c8d8ff30;
+        border-radius: 2px;
+        position: relative;
+      }
+      #loadback .beam {
+        width: 0;
+        height: 100%;
+        position: relative;
+        border-radius: 2px;
+        background: linear-gradient(90deg,#81d6ff,#b3c0ff 53%,#ffe0f2);
+        box-shadow: 0 0 10px #8ebcff82;
+      }
+      #loadback .beam::before, #loadback .beam::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: 0;
+        transform: translate(50%,-50%);
+        width: 14px;
+        height: 17px;
+        background: #fff;
+        clip-path: polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);
+      }
+      #loadback .beam::before {
+        background: radial-gradient(circle,#fadfff9c,transparent 69%);
+        width: 34px;
+        height: 34px;
+        clip-path: none;
+      }
+      #loadback .readout {
+        margin-top: 15px;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        font-size: 12px;
+        color: #c7cfe7;
+        letter-spacing: .19em;
+      }
+      #loadback #load-value { color: var(--pearl); letter-spacing: .1em; font: 15px/1.4 Georgia,serif; font-variant-numeric: tabular-nums }
+      /* 日间是一幅独立的晨景，文字、进度与插画沿用夜间布局。 */
+      html:not(.dark) #loadback .nocturne, html.dark #loadback .daylight { display: none }
+      html:not(.dark) #loadback {
+        --pearl: #354869;
+        background: #f7f4fc;
+      }
+      html:not(.dark) #loadback .sky {
+        background:
+          radial-gradient(ellipse at 50% 51%, #fffcfae0 0%, #fffafa63 34%, transparent 63%),
+          radial-gradient(ellipse at 3% 40%, #fff3fb9c, transparent 48%),
+          radial-gradient(ellipse at 98% 64%, #ffcbdc9e, transparent 48%),
+          linear-gradient(166deg,#a6d8ff 0%,#cee9ff 33%,#f0f1ff 53%,#ffe1e8 74%,#ffeccb);
+      }
+      html:not(.dark) #loadback .spark { background: #fff }
+      html:not(.dark) #loadback .spark:nth-child(3n) { background: #ffb1b0 }
+      html:not(.dark) #loadback .comet { display: none }
+      html:not(.dark) #loadback #loadbacktext { text-shadow: 0 1px 6px #fff, 0 0 28px #fff }
+      html:not(.dark) #loadback #loadbacktexteng { color: #59688c }
+      html:not(.dark) #loadback .readout { color: #4c5b7b }
+      html:not(.dark) #loadback .track { background: #6979a730 }
+      html:not(.dark) #loadback .beam {
+        height: 3px;
+        background: linear-gradient(90deg,#49b2e6,#9996dc 55%,#f487a8);
+        box-shadow: 0 2px 8px #a498e94a;
+      }
+      html:not(.dark) #loadback .beam::after { background: #e66f97 }
+      html:not(.dark) #loadback .beam::before { background: radial-gradient(circle,#fff 15%,#ffe9ed96 42%,transparent 70%) }
+      #loadback .sun-rays { transform-origin: 228px 124px; animation: yuno-rays 65s linear infinite }
+      #loadback .butterfly { transform-origin: 321px 97px; animation: yuno-hover 4.5s ease-in-out infinite }
+      #loadback .wings { transform-origin: 321px 97px; animation: yuno-wings .92s ease-in-out infinite alternate }
+      #loadback .petal {
+        position: absolute;
+        width: var(--size);
+        height: calc(var(--size)*.61);
+        border-radius: 90% 16% 86% 14%;
+        background: linear-gradient(18deg,#f7a5b8 0%,#ffd6df 51%,#ffeff6 60%,#ffbdcf 100%);
+        box-shadow: inset 0 1px 1px #fff9;
+        transform: rotate(var(--angle));
+        animation: yuno-petal var(--time) var(--delay) ease-in-out infinite alternate;
+      }
+      @keyframes yuno-rays { to { transform: rotate(360deg) } }
+      @keyframes yuno-hover {
+        0%,100% { transform: translate(0,0) rotate(-7deg) }
+        40% { transform: translate(6px,-9px) rotate(12deg) }
+        78% { transform: translate(-3px,2px) rotate(-4deg) }
+      }
+      @keyframes yuno-wings { to { transform: scaleX(.56) } }
+      @keyframes yuno-petal {
+        0% { transform: translate(-2vw,-5vh) rotate(var(--angle)); opacity: .48 }
+        60% { transform: translate(2vw,2vh) rotate(calc(var(--angle) + 62deg)) scaleY(.62); opacity: .9 }
+        100% { transform: translate(-1vw,6vh) rotate(calc(var(--angle) + 104deg)); opacity: .64 }
+      }
+      #loadback.leaving { opacity: 0 }
+      #loadback.leaving .sky, #loadback.leaving .greeting { opacity: 0; transition: opacity .45s ease-in }
+      @keyframes yuno-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+      @keyframes yuno-blink { 0%,39%,43%,100% { transform: scaleY(1) } 41% { transform: scaleY(.09) } }
+      @keyframes yuno-swing { from { transform: rotate(-4deg) } to { transform: rotate(5deg) } }
+      @keyframes yuno-pulse { 0%,100% { transform: scale(.88) } 50% { transform: scale(1.15) } }
+      @keyframes yuno-spark { from { opacity: .16; transform: scale(.6) } to { opacity: .96; transform: scale(1.12) } }
+      @keyframes yuno-comet {
+        0% { opacity: 0; transform: rotate(-28deg) translateX(14vw) }
+        7% { opacity: 1 }
+        18%,100% { opacity: 0; transform: rotate(-28deg) translateX(-28vw) }
+      }
+      @keyframes yuno-arrive { from { opacity: 0; transform: translateY(9px) } }
+      @media (max-width: 520px) {
+        #loadback #loadbacktext { font-size: clamp(22px,6.8vw,30px) }
+        #loadback .poem #loadbacktext { font-size: 5vw }
+        #loadback .meter { width: 62vw }
+        #loadback .moon { width: min(100vw,58vh); margin-bottom: 10px }
+      }
+      @media (max-height: 490px) {
+        #loadback .moon { width: min(64vh,80vw) }
+        #loadback .meter { margin-top: 24px }
+        #loadback #loadbacktexteng { margin-top: 2px; font-size: 14px }
+        #loadback .readout { margin-top: 10px }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loadback, #loadback * { animation: none !important; transition: none !important }
+        #loadback .comet, #loadback .traveler { display: none }
+      }
+    </style>
+  <script type="module" crossorigin src="/assets/index-Cy3qrkBr.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/vendor-Cn4i2QXC.js">
+  <link rel="modulepreload" crossorigin href="/assets/lucide-xJR71AG3.js">
+  <link rel="modulepreload" crossorigin href="/assets/aos-B5LL9sPA.js">
+  
+<meta property="article:published_time" content="2026-12-21">
+<meta property="article:author" content="余诺">
+<meta property="article:section" content="性能">
+<meta property="article:tag" content="Go">
+<meta property="article:tag" content="五子棋">
+<meta property="article:tag" content="AlphaZero">
+<meta property="article:tag" content="MCTS">
+<meta property="article:tag" content="算法">
+<script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.continueyn.site/#website",
+          "url": "https://www.continueyn.site/",
+          "name": "星梦·幻生",
+          "description": "余诺的个人作品集与技术博客",
+          "inLanguage": "zh-CN",
+          "publisher": { "@id": "https://www.continueyn.site/#person" }
+        },
+        {
+          "@type": "Person",
+          "@id": "https://www.continueyn.site/#person",
+          "name": "余诺",
+          "url": "https://www.continueyn.site/",
+          "image": "https://www.continueyn.site/assets/images/user.jpg",
+          "description": "全栈开发者，专注于前端开发、后端开发、编程竞赛",
+          "jobTitle": "全栈开发者",
+          "skills": ["前端开发", "后端开发", "Vue", "React", "TypeScript", "Node.js", "Python"],
+          "knowsAbout": ["Web开发", "全栈开发", "编程竞赛"],
+          "sameAs": [
+            "https://github.com/ContinueYN",
+            "https://blog.csdn.net"
+          ]
+        }
+      ]
+    }
+    </script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","@id":"https://www.continueyn.site/blog/26/#article","headline":"GomokuMind（上）：五种五子棋策略的搜索算法与性能对比","description":"五种五子棋策略的真实实现、83 局循环赛成绩与响应耗时对比，含 AlphaZero 自博弈。","datePublished":"2026-12-21","dateModified":"2026-12-21","inLanguage":"zh-CN","articleSection":"性能","keywords":"Go,五子棋,AlphaZero,MCTS,算法","url":"https://www.continueyn.site/blog/26/","mainEntityOfPage":{"@type":"WebPage","@id":"https://www.continueyn.site/blog/26/"},"image":"https://www.continueyn.site/assets/images/user.jpg","author":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"publisher":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"isPartOf":{"@type":"Blog","@id":"https://www.continueyn.site/blog/#blog","name":"余诺的技术博客"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://www.continueyn.site/"},{"@type":"ListItem","position":2,"name":"技术博客","item":"https://www.continueyn.site/blog/"},{"@type":"ListItem","position":3,"name":"GomokuMind（上）：五种五子棋策略的搜索算法与性能对比","item":"https://www.continueyn.site/blog/26/"}]}</script>
+</head>
+<body>
+    <div id="loadback" aria-label="正在加载余诺的作品集">
+      <div class="sky" aria-hidden="true"><canvas></canvas><i class="comet"></i><i class="comet"></i></div>
+      <div class="greeting">
+        <svg class="moon" viewBox="0 0 500 320" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="yn-halo">
+              <stop stop-color="#767fef" stop-opacity=".39"/>
+              <stop offset=".52" stop-color="#738df8" stop-opacity=".21"/>
+              <stop offset="1" stop-color="#4656b2" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="yn-glow">
+              <stop stop-color="#fff"/>
+              <stop offset=".12" stop-color="#fff3be" stop-opacity=".92"/>
+              <stop offset=".38" stop-color="#fcd9a6" stop-opacity=".25"/>
+              <stop offset="1" stop-color="#ffcf91" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-moon" x1="0" y1="0" x2=".75" y2="1">
+              <stop stop-color="#eafaff"/><stop offset=".3" stop-color="#b7deff"/>
+              <stop offset=".66" stop-color="#d5ccff"/><stop offset="1" stop-color="#ffe6ee"/>
+            </linearGradient>
+            <linearGradient id="yn-fur" x2=".85" y2=".65">
+              <stop stop-color="#151933"/><stop offset=".65" stop-color="#222447"/><stop offset="1" stop-color="#454578"/>
+            </linearGradient>
+            <linearGradient id="yn-ribbon">
+              <stop stop-color="#be94e9"/><stop offset=".6" stop-color="#eeacdb"/><stop offset="1" stop-color="#ffe1e8"/>
+            </linearGradient>
+            <linearGradient id="yn-ring">
+              <stop stop-color="#7ec8ff" stop-opacity=".5"/><stop offset=".4" stop-color="#e3efff"/>
+              <stop offset=".85" stop-color="#ecc3ff"/><stop offset="1" stop-color="#eec6ff" stop-opacity=".4"/>
+            </linearGradient>
+            <linearGradient id="yn-dawn" x1=".18" y1="0" x2=".8" y2="1">
+              <stop stop-color="#fff6bf"/><stop offset=".52" stop-color="#ffce8a"/><stop offset="1" stop-color="#ff9caa"/>
+            </linearGradient>
+            <radialGradient id="yn-daylight">
+              <stop stop-color="#fff9da"/><stop offset=".58" stop-color="#fff6d9" stop-opacity=".65"/>
+              <stop offset="1" stop-color="#fff9f1" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-cloud" x2=".22" y2="1">
+              <stop stop-color="#fffdf6"/><stop offset=".5" stop-color="#fffcff"/>
+              <stop offset=".78" stop-color="#daebff"/><stop offset="1" stop-color="#afc9f4"/>
+            </linearGradient>
+            <linearGradient id="yn-blush" x1=".36" y1=".1" x2=".35" y2="1">
+              <stop stop-color="#fff"/><stop offset=".6" stop-color="#ffe1ea"/><stop offset="1" stop-color="#efb4d3"/>
+            </linearGradient>
+            <linearGradient id="yn-wing" x1="0" y1="0" x2=".45" y2="1">
+              <stop stop-color="#ffcaaa"/><stop offset=".7" stop-color="#ff8fa4"/><stop offset="1" stop-color="#c677b3"/>
+            </linearGradient>
+            <path id="yn-ray" d="M228 14V1 M237.3 18l.6-6 M246.75 17.6l1.05-6"/>
+            <g id="yn-quarter">
+              <use href="#yn-ray"/><use href="#yn-ray" transform="rotate(15 228 124)"/>
+              <use href="#yn-ray" transform="rotate(30 228 124)"/><use href="#yn-ray" transform="rotate(45 228 124)"/>
+              <use href="#yn-ray" transform="rotate(60 228 124)"/><use href="#yn-ray" transform="rotate(75 228 124)"/>
+            </g>
+            <path id="yn-flare" d="M0-12 Q1.5-1.4 9 0 Q1.5 1.4 0 12 Q-1.5 1.4-9 0 Q-1.5-1.4 0-12Z"/>
+          </defs>
+          <g class="nocturne">
+            <ellipse cx="250" cy="152" rx="225" ry="190" fill="url(#yn-halo)"/>
+            <g stroke="url(#yn-ring)" stroke-width=".75">
+              <circle cx="248" cy="143" r="129" opacity=".36" stroke-dasharray="1 5"/>
+              <circle cx="248" cy="143" r="121" opacity=".2"/>
+              <path d="M53 213C29 175 420 16 449 88" opacity=".64"/>
+              <ellipse cx="250" cy="150" rx="206" ry="39" transform="rotate(-16 250 150)" opacity=".28"/>
+            </g>
+            <g fill="#deebff">
+              <use href="#yn-flare" transform="translate(106 111) scale(.72)"/>
+              <use href="#yn-flare" transform="translate(367 48) scale(.61)"/>
+              <use href="#yn-flare" transform="translate(414 171) scale(.46)"/>
+              <use href="#yn-flare" transform="translate(300 264) scale(.45)"/>
+              <use href="#yn-flare" transform="translate(278 58) scale(.42)"/>
+              <circle cx="91" cy="139" r="1.6"/><circle cx="378" cy="115" r="1.8"/>
+              <circle cx="399" cy="70" r="2.3"/><circle cx="196" cy="34" r="2"/>
+              <circle cx="355" cy="235" r="2"/><circle cx="85" cy="250" r="1.5"/>
+            </g>
+            <g class="pendant" stroke="#fcd4da" stroke-width=".9">
+              <path d="M168 217 V279"/><circle cx="168" cy="260" r="2.5" fill="#ffd8ee"/>
+              <use href="#yn-flare" transform="translate(168 280) scale(.75)" fill="#ffe7cf"/>
+            </g>
+            <!-- 月牙由三层不同曲率的弧线构成，内缘用猫身遮住。 -->
+            <path d="M244 39A107 107 0 1 0 349 166C300 246 176 197 188 106Q194 65 244 39Z" fill="url(#yn-moon)" stroke="#fffbfa" stroke-width="1.6"/>
+            <path d="M236 42C114 89 156 253 275 246A106 106 0 0 1 236 42Z" fill="#f0fdff" opacity=".59"/>
+            <path d="M223 51C119 116 210 262 320 194C247 238 146 139 223 51Z" fill="#9893e7" opacity=".3"/>
+            <g fill="#fff" opacity=".85">
+              <use href="#yn-flare" transform="translate(170 153) scale(.97)"/>
+              <use href="#yn-flare" transform="translate(192 191) scale(.48)"/>
+              <use href="#yn-flare" transform="translate(281 225) scale(.49)"/>
+              <circle cx="160" cy="119" r="2"/><circle cx="184" cy="170" r="2.2"/><circle cx="252" cy="238" r="1.8"/>
+            </g>
+            <g class="lucky-star">
+              <circle cx="319" cy="89" r="42" fill="url(#yn-glow)"/>
+              <use href="#yn-flare" transform="translate(319 89) scale(2.1)" fill="#fff6d6"/>
+              <use href="#yn-flare" transform="translate(338 72) scale(.54)" fill="#fff1cf"/>
+              <path d="M315 110 Q317 124 331 129" stroke="#ffecb5" stroke-dasharray="1 4"/>
+            </g>
+          </g>
+          <g class="daylight">
+            <ellipse cx="232" cy="130" rx="205" ry="184" fill="url(#yn-daylight)"/>
+            <g class="sun-rays" stroke="#eca36b" stroke-width="1.45" stroke-linecap="round" opacity=".78">
+              <use href="#yn-quarter"/><use href="#yn-quarter" transform="rotate(90 228 124)"/>
+              <use href="#yn-quarter" transform="rotate(180 228 124)"/><use href="#yn-quarter" transform="rotate(270 228 124)"/>
+            </g>
+            <circle cx="228" cy="124" r="101" stroke="#fff" stroke-width="1.6"/>
+            <circle cx="228" cy="124" r="96" fill="url(#yn-dawn)"/>
+            <path d="M158 84Q174 53 208 47" stroke="#fff9de" stroke-width="4.5" stroke-linecap="round" opacity=".82"/>
+            <!-- 两缕侧光和远处的飞鸟 -->
+            <g stroke="#6483ad" stroke-width="2.1" stroke-linecap="round" opacity=".8">
+              <path d="M65 98Q76 97 81 104Q83 95 93 90M100 72Q106 71 111 76Q113 69 119 67"/>
+              <path d="M368 46Q377 47 380 54Q385 48 393 49"/>
+            </g>
+            <g stroke="#fff" stroke-width="1.25" fill="url(#yn-blush)">
+              <path d="M51 143C42 141 44 130 56 131C57 118 76 114 82 126C92 120 102 122 107 129C130 128 144 128 155 133C169 137 181 137 193 138C164 144 87 144 51 143Z"/>
+              <path d="M347 125Q354 116 366 118C371 105 390 103 398 113C412 92 439 105 437 120Q457 117 458 130Q413 135 337 130L304 128Z"/>
+            </g>
+            <path d="M349 137H421M80 150H120M151 96H205M177 89H217" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".82"/>
+            <path d="M86 211C83 197 96 185 114 187C118 163 141 153 158 169C177 153 201 170 200 187C238 178 253 198 274 193C271 170 307 158 323 168C340 131 389 146 393 181Q424 172 431 201Z" fill="url(#yn-blush)" stroke="white" stroke-width="2"/>
+            <!-- 云朵托住猫的脚，尾巴垂在云前面 -->
+            <path d="M85 227C68 224 63 198 91 197C99 178 124 177 132 192C141 183 154 184 162 193C175 163 214 163 224 193Q240 193 245 200Q282 201 298 193C307 172 330 169 344 185C366 161 399 176 399 198C427 186 453 199 444 216C438 229 411 228 396 229Q381 247 358 238C353 262 314 269 297 252C282 273 246 265 239 251C219 262 199 255 192 244C180 258 149 254 147 237Q124 249 110 226Z" fill="url(#yn-cloud)" stroke="#fff" stroke-width="2.6"/>
+            <path d="M115 219Q144 226 158 205Q134 215 115 219M293 241Q338 257 352 220Q321 238 293 241M347 222Q368 240 389 221Q369 230 347 222" fill="#fff" opacity=".72"/>
+            <g fill="#ffb359">
+              <use href="#yn-flare" transform="translate(122 160) scale(.68)"/>
+              <use href="#yn-flare" transform="translate(398 160) scale(.98)"/>
+              <use href="#yn-flare" transform="translate(328 215) scale(.58)"/>
+              <use href="#yn-flare" transform="translate(149 266) scale(.66)"/>
+              <circle cx="363" cy="95" r="2.6"/><circle cx="113" cy="114" r="2"/>
+            </g>
+            <g fill="#fff">
+              <use href="#yn-flare" transform="translate(187 117) scale(.8)"/>
+              <use href="#yn-flare" transform="translate(277 65) scale(.55)"/>
+            </g>
+            <path d="M321 97Q363 59 413 79T456 56" stroke="#de8b94" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1 6"/>
+            <g class="butterfly">
+              <g class="wings" fill="url(#yn-wing)" stroke="#d97794" stroke-width=".9">
+                <path d="M321 98C303 95 302 73 310 74Q321 75 322 94Q335 62 349 74C354 82 340 94 332 95C351 102 334 118 321 98Z"/>
+                <path d="M324 95Q330 84 342 79M318 93L312 82" stroke="#fff7c6" stroke-width="2.4" stroke-linecap="round"/>
+                <circle cx="335" cy="101" r="2" fill="#fff5cc" stroke="none"/>
+              </g>
+              <path d="M316 103L326 90M318 101Q314 97 308 98M318 101L312 93" stroke="#a35777" stroke-width="1.5" stroke-linecap="round"/>
+            </g>
+          </g>
+          <!-- 两个主题共用同一只猫和飘带 -->
+          <g class="scarf" fill="url(#yn-ribbon)">
+            <path d="M245 147C229 130 217 143 202 128C209 146 220 143 235 151C222 150 210 155 197 153Q209 161 222 158L214 164Q236 161 246 151Z"/>
+            <path d="M237 147Q205 136 203 128Q207 139 237 147" fill="#ffe0f6"/>
+          </g>
+          <g class="tail" stroke-linecap="round">
+            <path d="M244 190C208 179 219 220 223 233C237 273 192 279 184 256C180 244 187 238 193 241" stroke="#202040" stroke-width="12"/>
+            <path d="M229 201C220 211 231 226 230 245C229 265 209 278 192 265" stroke="#57589c" stroke-width="2.8"/>
+          </g>
+          <path d="M247 143Q226 155 226 184Q220 193 230 201Q244 211 286 209Q293 202 281 199L278 176L283 181L280 167L284 171L273 141Z" fill="url(#yn-fur)"/>
+          <path d="M277 199Q273 179 274 167M262 205Q275 202 272 198" stroke="#b1b6e6" opacity=".6" stroke-linecap="round"/>
+          <path d="M239 182Q255 167 263 190Q267 202 253 204" stroke="#5a5c8e" stroke-width="1.5"/>
+          <path d="M237 117Q231 103 234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149L271 153Q248 157 232 142L227 137L233 136L228 131L234 131Q231 124 237 117Z" fill="url(#yn-fur)"/>
+          <path d="M236 91L239 111L250 105Z" fill="#b484b2"/><path d="M288 95L280 103L289 108Z" fill="#f3bdd6"/>
+          <path d="M234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149" stroke="#d2d4ff" stroke-width="1.25" stroke-linecap="round"/>
+          <g class="eye"><ellipse cx="286" cy="121" rx="3.3" ry="4.4" fill="#ffe4ad"/><circle cx="287" cy="120" r="1.3" fill="white"/></g>
+          <path d="M296 128L302 129L298 131Z" fill="#ffdce5"/>
+          <path d="M288 133L307 130M288 135L305 136" stroke="#dddcff" stroke-width=".8"/>
+          <path d="M239 145Q255 154 278 145L280 152Q259 163 237 151Z" fill="url(#yn-ribbon)"/>
+          <circle cx="274" cy="156" r="4" fill="#fff2b9"/>
+          <use href="#yn-flare" transform="translate(250 124) scale(.56)" fill="#ffe4bb"/>
+          <g class="nocturne">
+            <path d="M53 207C43 259 448 151 449 88" stroke="url(#yn-ring)" opacity=".9" stroke-width="1"/>
+            <path d="M41 198C19 262 444 169 462 85" stroke="url(#yn-ring)" opacity=".4" stroke-width=".75" stroke-dasharray="2 5"/>
+            <g class="traveler" transform="translate(53 207)">
+              <circle r="17" fill="url(#yn-glow)"/><circle r="3" fill="#fffcf2"/>
+              <animateMotion dur="8s" repeatCount="indefinite" path="M0 0C-10 52 395 -56 396 -119C367 -191 -24 -32 0 0"/>
+            </g>
+            <use href="#yn-flare" transform="translate(378 148) scale(.97)" fill="#fff1e3"/>
+            <use href="#yn-flare" transform="translate(89 222) scale(.78)" fill="#f3ebff"/>
+          </g>
+        </svg>
+        <div class="copy">
+          <p id="loadbacktext">太苦了就先放一放，因为时间会冲淡一切</p>
+          <p id="loadbacktexteng" lang="en">It’s good to see you again.</p>
+        </div>
+        <div class="meter">
+          <div class="track" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="beam"></div></div>
+          <div class="readout"><span id="load-stage" role="status">正在加载</span><span id="load-value" aria-hidden="true">0%</span></div>
+        </div>
+      </div>
+    </div>
+    <div id="app"><article class="seo-article">
+<nav aria-label="面包屑"><a href="/">首页</a> / <a href="/blog/">技术博客</a> / <span>GomokuMind（上）：五种五子棋策略的搜索算法与性能对比</span></nav>
+<h1>GomokuMind（上）：五种五子棋策略的搜索算法与性能对比</h1>
+<p><time datetime="2026-12-21">2026-12-21</time> · 性能 · 22 分钟</p>
+<p>五个五子棋 AI 放在同一张 15×15 棋盘上打双循环，83 局打完，第一名不是搜得最深的那个，也不是响应最快的那个——而是一个依赖 PyTorch、模型文件 176 MiB 的 AlphaZero。更值得琢磨的是：同样标称 depth=4 的两个 Alpha-Beta 实现，一个 6.1% 胜率垫底，另一个 53.1% 排进中游。GomokuMind 是我和组员合作完成的五子棋策略评估项目，这篇先讲清五种策略的搜索算法、评估函数与实测性能，服务端和前端放在下一篇。</p>
+
+<h2>实现效果</h2>
+
+<h3>83 局双循环锦标赛的最终排名</h3>
+
+<p>赛制是 5 种策略两两配对共 10 组，每组交战 4 局并轮流执黑执白（80 局），另加 3 场历史验证对局，合计 83 局，全部记录写入 <code>records.json</code> 并通过 <code>/api/stats</code> 聚合。结果如下（胜率 = 胜 / 总局数，平局按半场计但这里按简单胜率展示）：</p>
+
+<table>
+<thead><tr><th>排名</th><th>策略</th><th>胜</th><th>负</th><th>平</th><th>胜率</th><th>执黑胜率</th><th>执白胜率</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>AlphaZero</td><td>20</td><td>11</td><td>1</td><td>62.5%</td><td>88%</td><td>40%</td></tr>
+<tr><td>2</td><td>MCTS</td><td>19</td><td>9</td><td>6</td><td>55.9%</td><td>77%</td><td>60%</td></tr>
+<tr><td>3</td><td>Heuristic</td><td>19</td><td>12</td><td>4</td><td>54.3%</td><td>94%</td><td>27%</td></tr>
+<tr><td>4</td><td>Minimax</td><td>17</td><td>14</td><td>1</td><td>53.1%</td><td>81%</td><td>27%</td></tr>
+<tr><td>5</td><td>Alpha-Beta</td><td>2</td><td>31</td><td>0</td><td>6.1%</td><td>—</td><td>—</td></tr>
+</tbody>
+</table>
+
+<p>这张表可以先做一次对账：五行的胜场相加是 77，负场相加也是 77，平局按每局双方各记一次共 12 次即 6 局，77 + 6 = 83，与总对局数吻合；各行总局数（32 / 34 / 35 / 32 / 33）相加除以 2 同样等于 83。实践报告的排名表把 Minimax 排在 Heuristic 之前，但两者胜率只差 1.2 个百分点、样本只有三十几局，我倾向于把它们看作同一档。</p>
+
+<h3>五个能直接读出来的结论</h3>
+
+<ul>
+<li><strong>先手优势大得离谱。</strong>无禁手规则下，Heuristic 执黑 94%（15 胜 1 负），AlphaZero 执黑 88%，Minimax 执黑 81%；而同一批策略执白普遍只有 27%–40%。唯一例外是 MCTS：执黑 77%、执白 60%，是五种策略里唯一先后手相对均衡的。</li>
+<li><strong>MCTS 是最难被击败的策略。</strong>只输 9 场，为全场最少；平局 6 场，为全场最多；纯 Go 实现，单步 500 次模拟的响应在 3ms 量级（实践报告给出的平均响应为 &lt; 5ms）。</li>
+<li><strong>AlphaZero 赢得多，输得也不少。</strong>综合胜率最高，但 11 场负局比 MCTS 多 2 场。实践报告记载它对 Heuristic、Minimax、Alpha-Beta 都是 8-0，唯独对 MCTS 是 2 胜 2 负——训练到第 11 个 checkpoint 的网络，估值噪声仍然会让它在某些局部局面里选错。</li>
+<li><strong>评估函数质量比搜索深度更值钱。</strong>Go 版 Alpha-Beta 与 Python 版 Minimax 都是 depth=4，后者凭静态搜索和更细的评估函数以 8-0 完胜前者。</li>
+<li><strong>平局率约 7.2%。</strong>83 局里只有 6 盘握手言和，其余 77 局都分出了胜负；6 场平局全部有 MCTS 参与，其中 4 场是对 Heuristic，另外两场分别对 AlphaZero 与 Minimax——偏稳的策略之间才容易把棋走满。</li>
+</ul>
+
+<h3>响应时间：从 1 毫秒到 2 秒的断层</h3>
+
+<table>
+<thead><tr><th>策略</th><th>实现位置</th><th>搜索预算</th><th>实测响应</th><th>外部依赖</th></tr></thead>
+<tbody>
+<tr><td>Heuristic</td><td>Go 进程内</td><td>两轮静态评估</td><td>&lt; 1 ms</td><td>无</td></tr>
+<tr><td>MCTS</td><td>Go 进程内</td><td>500 次模拟 / 步</td><td>&lt; 5 ms（README 记 3ms）</td><td>无</td></tr>
+<tr><td>Alpha-Beta</td><td>Go 进程内</td><td>迭代加深到 depth=4，2s 时限</td><td>中盘约 30 ms</td><td>无</td></tr>
+<tr><td>Minimax</td><td>Python 持久子进程</td><td>迭代加深到 depth=4，2s 时限</td><td>&lt; 2 s</td><td>NumPy</td></tr>
+<tr><td>AlphaZero</td><td>Python 持久子进程</td><td>400 次 MCTS 模拟 / 步（训练时 800）</td><td>&lt; 2 s，单次前向 &lt; 50 ms（CPU）</td><td>PyTorch，176 MiB 模型</td></tr>
+</tbody>
+</table>
+
+<h3>玩家实际看到的行为</h3>
+
+<p>前端创建对局时可以从五个策略里任选对手，也可以让黑白双方都由 AI 出战。对局中「AI 代下」下拉框同样列出这五个选项，点一下就让选中的策略替你走一手。实际体验上的差别很直观：Heuristic、MCTS、Alpha-Beta 几乎在你手抬起来的瞬间就落子；Minimax 会停顿不到一秒到两秒；AlphaZero 通常要等一到两秒，因为它在 Python 进程里跑 400 次带神经网络前向的模拟。所有策略都返回同样的 <code>Move{Row, Col}</code>，前端完全不需要知道背后是树搜索还是神经网络。</p>
+
+<h2>技术 / 设计 / 架构要点</h2>
+
+<h3>棋盘模型与统一策略接口</h3>
+
+<ul>
+<li><strong>棋盘</strong>：<code>game-engine/engine.go</code> 里 <code>BoardSize = 15</code>，<code>CellState</code> 用 iota 定义 <code>Empty=0 / Black=1 / White=2</code>；引擎结构体 <code>GameEngine</code> 持有 <code>Board [15][15]CellState</code>、<code>CurrentTurn</code>、<code>MoveHistory</code>、<code>Winner</code>、<code>GameOver</code>。</li>
+<li><strong>规则</strong>：15×15 自由落子，无三三/四四/长连禁手；<code>MakeMove</code> 依次校验对局是否结束、坐标越界、是否已有棋子，落子后从最后一步出发增量判胜，未分胜负且手数达到 <code>BoardSize*BoardSize</code>（225）判平局。</li>
+<li><strong>接口</strong>：<code>game-engine/strategy.go</code> 只有两个方法——<code>Name() string</code> 和 <code>GetMove(board [15][15]int, player int) Move</code>。策略接收的是纯值数组，不持有引擎指针，因此既可以在 HTTP 请求里被调用，也可以在锦标赛里独立循环调用。</li>
+<li><strong>策略工厂</strong>：服务端 <code>getStrategy</code> 把字符串键映射到具体实现，MCTS 固定 500 次模拟、Alpha-Beta 固定 depth=4、AlphaZero 与 Minimax 复用启动时创建的单例；<code>alphazero</code> 或 <code>minimax</code> 初始化失败时统一降级为 Heuristic。</li>
+<li><strong>语言分工</strong>：三种需要毫秒级响应的策略用 Go 原生实现；两种需要 numpy/PyTorch 生态的策略用 Python 实现，由 Go 通过持久子进程的 JSON Lines 管道调用（桥接细节在下一篇展开）。</li>
+</ul>
+
+<h3>五种策略一览</h3>
+
+<table>
+<thead><tr><th>策略</th><th>核心思想</th><th>关键工程手段</th><th>综合胜率</th></tr></thead>
+<tbody>
+<tr><td>Heuristic</td><td>对每个候选位做一步静态棋型评分</td><td>两轮评估、动态防守权重、双重威胁 ×1.5、单 gap 检测</td><td>54.3%</td></tr>
+<tr><td>MCTS</td><td>启发式先验 + PUCT 树搜索 + 启发式推演</td><td>根节点 top-30 / 子节点 top-12、softmax 先验、24 步截断推演</td><td>55.9%</td></tr>
+<tr><td>Alpha-Beta</td><td>Negamax + 迭代加深 + 剪枝</td><td>11 种棋型识别、杀手/历史启发、512 节点一次超时检查</td><td>6.1%</td></tr>
+<tr><td>Minimax</td><td>Negamax + Alpha-Beta + 静态搜索（Python）</td><td>NumPy 预计算邻域掩码与中心权重、迫选延伸、迭代加深估算耗时</td><td>53.1%</td></tr>
+<tr><td>AlphaZero</td><td>策略-价值网络 + 带先验的 MCTS，自对弈训练</td><td>8 对称增强、多进程自对弈与竞技场、checkpoint 淘汰制</td><td>62.5%</td></tr>
+</tbody>
+</table>
+
+<h3>几个共通的工程取舍</h3>
+
+<ul>
+<li><strong>候选位裁剪到棋子附近。</strong>五种策略都不在全盘 225 个空位里搜索，只考虑已有棋子附近两格以内的空位；MCTS 更进一步，根节点只保留启发式评分前 30 个候选。需要说明的是：Go 侧三个策略的代码实际是按 5×5 方形窗口（切比雪夫距离 ≤ 2）生成候选，注释里写的「曼哈顿距离 ≤ 2」并不准确；Python 版 Minimax 的 <code>_NEAR_MASK</code> 才是严格的曼哈顿距离 ≤ 2。</li>
+<li><strong>棋型分值之间保持约 10 倍量级差。</strong>Heuristic 里成五 10,000,000、活四 100,000、冲四 10,000、活三 5,000……MCTS 用同一套思路但整体缩小一个量级（成五 100,000、活四 50,000……）。目的都是让若干个低级棋型累加也压不过一个高级棋型。</li>
+<li><strong>先查必胜必防，再进搜索。</strong>MCTS 和 Alpha-Beta 在搜索前都会用 <code>findWinningMove</code> 扫一遍候选：自己能成五直接下，对手能成五直接堵，把最确定的情况挡在昂贵的搜索之外。</li>
+<li><strong>慢策略一律用持久子进程。</strong>PyTorch 导入和模型加载是秒级的，不能每次落子重启进程；Minimax 和 AlphaZero 的 Go 包装器在服务启动时各拉起一个 Python 进程，之后一直复用。</li>
+</ul>
+
+<h3>文档与代码的出入</h3>
+
+<blockquote>实践报告里列出的启发式评分表（五连 100000、活四 10000、活三 500……）和 AlphaZero 训练配置（3 层残差块、256 通道、SGD lr 0.01、batch 512）对应的是早期版本。仓库里现行的 <code>heuristic.go</code> 与 <code>alphazero_train.py</code> 实际使用的是另一套常量和结构（见下文代码），本文所有数值与结构均以仓库代码为准，锦标赛战绩则来自 README 与实践报告。</blockquote>
+
+<h2>原理拆解</h2>
+
+<h3>为什么不能穷举</h3>
+
+<p>15×15 棋盘开局的分支因子是 225，哪怕按每层平均 40 个有效候选估算，4 层就是 256 万、6 层超过 40 亿个叶子，而每评估一个局面都要扫棋盘；反过来走「预存所有必胜棋谱」这条路，合法棋局的数量远超可观测宇宙的原子数（约 10<sup>80</sup>）。所以五种策略本质上都在回答同一个问题：<strong>在有限的评估次数里，把预算花在哪些局面上</strong>。启发式和 Alpha-Beta 选择「花在评估函数上」，MCTS 选择「花在采样上」，AlphaZero 选择「让网络学会评估」。</p>
+
+<h3>Heuristic：一步静态评估 + 动态防守权重</h3>
+
+<p>启发式策略把落子决策拆成两轮。第一轮遍历所有候选位：如果己方在这里能直接成五，立刻返回；否则同时算两个分数——<code>attackScore</code>（假设己方落子后形成的棋型分）和 <code>defenseScore</code>（假设对手落子后形成的棋型分，即这个位置的防守价值）。第二轮按综合分选最高：</p>
+
+<p><code>总分 = 攻击分 + 防守分 × 动态防守权重 + 位置权重</code></p>
+
+<p>棋型分值定义在 <code>heuristic.go</code> 常量区：<code>scoreFive 10000000</code>、<code>scoreLiveFour 100000</code>、<code>scoreRushFour 10000</code>、<code>scoreLiveThree 5000</code>、<code>scoreSleepThree 500</code>、<code>scoreLiveTwo 200</code>、<code>scoreSleepTwo 50</code>、<code>scoreLiveOne 20</code>。位置权重矩阵 <code>positionWeight</code> 用切比雪夫距离计算 <code>(center - d) * 3</code>：中心 (7,7) 得 21 分，四角得 0 分，只在攻防分接近时起破平局的作用。</p>
+
+<p>防守权重是这个策略最有意思的部分：对手的最大威胁不到活三时权重取 0.9——刻意低于 1，意味着同等棋型下优先进攻而非跟着对手走；对手有活三时提到 1.1，有冲四时 1.5，有活四时直接拉到 10.0，几乎不惜牺牲自己的进攻去堵。另外 <code>evaluateMove</code> 会在四个方向里统计「活三及以上」的方向数，两个方向同时构成威胁时总分再乘 3/2，对应实战里的双三、冲四活三这类对手无法同时防守的杀招。</p>
+
+<p>棋型识别靠 <code>countWithJump</code>：每个方向从落子点向两侧扫描，遇到空格时允许「跳过一次」——如果空格后面紧跟己方棋子，就把它算进连子数并打上 <code>hasGap</code> 标记，但每个方向最多跳一次。于是 <code>X_XXX</code> 这样带洞的四连也能被识别出来，在 <code>patternScore</code> 里按「冲四 + 活二」折算，避免把跳四当成真活四。</p>
+
+<h3>MCTS：PUCT + 启发式推演</h3>
+
+<p>MCTS 的每轮迭代是标准的四段：Selection 沿树用 PUCT 选到可展开节点，Expansion 从 <code>untried</code> 列表头部取出一个走法建子节点，Rollout 从子节点推演到终局或截断，Backprop 把胜负沿父指针回传。和教科书版随机 MCTS 相比，它做了三处改造：</p>
+
+<ul>
+<li><strong>先验来自启发式。</strong>根节点用 <code>genUntried</code> 对候选同时算攻击分与防守分（<code>atk + def*0.9</code>），按分数降序截断到前 30；子节点用 <code>genChildUntried</code> 只算攻击分，截断到前 12。两组分数分别经温度 5000 和 3000 的 softmax 归一化成 <code>prior</code>，作为 PUCT 探索项的系数。</li>
+<li><strong>选择公式是 PUCT 而非纯 UCT。</strong>在 <code>selectChild</code> 里，<code>Q</code> 是从己方视角看的胜率：<code>wins</code> 按节点 <code>player</code> 视角记录，所以子节点由对手走时要做 <code>q = 1 - wins/visits</code> 的视角翻转；探索项为 <code>c_puct × prior × √(parentVisits) / (1 + visits)</code>，默认 <code>c_puct = 1.5</code>。访问次数为 0 的子节点直接返回，保证每个已展开的走法至少被试一次。</li>
+<li><strong>推演是启发式的，而且会截断。</strong><code>heuristicRollout</code> 最多走 24 步，每一步按固定优先级选点：己方成五 &gt; 堵对方成五 &gt; 堵对方冲四/活四 &gt; 己方冲四/活四 &gt; 堵对方活三 &gt; 己方活三 &gt; 指数加权随机。24 步内没人赢，就用 <code>evalWinner</code> 全盘扫描双方棋段累加 <code>lineValue</code>，一方分值超过另一方 1.15 倍才判胜，否则按平局（双方各得 0.5）。</li>
+</ul>
+
+<p>最终落子不看 Q 值而看访问次数（<code>bestChild</code> 取 <code>visits</code> 最大者）。这解释了它为什么「输得最少」：大量模拟的访问计数倾向于集中在无论对手怎么应对都不吃亏的走法上，而不是某条看起来最锋利、但可能漏算的分支。加上推演本身带启发式，它执白也能保持 60% 胜率，是五种策略里唯一先后手均衡的。</p>
+
+<h3>Alpha-Beta：迭代加深 + 杀手/历史，但评估拖了后腿</h3>
+
+<p>Go 版 Alpha-Beta 的框架是完整的：<code>abSearcher.search</code> 从 depth=1 迭代加深到目标深度，浅层积累的杀手走法与历史得分用来给深层搜索排序；<code>alphaBeta</code> 采用 negamax 视角，递归时取负并交换 alpha/beta，在 <code>alpha &gt;= beta</code> 时剪枝，并把触发剪枝的走法写入 <code>killers[depth]</code>（主杀手 +500、副杀手 +300 的排序加成）以及 <code>history[moveKey] += depth*depth</code>（深度平方加权，深层剪枝更有价值）；每 512 个节点检查一次 <code>timeLimit</code>，超时立即回卷。评估器 <code>boardEval</code> 做四方向全盘扫描，用 <code>analysisLine</code> 识别五连、活四、冲四、活三、冲三、活二、冲二及跳四等 11 类棋型，再按优先级链打分。</p>
+
+<p>它只拿到 2 胜 31 负，实践报告给了三条原因，我读代码后认为还可以补两条：</p>
+
+<ol>
+<li><strong>depth=4 在五子棋里只够看两步。</strong>一层是己方、一层是对方，4 层意味着「我走、你走、我走、你走」，很多四手之后才成立的杀棋根本不在视野内。</li>
+<li><strong>没有静态搜索。</strong>固定深度截断会停在一个静态评估看着不错、但下一手就被冲四逼死的局面上，也就是地平线效应。</li>
+<li><strong>评估函数直接返回硬编码常量。</strong><code>evalRaw</code> 的优先级链在「己方有单个活三且对手无冲四」时直接返回 9950，在「己方有活四」时返回 9990，细化差异只能靠 4 层以下的分支体现，中盘里大量局面都被压成同一个分数。</li>
+<li><strong>走法排序没有用到棋型分。</strong><code>genMoves</code> 的排序依据只有位置权重、历史表与杀手表，搜索初期的候选顺序接近随机，剪枝效率上不去；而好的走法排序恰恰是 Alpha-Beta 的生命线。</li>
+<li><strong>每个节点都要做一次全盘评估。</strong><code>alphaBeta</code> 在生成走法前就调用 <code>s.eval.evaluate</code>，每次 <code>evalRaw</code> 都要重置 <code>record</code>/<code>count</code> 并对所有棋子做四方向分析；<code>genMoves</code> 还每次分配 <code>seen</code> 切片与走法切片再排序，节点开销偏高。</li>
+</ol>
+
+<p>还有一个容易被文档掩盖的细节：<code>search</code> 里「紧急局面加深」分支在 <code>|bestScore| &gt; 8000</code> 时把 <code>maxDepth</code> 设为 <code>depth+1</code>，但随后调用的是 <code>s.alphaBeta(turn, 1, ...)</code>——也就是用 depth=1 重搜一遍。它的实际效果是借助已经积累的历史表和杀手表重新挑一手，而不是真的多算一整层。注释写的「再多搜一层确认」与代码行为有出入，这里如实记下。</p>
+
+<h3>Minimax：同深度下评估函数与静态搜索的胜利</h3>
+
+<p>Python 版 Minimax 同样是 negamax + alpha-beta + 迭代加深，但它把功夫下在了评估和延伸上。<code>_WEIGHTS</code> 用「连子长度 × 开放端数」查表：4 连两端开 10,000,000、4 连一端开 500,000、3 连两端开 100,000、3 连一端开 10,000、2 连两端开 500……<code>_score_player</code> 遍历该方每一颗棋子，沿四方向只在棋段起点计数一次，累计得分后 <code>evaluate</code> 返回己方减对方。</p>
+
+<p>静态搜索是它和 Go 版拉开差距的关键。<code>_negamax</code> 用 <code>in_quiescence = depth &lt;= 0</code> 标记进入延伸阶段，延伸阶段只在局面「不平静」时继续展开：估值绝对值小于 <code>_QUIESCENCE_THRESHOLD</code>（等于 <code>_WEIGHTS[4][1] = 500_000</code>，即冲四量级）就直接返回静态分；否则只考虑「己方五连 / 堵对方五连 / 靠中心」排序靠前的走法，跳过那些走完之后对手能立刻成五的位置（<code>_can_win_now</code>），并把下一层深度固定为 -1，最多延申一层。另外迭代加深会在上一层耗时 ×6 已超出剩余时间时提前结束，并且在总耗时超过时限一半时停手，保证单步稳定落在 2 秒内。</p>
+
+<p>它的 17 胜 14 负里有 8 场胜利来自对 Alpha-Beta 的 8-0。两者搜索深度相同，差别只在评估函数与静态搜索，这个对照是整份实践报告里最有说服力的数据。</p>
+
+<h3>AlphaZero：单通道规范棋盘、双头网络与带先验的 MCTS</h3>
+
+<p>仓库里的 AlphaZero 训练脚本 <code>alphazero_train.py</code> 是一个能在单文件里跑完整闭环的实现（环境 + 网络 + MCTS + 竞技场 + 训练器）：</p>
+
+<ul>
+<li><strong>棋盘编码。</strong>输入不是原始 17 通道历史平面，而是单通道规范棋盘：<code>getCanonicalForm</code> 直接返回 <code>player * board</code>，把「当前玩家」的棋子统一成 +1、对手成 -1、空位 0，网络看到的所有局面都是「轮到我了」的视角。</li>
+<li><strong>网络。</strong><code>GomokuNNet</code> 是共享卷积主干 + 双头：1 个输入平面 → 4 层 128 通道 3×3 卷积（same padding，各带 BatchNorm + ReLU，不池化）→ 展平 28800 维 → FC 512 → FC 256（各带 BatchNorm + Dropout 0.3）→ 策略头 <code>Linear(256, 225)</code> + softmax、价值头 <code>Linear(256, 1)</code> + tanh。超参在 <code>NET_ARGS</code>：<code>lr 0.0001</code>、<code>batch_size 64</code>、<code>epochs 2</code>、<code>value_loss_weight 0.5</code>、<code>grad_clip 1.0</code>，优化器是 Adam（不是报告写的 SGD + momentum），CUDA 下还会启用 <code>torch.compile(mode="reduce-overhead")</code> 与 TF32。</li>
+<li><strong>自对弈。</strong><code>Coach._run_episode</code> 每一步用 MCTS（训练时 <code>numMCTSSims = 800</code>、<code>cpuct = 1.0</code>）得到访问计数分布 <code>pi</code>：前 15 步（<code>tempThreshold</code>）按 <code>temp=1</code> 采样并加狄利克雷噪声（<code>alpha=1.0</code>、<code>epsilon=0.25</code>），之后 <code>temp=0</code> 贪心；每个局面过 <code>getSymmetries</code> 生成 8 种对称样本，终局后按胜负给每个样本标注价值。</li>
+<li><strong>训练与淘汰。</strong>每轮（默认 200 轮、每轮 200 局）用最近 5 轮的样本训练，然后在竞技场里让新网络和旧网络下 40 局；新网络胜率不足 <code>updateThreshold = 0.55</code> 就回滚，否则保存 <code>checkpoint_{i}.pth.tar</code> 并覆盖 <code>best.pth.tar</code>。自对弈和竞技场都走 <code>ProcessPoolExecutor(spawn)</code> 多进程，权重以 CPU 拷贝的 <code>state_dict</code> 传给 worker。仓库里的 <code>checkpoint_11.pth.tar</code> 是第 11 轮接受下来的模型，以 Git LFS 托管（约 1.85 亿字节）。</li>
+<li><strong>推理。</strong><code>infer.py</code> 里的 <code>InferenceEngine.predict</code> 每次先把 Go 棋盘转成规范形式，<code>mcts.reset()</code> 清空缓存字典，再跑 <code>MCTS_SIMS = 400</code> 次模拟、<code>temp=0</code> 取访问次数最多的走法。模拟次数从训练的 800 砍到 400，是延迟与棋力之间的直接折中。</li>
+</ul>
+
+<h3>性能账本：快在哪里，慢在哪里</h3>
+
+<ul>
+<li><strong>Go 原生策略零 IPC。</strong>棋盘是 <code>[15][15]int</code> 值类型，MCTS 的 <code>fastBoard</code> 也是值类型数组，每轮模拟复制一份只需一次内存拷贝且不产生堆分配；500 次模拟在 Go 里跑完只需几毫秒。</li>
+<li><strong>MCTS 的开销分布。</strong>每次模拟是一条短选择路径 + 一次 Expansion（要对新局面的所有候选算 <code>evalPos</code>，每个候选 4 个方向 × 两侧各最多 5 格扫描）+ 一次最多 24 步的推演；推演每步都要全盘生成候选并调用 <code>findWinningMove</code>。能压到 3ms 靠的是候选裁剪、24 步截断和值拷贝棋盘。</li>
+<li><strong>Heuristic 最便宜。</strong>候选位每个做两次 <code>evaluateMove</code>（攻击与防守各一次），每次只扫四个方向各最多 9 格，整体不到 1ms。</li>
+<li><strong>Alpha-Beta 的毫秒级是有代价的。</strong>中盘 depth=4 约 30ms，主要花在每节点的全盘评估与切片分配上；它有 2 秒时限兜底，但实际很少触碰。</li>
+<li><strong>Python 侧被两件事支配。</strong>一是启动成本（导入 torch + 加载 176 MiB 模型，实践报告说模型加载 + CUDA 初始化可达 5–15 秒），所以必须用持久子进程，Go 端给 AlphaZero 的就绪超时是 60 秒、给 Minimax 的是 30 秒；二是单步计算成本，Minimax 在 Python 里用 NumPy 预计算的 <code>_NEAR_MASK</code>（225×225 布尔矩阵）和 <code>_CENTER_WEIGHT</code> 查表抵消解释器开销，但每步仍需秒级预算，AlphaZero 则是 400 次 MCTS 模拟里每次叶子展开都要跑一次单样本前向（CPU 下 &lt; 50ms）。</li>
+<li><strong>部署成本。</strong>纯 Go 策略编进同一个二进制就能跑；Minimax 需要 NumPy，AlphaZero 需要 PyTorch 和模型文件。Docker 镜像默认只包含 Go 策略与前端静态文件，Python 相关文件全部以注释形式预留，镜像内 AlphaZero/Minimax 会按策略工厂逻辑降级为 Heuristic——棋力与部署便利性在这里做了一次明确的取舍。</li>
+</ul>
+
+<h2>代码讲解</h2>
+
+<h3>1. Heuristic 的综合评分（strategies/heuristic/heuristic.go）</h3>
+
+<p>第一轮会把每个候选的 <code>attackScore</code> 与 <code>defenseScore</code> 存入 <code>evals</code>，第二轮才做加权合成。下面这段是决定落子的核心：防守权重按对手威胁级别分档，<code>0.9</code> 的默认值让同等棋型下偏向进攻；位置权重只加一次，作为破平局项；攻击分达到两个活三量级时整体再乘 1.05。</p>
+
+<pre><code class="language-go">	// ---- 第二轮：综合评分选最优 ----
+	bestScore := -math.MaxInt64
+	bestMove := evals[0].move
+
+	for _, e := range evals {
+		// 动态防守权重：对手威胁越大，防守越重要
+		defenseWeight := 0.9
+		if e.defenseScore &gt;= scoreLiveFour {
+			defenseWeight = 10.0 // 对手活四必须堵，不惜牺牲进攻
+		} else if e.defenseScore &gt;= scoreRushFour {
+			defenseWeight = 1.5
+		} else if e.defenseScore &gt;= scoreLiveThree {
+			defenseWeight = 1.1
+		}
+
+		score := e.attackScore + int(float64(e.defenseScore)*defenseWeight)
+		score += positionWeight[e.move.Row][e.move.Col]
+
+		// 双重威胁加成：攻击分本身已很高时，再乘 ×1.05 让真正有威胁的走法脱颖而出
+		if e.attackScore &gt;= scoreLiveThree*2 {
+			score = score * 105 / 100
+		}
+
+		if score &gt; bestScore {
+			bestScore = score
+			bestMove = e.move
+		}
+	}</code></pre>
+
+<h3>2. 带跳棋检测的连子计数（strategies/heuristic/heuristic.go）</h3>
+
+<p><code>countWithJump</code> 正向与反向各扫一次，下面只截取正向部分。关键在于遇到空格时多看一眼下一格：若还是己方棋子，就消耗掉本方向唯一的一次 gap 机会，把 gap 后的第一颗子计入 <code>count</code>，并检查再后一格是否为空来决定这一侧的开放端；否则该空格就是一个普通开放端并结束扫描。每个方向最多跳一次，防止长距离跳跃把无关棋子串成「连子」。</p>
+
+<pre><code class="language-go">	// 正向扫描
+	for i := 1; i &lt; 9; i++ {
+		r, c := row+dr*i, col+dc*i
+		if r &lt; 0 || r &gt;= game_engine.BoardSize || c &lt; 0 || c &gt;= game_engine.BoardSize {
+			break
+		}
+		if board[r][c] == player {
+			count++
+		} else if board[r][c] == 0 &amp;&amp; !gapUsed {
+			// 尝试跳过 1 格 gap
+			nr, nc := row+dr*(i+1), col+dc*(i+1)
+			if nr &gt;= 0 &amp;&amp; nr &lt; game_engine.BoardSize &amp;&amp;
+				nc &gt;= 0 &amp;&amp; nc &lt; game_engine.BoardSize &amp;&amp;
+				board[nr][nc] == player {
+				gapUsed = true
+				hasGap = true
+				count++ // 只数 gap 后第一个棋子
+				nnr, nnc := row+dr*(i+2), col+dc*(i+2)
+				if nnr &gt;= 0 &amp;&amp; nnr &lt; game_engine.BoardSize &amp;&amp;
+					nnc &gt;= 0 &amp;&amp; nnc &lt; game_engine.BoardSize &amp;&amp;
+					board[nnr][nnc] == 0 {
+					openEnds++
+				}
+				break
+			}
+			openEnds++
+			break
+		} else {
+			break // 遇到对方棋子
+		}
+	}</code></pre>
+
+<h3>3. MCTS 主循环（strategies/mcts/mcts.go）</h3>
+
+<p>主循环把每轮模拟写成 Selection → Expansion → Rollout → Backprop 四段。每轮开头把 <code>rootBoard</code> 值拷贝给 <code>simBoard</code>，Selection 阶段一边沿树下行一边在 <code>simBoard</code> 上补落子，一旦某步直接成五就标记终局并跳过 Expansion。Expansion 取 <code>untried[0]</code>（列表已按启发式分降序），新节点的 <code>player</code> 由 <code>opponentOf</code> 推出，根节点特殊处理为 <code>self</code>；如果展开的这步直接获胜，就把子节点记成 1 访问 1 胜并立刻回传。否则为子节点生成 top-12 候选并进入推演。</p>
+
+<pre><code class="language-go">	for sim := 0; sim &lt; m.simulations; sim++ {
+		simBoard := rootBoard // 值拷贝，开销很低
+		node := root
+		terminal := false
+
+		// ---- Selection：沿树走到可展开或终端节点 ----
+		for len(node.untried) == 0 &amp;&amp; len(node.children) &gt; 0 {
+			node = m.selectChild(node, self)
+			simBoard[node.move.Row][node.move.Col] = node.player
+			if isWinAt(&amp;simBoard, node.move) {
+				terminal = true
+				break
+			}
+		}
+		if terminal {
+			m.backprop(node, node.player)
+			continue
+		}
+
+		// ---- Expansion：展开优先级最高的未尝试走法 ----
+		if len(node.untried) &gt; 0 {
+			um := node.untried[0]
+			node.untried = node.untried[1:]
+			nextPlayer := opponentOf(node.player, self, opp)
+			if node.player == game_engine.Empty {
+				nextPlayer = self
+			}
+			child := &amp;mctsNode{move: um.move, player: nextPlayer, parent: node, prior: um.prior}
+			simBoard[um.move.Row][um.move.Col] = nextPlayer
+			if isWinAt(&amp;simBoard, um.move) {
+				child.visits, child.wins = 1, 1
+				node.children = append(node.children, child)
+				m.backprop(child, nextPlayer)
+				continue
+			}
+			child.untried = genChildUntried(simBoard, opponentOf(nextPlayer, self, opp), 12)
+			node.children = append(node.children, child)
+
+			// ---- Rollout + Backprop ----
+			rolloutPlayer := opponentOf(nextPlayer, self, opp)
+			winner := m.heuristicRollout(&amp;simBoard, rolloutPlayer)
+			m.backprop(child, winner)
+		}
+	}</code></pre>
+
+<h3>4. PUCT 子节点选择（strategies/mcts/tree.go）</h3>
+
+<p>这段对应公式 <code>PUCT = Q + c_puct × prior × √(parentVisits) / (1 + visits)</code>。注意三处细节：<code>parentVisits</code> 用 <code>node.visits + 1</code> 避免根节点 visits 为 0 时开方后分母失衡；<code>Q</code> 需要按 <code>child.player != self</code> 做 <code>1 - q</code> 的视角翻转；<code>prior</code> 缺失时退化为均匀分布 <code>1/len(children)</code>。</p>
+
+<pre><code class="language-go">func (m *MCTSStrategy) selectChild(node *mctsNode, self game_engine.CellState) *mctsNode {
+	parentVisits := float64(node.visits + 1) // +1 避免根节点 visits=0 时除零
+	bestScore := -math.MaxFloat64
+	var best *mctsNode
+
+	for _, child := range node.children {
+		// 未访问过的节点优先：确保探索完整性
+		if child.visits == 0 {
+			return child
+		}
+		// 从己方视角计算 Q 值
+		q := child.wins / float64(child.visits)
+		if child.player != self {
+			q = 1.0 - q // 子节点是对手下棋 → 对手胜率高 = 己方不利
+		}
+		prior := child.prior
+		if prior &lt;= 0 {
+			prior = 1.0 / float64(len(node.children)) // fallback：均匀分布
+		}
+		explore := m.cpuct * prior * math.Sqrt(parentVisits) / (1.0 + float64(child.visits))
+		score := q + explore
+		if score &gt; bestScore {
+			bestScore = score
+			best = child
+		}
+	}
+	if best == nil {
+		return node.children[0] // 极端情况回退
+	}
+	return best
+}</code></pre>
+
+<h3>5. Alpha-Beta 的 negamax 递归（strategies/alphabeta/search.go）</h3>
+
+<p>下面是核心递归的浓缩版（省略了杀手表写入前「避免同一走法重复占位」的判重分支，其余保持原样）。可以看到三件事：超时检查按 <code>nodes%512</code> 节流；进节点先做一次全盘评估，既用于终局截断也用于叶子返回；递归调用 <code>-s.alphaBeta(opp, depth-1, -beta, -alpha)</code> 是标准的 negamax 取反写法。</p>
+
+<pre><code class="language-go">func (s *abSearcher) alphaBeta(turn int, depth int, alpha int, beta int) int {
+	// 超时检查（每 512 节点检查一次，避免高频 syscall）
+	if s.nodes%512 == 0 &amp;&amp; time.Since(s.startTime) &gt; s.timeLimit {
+		s.timedOut = true
+		return 0
+	}
+	s.nodes++
+
+	// 叶子节点：直接静态评估
+	if depth &lt;= 0 {
+		return s.eval.evaluate(&amp;s.board, turn)
+	}
+	// 终局检测：任一方已成五 → 不再深入
+	sc := s.eval.evaluate(&amp;s.board, turn)
+	if intAbs(sc) &gt;= 9999 &amp;&amp; depth &lt; s.maxDepth {
+		return sc
+	}
+
+	moves := s.genMoves(turn)
+	if len(moves) == 0 {
+		return sc
+	}
+	opp := opponentOf(turn)
+	for _, mv := range moves {
+		s.board[mv.row][mv.col] = turn
+		// negamax：取反并交换 alpha/beta
+		val := -s.alphaBeta(opp, depth-1, -beta, -alpha)
+		s.board[mv.row][mv.col] = 0
+		if s.timedOut {
+			return 0
+		}
+		if val &gt; alpha {
+			alpha = val
+			if depth == s.maxDepth { // 根节点更新最佳走法
+				s.bestRow, s.bestCol = mv.row, mv.col
+				s.bestScore = val
+			}
+			if alpha &gt;= beta { // Beta 剪枝：记录杀手走法 + 历史启发式
+				s.killers[depth][1] = s.killers[depth][0]
+				s.killers[depth][0] = &amp;[2]int{mv.row, mv.col}
+				mk := moveKey{mv.row, mv.col, turn}
+				s.history[mk] = s.history[mk] + depth*depth
+				break
+			}
+		}
+	}
+	return alpha
+}</code></pre>
+
+<h3>6. Python Minimax 的静态搜索延伸（strategies/minimax/minimax.py）</h3>
+
+<p>函数的头尾值得逐行看：<code>in_quiescence = depth &lt;= 0</code> 表示进入延伸；延伸的终止条件是「深度已经小于 0」或「静态分绝对值低于 <code>_QUIESCENCE_THRESHOLD</code>」，也就是局面平静；延伸阶段里 <code>best_score</code> 初始化为静态分本身，因此延伸只会让分数变好，不会凭空发明更差的分支；每一手落子后先判直接获胜、再检查 <code>_can_win_now(board, opp)</code>，如果对手下一手就能成五，这个落子直接跳过；递归的下一层深度在延伸阶段固定传 <code>-1</code>。</p>
+
+<pre><code class="language-python">def _negamax(board, depth, alpha, beta, player):
+    avail = np.flatnonzero(board.ravel() == 0)
+    if len(avail) == 0:
+        return 0, None
+
+    static_score = evaluate(board, player)
+    in_quiescence = depth &lt;= 0
+
+    # 静态搜索终止：深度耗尽且局面平静 → 直接返回评估值
+    if in_quiescence and (depth &lt; 0 or abs(static_score) &lt; _QUIESCENCE_THRESHOLD):
+        return static_score, None
+
+    opp = 3 - player
+    search = _relevant_moves(board, avail)
+    best_score = static_score if in_quiescence else -float('inf')
+    best_action = search[0]
+
+    for action in _order_moves(board, search, player):
+        r, c = _ROW[action], _COL[action]
+        board[r, c] = player
+        # 直接获胜 → 立即返回
+        if check_winner_from(board, player, r, c, GomokuEnv.CONNECT):
+            board[r, c] = 0
+            return _WIN_SCORE, action
+        # 静态搜索中：跳过会被对手立刻反击取胜的落子
+        if in_quiescence and _can_win_now(board, opp):
+            board[r, c] = 0
+            continue
+        next_depth = -1 if in_quiescence else depth - 1
+        val, _ = _negamax(board, next_depth, -beta, -alpha, opp)
+        val = -val
+        board[r, c] = 0
+        if val &gt; best_score:
+            best_score = val
+            best_action = action
+        alpha = max(alpha, val)
+        if beta &lt;= alpha:
+            break
+
+    return best_score, best_action</code></pre>
+
+<h3>7. AlphaZero 的前向与损失（strategies/alphazero/alphazero_train.py）</h3>
+
+<p><code>forward</code> 把输入统一 reshape 成 <code>(B, 1, 15, 15)</code>，过四层卷积主干后展平走两层全连接，最后分出 softmax 策略头与 tanh 价值头。训练时的损失是策略交叉熵加 0.5 倍价值均方误差，配合梯度裁剪与余弦退火学习率。</p>
+
+<pre><code class="language-python">    def forward(self, x):
+        # 统一 reshape 为 (B, 1, rows, cols)
+        x = x.view(-1, 1, self.board_x, self.board_y)
+        x = F.relu(self.bn1(self.conv1(x)))
+        x = F.relu(self.bn2(self.conv2(x)))
+        x = F.relu(self.bn3(self.conv3(x)))
+        x = F.relu(self.bn4(self.conv4(x)))
+        x = x.view(x.size(0), -1)
+        x = F.relu(self.bn_fc1(self.fc1(x)))
+        x = self.dropout1(x)
+        x = F.relu(self.bn_fc2(self.fc2(x)))
+        x = self.dropout2(x)
+        # 双头：softmax 策略 + tanh 价值
+        pi = F.softmax(self.pi_head(x), dim=1)
+        v = torch.tanh(self.v_head(x))
+        return pi, v
+
+# NNetWrapper.train 中的一轮损失计算
+loss_pi = -torch.sum(batch_pis * torch.log(pred_pis + 1e-8)) / batch_pis.size(0)
+loss_v = F.mse_loss(pred_vs, batch_vs)
+loss = loss_pi + NET_ARGS.value_loss_weight * loss_v</code></pre>
+
+<h3>8. Python 侧 MCTS 的 PUCT 与增量 Q（strategies/alphazero/alphazero_train.py）</h3>
+
+<p>与 Go 版 MCTS 不同，这里的先验 <code>P</code> 来自网络输出，<code>Q</code> 按 <code>(n*Q + v)/(n+1)</code> 做增量平均，<code>v</code> 是递归返回值取负后的当前玩家视角价值。非法走法通过 <code>u_arr[valids == 0] = -np.inf</code> 屏蔽，状态以 <code>stringRepresentation(board)</code>（棋盘字节串）作为各缓存字典的键。</p>
+
+<pre><code class="language-python">        # ── 内部节点：SELECT ──
+        valids = self.Vs[s]
+        # PUCT 公式：Q + cpuct * P * sqrt(N_parent) / (1 + N_child)
+        ns_sqrt = math.sqrt(self.Ns[s])
+        u_arr = self._Qsa[s] + self.args.cpuct * self.Ps[s] * ns_sqrt / (1.0 + self._Nsa[s])
+        u_arr[valids == 0] = -np.inf  # 屏蔽非法走法
+        a = int(np.argmax(u_arr))
+
+        # 执行动作并切换视角（取反玩家 + 转规范形式）
+        next_s, next_player = self.game.getNextState(canonicalBoard, 1, a)
+        next_s = self.game.getCanonicalForm(next_s, next_player)
+
+        # 递归搜索
+        v = self.search(next_s)
+
+        # ── BACKUP：增量更新 Q = 累加平均 ──
+        n = self._Nsa[s][a]
+        self._Qsa[s][a] = (n * self._Qsa[s][a] + v) / (n + 1)
+        self._Nsa[s][a] = n + 1
+        self.Ns[s] += 1
+        return -v</code></pre>
+
+<p>把五种策略放在一起回看，这份数据的价值不在于排出了名次，而在于它把几个常被口头重复的判断变成了可核对的数字：MCTS 的稳定性来自采样与「按访问次数落子」的保守；Alpha-Beta 的失败不是剪枝写错了，而是深度、评估与静态搜索三件事同时欠账；AlphaZero 的上限最高，但 176 MiB 模型、PyTorch 依赖和每秒级的响应让它更适合作为基准而不是默认对手。服务端如何把 Go 原生策略与两个 Python 进程编排在同一个 HTTP 服务里、前端又如何把四种对局模式做成可用的产品，见下一篇《GomokuMind（下）：Go 服务编排、统一策略接口与 React 可视化对弈》。</p>
+<p><span>Go</span> <span>五子棋</span> <span>AlphaZero</span> <span>MCTS</span> <span>算法</span></p>
+</article></div>
+    <script>
+      (() => {
+        const root = document.getElementById('loadback')
+        const app = document.getElementById('app')
+        const track = root.querySelector('.track')
+        const beam = root.querySelector('.beam')
+        const value = root.querySelector('#load-value')
+        const stage = root.querySelector('#load-stage')
+        const copy = root.querySelector('.copy')
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+        const started = performance.now()
+        const poems = [
+          '林深见鹿，海蓝见鲸',
+          '妄念浮响，昨梦今语',
+          '闲身翻为蜗争笑，世味聊从蝶梦看',
+          '冷影共玄眠雨夜，暖辉同皓醒黎曦',
+          '祸兮福之所倚，福兮祸之所伏',
+          '命不在我，时也命也'
+        ]
+        let target = 0, shown = 0, raf = 0, last = started, failed = false
+        let poem = 0, rotateTimer = 0, changeTimer = 0
+        app.inert = true
+        function rotate() {
+          copy.classList.add('changing')
+          changeTimer = setTimeout(() => {
+            copy.classList.add('poem')
+            root.querySelector('#loadbacktext').textContent = poems[poem++ % poems.length]
+            root.querySelector('#loadbacktexteng').textContent = ''
+            copy.classList.remove('changing')
+            rotateTimer = setTimeout(rotate, 4400)
+          }, reduce ? 0 : 500)
+        }
+        if (!reduce) rotateTimer = setTimeout(rotate, 3800)
+        function stopPoems() {
+          clearTimeout(rotateTimer)
+          clearTimeout(changeTimer)
+          copy.classList.remove('changing')
+        }
+        function report(label) {
+          if (stage.textContent !== label) stage.textContent = label
+        }
+        function paint(now) {
+          raf = 0
+          const dt = Math.max(0, now-last)
+          last = now
+          // 只插值到已完成的任务，网络中断时进度自然停住。
+          shown = reduce ? target : shown + (target-shown)*(1-Math.exp(-dt/135))
+          if (target-shown < .45) shown = target
+          const n = Math.floor(shown)
+          beam.style.width = shown + '%'
+          track.setAttribute('aria-valuenow', String(n))
+          value.textContent = n + '%'
+          if (shown < target) raf = requestAnimationFrame(paint)
+          else if (shown === 100) {
+            report('准备就绪')
+            setTimeout(leave, reduce ? 0 : Math.max(230, started+1570-now))
+          }
+        }
+        function progress(percent, label) {
+          if (failed || window.__loadingComplete) return
+          target = Math.max(target, Math.min(99,percent))
+          report(label)
+          if (!raf && target > shown) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function finish() {
+          if (failed || window.__loadingComplete) return
+          window.__loadingComplete = true
+          stopPoems()
+          window.dispatchEvent(new Event('loading-complete'))
+          target = 100
+          if (!raf) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function leave() {
+          if (window.__revealDone) return
+          window.__revealDone = true
+          root.classList.add('leaving')
+          window.removeEventListener('resize',resize)
+          clearTimeout(resizeId)
+          const remove = () => {
+            app.inert = false
+            root.remove()
+            window.removeEventListener('error', resourceError, true)
+            delete window.__siteLoader
+          }
+          if (reduce) remove()
+          else setTimeout(remove,740)
+        }
+        function error(label) {
+          if (failed || window.__loadingComplete) return
+          failed = true
+          cancelAnimationFrame(raf)
+          stopPoems()
+          report(label + '未能完成')
+        }
+        function resourceError(event) {
+          const el = event.target
+          if (el instanceof HTMLScriptElement && el.type === 'module') error('加载页面')
+          if (el instanceof HTMLLinkElement && el.rel === 'stylesheet') error('加载样式')
+        }
+        window.addEventListener('error', resourceError, true)
+        window.__siteLoader = { progress, finish, error }
+
+        // 静态星尘只在尺寸变化时采样。移动的光点和流星由独立小元素合成。
+        const sky = root.querySelector('.sky')
+        const canvas = sky.querySelector('canvas')
+        const ctx = canvas.getContext('2d')
+        let resizeId = 0
+        // 白天的云海沿屏幕边缘分层。只在首次绘制和调整窗口时生成。
+        function clouds(w, h, rand) {
+          const span = Math.min(w, h)
+          function bank(x, y, size, side, shades, opacity) {
+            ctx.save()
+            ctx.translate(x, y)
+            ctx.scale(side*size, size)
+            ctx.globalAlpha = opacity
+            const g = ctx.createLinearGradient(0, -130, 0, 120)
+            shades.forEach((color, i) => g.addColorStop(i/(shades.length-1), color))
+            ctx.fillStyle = g
+            ctx.fill(new Path2D('M-60 -101 Q-19 -153 26 -118 C76 -141 122 -93 115 -64 Q141 -74 159 -53 C172 -77 227 -61 224 -19 Q255 -40 276 -17 Q315 -43 333 3 Q366 -6 372 19 Q432 25 505 29 C380 43 256 33 225 43 Q315 45 386 62 C468 65 497 107 560 125 L-60 150Z'))
+            ctx.restore()
+          }
+          const cool = ['#fffefe','#fffaffbd','#d5deff57','#ebebff00']
+          const warm = ['#fff9ee','#fff8fcee','#ffc4d265','#ffe2ee00']
+          const size = Math.min(1.7,Math.max(.6, w/1050))
+          bank(0, h*.30,size*.76,1,cool,.76)
+          bank(w, h*.20,size*.61,-1,cool,.72)
+          bank(w, h*.66,size,-1,cool,.9)
+          bank(0, h*.75,size*1.17,1,warm,.85)
+          bank(w, h*.91,size*1.42,-1,warm,.98)
+          bank(0, h*1.04,size*1.5,1,cool,.91)
+          for (let i=0; i<Math.min(1000,w*h/1400); i++) {
+            const x=rand()*w, y=rand()*h, r=.35+rand()**6*span*.004
+            ctx.globalAlpha = .3+.64*rand()
+            ctx.fillStyle = i%8 ? '#fff' : '#ffc98b'
+            ctx.beginPath()
+            ctx.arc(x,y,r,0,2*Math.PI)
+            ctx.fill()
+          }
+        }
+        function field() {
+          if (!ctx) return
+          const w = sky.clientWidth, h = sky.clientHeight
+          const dpr = Math.min(2, window.devicePixelRatio || 1)
+          canvas.width = Math.round(w*dpr)
+          canvas.height = Math.round(h*dpr)
+          ctx.setTransform(dpr,0,0,dpr,0,0)
+          let seed = 8128
+          const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+          if (!document.documentElement.classList.contains('dark')) return clouds(w,h,rand)
+          const scatter = () => (rand()+rand()+rand()+rand()-2)*.5
+          const span = Math.min(w,h)
+          const band = t => h*(.84 - .69*t + .05*Math.sin(9*t))
+          ctx.globalCompositeOperation = 'lighter'
+          for (let i=0; i<170; i++) {
+            const t = rand()*1.2-.1
+            const x = t*w, y = band(t)+scatter()*span*.43, r = (rand()*.15+.02)*span
+            const g = ctx.createRadialGradient(x,y,0,x,y,r)
+            const color = t < .48 ? '87,165,255' : rand()<.5 ? '140,126,247' : '235,116,194'
+            g.addColorStop(0,'rgba('+color+','+(.075*Math.abs(t-.5)*2)+')')
+            g.addColorStop(1,'rgba('+color+',0)')
+            ctx.fillStyle = g
+            ctx.fillRect(x-r,y-r,2*r,2*r)
+          }
+          const count = Math.min(5200, w*h/320+500)
+          for (let i=0; i<count; i++) {
+            const t = rand(), x = w*t, y = i % 3 ? band(t)+scatter()*span*.4 : h*rand()
+            const r = .36+rand()**5*1.36
+            ctx.globalAlpha = (rand()*.7+.16) * Math.min(1,.32 + Math.abs(t-.5)*1.6)
+            ctx.fillStyle = i%7 ? '#cadaff' : '#ffcbde'
+            ctx.fillRect(x,y,r,r)
+            if (i%60===1) {
+              const g = ctx.createRadialGradient(x,y,0,x,y,9)
+              g.addColorStop(0,'#a2caff8a')
+              g.addColorStop(1,'#7389ff00')
+              ctx.fillStyle = g
+              ctx.fillRect(x-9,y-9,18,18)
+            }
+          }
+        }
+        function resize() {
+          clearTimeout(resizeId)
+          resizeId = setTimeout(field,120)
+        }
+        if (!document.documentElement.classList.contains('dark')) {
+          const petals = [[6,34,20],[21,22,15],[15,69,26],[36,84,16],[71,18,19],[81,41,14],[92,31,26],[88,76,23],[65,88,13]]
+          petals.forEach(([x,y,s],i) => {
+            const el = document.createElement('i')
+            el.className = 'petal'
+            el.style.cssText = 'left:'+x+'%;top:'+y+'%;--size:'+s+'px;--angle:'+(i*53)+'deg;--time:'+(5+i%4)+'s;--delay:-'+(i*1.7)+'s'
+            sky.appendChild(el)
+          })
+        }
+        field()
+        window.addEventListener('resize',resize)
+        ;[[9,63],[15,34],[28,53],[32,19],[24,78],[42,85],[63,12],[68,52],[76,34],[87,24],[94,43],[80,77],[9,18],[64,83],[5,83],[88,63]].forEach(([x,y],i)=>{
+          const el = document.createElement('i')
+          el.className = 'spark'
+          el.style.cssText = 'left:'+x+'%;top:'+y+'%;--s:'+(6+i*7%10)+'px;--period:'+(1.6+i%5*.44)+'s;animation-delay:-'+(i*.41)+'s'
+          sky.appendChild(el)
+        })
+      })()
+    </script>
+    
+    <!-- 结构化数据 -->
+    <link rel="stylesheet" crossorigin href="/assets/index-YqTBYW55.css">
+</body>
+</html>

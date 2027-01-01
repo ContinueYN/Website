@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+    <!--
+      内容安全策略（GitHub Pages 无法设置 HTTP 响应头，只能用 meta 标签）：
+      - script-src 限制为自身 + 加载动画内联脚本 + 诗词 SDK 的 CDN
+      - connect-src 限制为自身 + Web3Forms / 今日诗词 API
+      - img-src / connect-src 里的 blob: 是必须的：
+        three.js GLTFLoader 会把页脚 3D 角色模型（assets/3D/loli_web.glb）的内嵌贴图转成 blob: URL 再解码，
+        缺了会报"模型加载失败"
+      - style-src 需要 'unsafe-inline'（Vite 构建产物与 Vue 内联样式绑定）
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://sdk.jinrishici.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https://api.web3forms.com https://v2.jinrishici.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
+
+    <!-- 短路径兼容：直接访问 /blog 或 /blog/1 时转换为 hash 路由 /#/blog -->
+    <script>
+      (function () {
+        var path = window.location.pathname.replace(/\/+$/, '');
+        if (!window.location.hash && path.indexOf('/blog') === 0) {
+          window.history.replaceState(null, '', '/#' + path + window.location.search);
+        }
+      })();
+    </script>
+
+    <!-- 基础 SEO -->
+    <title>墨阅：纯前端离线文学阅读器的数据组织、全文搜索与多端封装 - 余诺的博客</title>
+    <meta name="description" content="离线文学阅读器：19 篇公版经典随包内置，全文搜索、续读、书签与主题排版全在本机完成，并可封装为安卓与 iOS 应用。">
+    <meta name="keywords" content="React,PWA,离线优先,全文搜索,Capacitor,余诺,技术博客">
+    <meta name="author" content="余诺">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="https://www.continueyn.site/blog/24/">
+    <link rel="alternate" type="application/rss+xml" title="余诺的技术博客" href="/feed.xml">
+    
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="星梦·幻生">
+    <meta property="og:url" content="https://www.continueyn.site/blog/24/">
+    <meta property="og:title" content="墨阅：纯前端离线文学阅读器的数据组织、全文搜索与多端封装 - 余诺的博客">
+    <meta property="og:description" content="离线文学阅读器：19 篇公版经典随包内置，全文搜索、续读、书签与主题排版全在本机完成，并可封装为安卓与 iOS 应用。">
+    <meta property="og:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    <meta property="og:image:alt" content="余诺的个人作品集">
+    <meta property="og:locale" content="zh_CN">
+    
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://www.continueyn.site/blog/24/">
+    <meta name="twitter:title" content="墨阅：纯前端离线文学阅读器的数据组织、全文搜索与多端封装 - 余诺的博客">
+    <meta name="twitter:description" content="离线文学阅读器：19 篇公版经典随包内置，全文搜索、续读、书签与主题排版全在本机完成，并可封装为安卓与 iOS 应用。">
+    <meta name="twitter:image" content="https://www.continueyn.site/assets/images/user.jpg">
+    
+    <!-- 主题颜色 -->
+    <meta name="theme-color" content="#c3e3ff">
+    <meta name="color-scheme" content="light dark">
+    <!-- 首次绘制前确定主题。与页面共用同一个结果，不等 Vue 挂载后再换底色。 -->
+    <script>
+      (() => {
+        let theme
+        try {
+          const saved = localStorage.getItem('theme')
+          theme = saved === 'dark' || saved === 'light' ? saved : JSON.parse(saved)
+        } catch { /* 存储被禁用或格式无效时跟随系统 */ }
+        const dark = theme === 'dark' || (theme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches)
+        const html = document.documentElement
+        html.dataset.theme = dark ? 'dark' : 'light'
+        html.classList.toggle('dark', dark)
+        if (dark) document.querySelector('meta[name="theme-color"]').content = '#090e24'
+      })()
+    </script>
+    
+    <!-- Favicon -->
+    <link rel="icon" href="/favicon.ico?v=fc9b86ff" type="image/x-icon" sizes="16x16 24x24 32x32 48x48 64x64 128x128">
+    
+    <!-- 注：字体使用系统字体栈（Inter/Georgia），无需加载 Google Fonts -->
+
+    <style>
+      /* 在入口脚本和站点样式到达前就能绘制，所有尺寸独立于站点的 rem 设置。 */
+      #loadback {
+        --pearl: #f5f4ff;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        isolation: isolate;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        color: var(--pearl);
+        background: #06091c;
+        text-align: center;
+        font: 14px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        transition: opacity .72s cubic-bezier(.45,0,.35,1);
+        touch-action: none;
+      }
+      #loadback *, #loadback *::before, #loadback *::after { box-sizing: border-box }
+      #loadback .sky, #loadback canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+      #loadback .sky {
+        background: radial-gradient(ellipse at 50% 40%, #4448814a, transparent 44%),
+          radial-gradient(ellipse at 12% 75%, #162c56aa, transparent 50%),
+          radial-gradient(ellipse at 95% 23%, #41286270, transparent 50%),
+          linear-gradient(156deg,#06091c,#0b102a 53%,#090b20);
+      }
+      #loadback .spark {
+        position: absolute;
+        width: var(--s);
+        height: var(--s);
+        background: #f8f8ff;
+        clip-path: polygon(50% 0,58% 39%,100% 50%,58% 61%,50% 100%,42% 61%,0 50%,42% 39%);
+        animation: yuno-spark var(--period) ease-in-out infinite alternate;
+      }
+      #loadback .comet {
+        position: absolute;
+        top: 9%;
+        right: 12%;
+        width: clamp(94px,14vw,230px);
+        height: 1px;
+        background: linear-gradient(90deg,#fff,#bbdaff88 23%,transparent);
+        box-shadow: -2px 0 9px #9cbcff52;
+        animation: yuno-comet 7.6s 1s ease-in-out infinite both;
+      }
+      #loadback .comet + .comet { top: 27%; right: 75%; animation-delay: 4.5s; width: 110px }
+      #loadback .greeting {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        width: 100%;
+        transform: translateY(-1.5vh);
+      }
+      #loadback .moon {
+        width: min(550px, 95vw, 65vh);
+        height: auto;
+        overflow: visible;
+        animation: yuno-float 5.4s ease-in-out infinite;
+      }
+      #loadback .lucky-star { transform-origin: 319px 89px; animation: yuno-pulse 2.9s ease-in-out infinite }
+      #loadback .pendant { transform-origin: 168px 217px; animation: yuno-swing 4s ease-in-out infinite alternate }
+      #loadback .scarf { transform-origin: 243px 150px; animation: yuno-swing 3.1s ease-in-out infinite alternate }
+      #loadback .tail { transform-origin: 240px 190px; animation: yuno-swing 3.9s ease-in-out infinite alternate-reverse }
+      #loadback .eye { transform-origin: 286px 121px; animation: yuno-blink 6s infinite }
+      #loadback:not(.leaving) ~ #app .hero .fade-in-up { animation-play-state: paused }
+      #loadback .copy {
+        transition: opacity .5s, transform .5s;
+        animation: yuno-arrive .85s ease-out;
+        width: 96%;
+      }
+      #loadback .copy.changing { opacity: 0; transform: translateY(-5px) }
+      #loadback #loadbacktext, #loadback #loadbacktexteng { margin: 0; color: inherit; text-wrap: balance }
+      #loadback #loadbacktext {
+        font: 400 clamp(23px, min(3.3vw,5vh), 42px)/1.45 "STSong","Songti SC","SimSun",serif;
+        text-indent: .13em;
+        letter-spacing: .13em;
+        text-shadow: 0 0 24px #a1bdff72;
+      }
+      #loadback .poem #loadbacktext { font-size: clamp(17px,min(4.9vw,3.6vh),30px); letter-spacing: .055em }
+      #loadback #loadbacktexteng {
+        margin-top: 9px;
+        height: 1.5em;
+        color: #c9cff0;
+        font: italic 400 clamp(15px,2.25vh,20px)/1.5 Georgia,"Times New Roman",serif;
+        letter-spacing: .045em;
+      }
+      #loadback .meter {
+        position: relative;
+        width: clamp(214px,29vw,340px);
+        margin-top: clamp(38px,7.6vh,86px);
+      }
+      #loadback .track {
+        height: 2px;
+        background: #c8d8ff30;
+        border-radius: 2px;
+        position: relative;
+      }
+      #loadback .beam {
+        width: 0;
+        height: 100%;
+        position: relative;
+        border-radius: 2px;
+        background: linear-gradient(90deg,#81d6ff,#b3c0ff 53%,#ffe0f2);
+        box-shadow: 0 0 10px #8ebcff82;
+      }
+      #loadback .beam::before, #loadback .beam::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: 0;
+        transform: translate(50%,-50%);
+        width: 14px;
+        height: 17px;
+        background: #fff;
+        clip-path: polygon(50% 0,61% 38%,100% 50%,61% 62%,50% 100%,39% 62%,0 50%,39% 38%);
+      }
+      #loadback .beam::before {
+        background: radial-gradient(circle,#fadfff9c,transparent 69%);
+        width: 34px;
+        height: 34px;
+        clip-path: none;
+      }
+      #loadback .readout {
+        margin-top: 15px;
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        font-size: 12px;
+        color: #c7cfe7;
+        letter-spacing: .19em;
+      }
+      #loadback #load-value { color: var(--pearl); letter-spacing: .1em; font: 15px/1.4 Georgia,serif; font-variant-numeric: tabular-nums }
+      /* 日间是一幅独立的晨景，文字、进度与插画沿用夜间布局。 */
+      html:not(.dark) #loadback .nocturne, html.dark #loadback .daylight { display: none }
+      html:not(.dark) #loadback {
+        --pearl: #354869;
+        background: #f7f4fc;
+      }
+      html:not(.dark) #loadback .sky {
+        background:
+          radial-gradient(ellipse at 50% 51%, #fffcfae0 0%, #fffafa63 34%, transparent 63%),
+          radial-gradient(ellipse at 3% 40%, #fff3fb9c, transparent 48%),
+          radial-gradient(ellipse at 98% 64%, #ffcbdc9e, transparent 48%),
+          linear-gradient(166deg,#a6d8ff 0%,#cee9ff 33%,#f0f1ff 53%,#ffe1e8 74%,#ffeccb);
+      }
+      html:not(.dark) #loadback .spark { background: #fff }
+      html:not(.dark) #loadback .spark:nth-child(3n) { background: #ffb1b0 }
+      html:not(.dark) #loadback .comet { display: none }
+      html:not(.dark) #loadback #loadbacktext { text-shadow: 0 1px 6px #fff, 0 0 28px #fff }
+      html:not(.dark) #loadback #loadbacktexteng { color: #59688c }
+      html:not(.dark) #loadback .readout { color: #4c5b7b }
+      html:not(.dark) #loadback .track { background: #6979a730 }
+      html:not(.dark) #loadback .beam {
+        height: 3px;
+        background: linear-gradient(90deg,#49b2e6,#9996dc 55%,#f487a8);
+        box-shadow: 0 2px 8px #a498e94a;
+      }
+      html:not(.dark) #loadback .beam::after { background: #e66f97 }
+      html:not(.dark) #loadback .beam::before { background: radial-gradient(circle,#fff 15%,#ffe9ed96 42%,transparent 70%) }
+      #loadback .sun-rays { transform-origin: 228px 124px; animation: yuno-rays 65s linear infinite }
+      #loadback .butterfly { transform-origin: 321px 97px; animation: yuno-hover 4.5s ease-in-out infinite }
+      #loadback .wings { transform-origin: 321px 97px; animation: yuno-wings .92s ease-in-out infinite alternate }
+      #loadback .petal {
+        position: absolute;
+        width: var(--size);
+        height: calc(var(--size)*.61);
+        border-radius: 90% 16% 86% 14%;
+        background: linear-gradient(18deg,#f7a5b8 0%,#ffd6df 51%,#ffeff6 60%,#ffbdcf 100%);
+        box-shadow: inset 0 1px 1px #fff9;
+        transform: rotate(var(--angle));
+        animation: yuno-petal var(--time) var(--delay) ease-in-out infinite alternate;
+      }
+      @keyframes yuno-rays { to { transform: rotate(360deg) } }
+      @keyframes yuno-hover {
+        0%,100% { transform: translate(0,0) rotate(-7deg) }
+        40% { transform: translate(6px,-9px) rotate(12deg) }
+        78% { transform: translate(-3px,2px) rotate(-4deg) }
+      }
+      @keyframes yuno-wings { to { transform: scaleX(.56) } }
+      @keyframes yuno-petal {
+        0% { transform: translate(-2vw,-5vh) rotate(var(--angle)); opacity: .48 }
+        60% { transform: translate(2vw,2vh) rotate(calc(var(--angle) + 62deg)) scaleY(.62); opacity: .9 }
+        100% { transform: translate(-1vw,6vh) rotate(calc(var(--angle) + 104deg)); opacity: .64 }
+      }
+      #loadback.leaving { opacity: 0 }
+      #loadback.leaving .sky, #loadback.leaving .greeting { opacity: 0; transition: opacity .45s ease-in }
+      @keyframes yuno-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+      @keyframes yuno-blink { 0%,39%,43%,100% { transform: scaleY(1) } 41% { transform: scaleY(.09) } }
+      @keyframes yuno-swing { from { transform: rotate(-4deg) } to { transform: rotate(5deg) } }
+      @keyframes yuno-pulse { 0%,100% { transform: scale(.88) } 50% { transform: scale(1.15) } }
+      @keyframes yuno-spark { from { opacity: .16; transform: scale(.6) } to { opacity: .96; transform: scale(1.12) } }
+      @keyframes yuno-comet {
+        0% { opacity: 0; transform: rotate(-28deg) translateX(14vw) }
+        7% { opacity: 1 }
+        18%,100% { opacity: 0; transform: rotate(-28deg) translateX(-28vw) }
+      }
+      @keyframes yuno-arrive { from { opacity: 0; transform: translateY(9px) } }
+      @media (max-width: 520px) {
+        #loadback #loadbacktext { font-size: clamp(22px,6.8vw,30px) }
+        #loadback .poem #loadbacktext { font-size: 5vw }
+        #loadback .meter { width: 62vw }
+        #loadback .moon { width: min(100vw,58vh); margin-bottom: 10px }
+      }
+      @media (max-height: 490px) {
+        #loadback .moon { width: min(64vh,80vw) }
+        #loadback .meter { margin-top: 24px }
+        #loadback #loadbacktexteng { margin-top: 2px; font-size: 14px }
+        #loadback .readout { margin-top: 10px }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loadback, #loadback * { animation: none !important; transition: none !important }
+        #loadback .comet, #loadback .traveler { display: none }
+      }
+    </style>
+  <script type="module" crossorigin src="/assets/index-Cy3qrkBr.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/vendor-Cn4i2QXC.js">
+  <link rel="modulepreload" crossorigin href="/assets/lucide-xJR71AG3.js">
+  <link rel="modulepreload" crossorigin href="/assets/aos-B5LL9sPA.js">
+  
+<meta property="article:published_time" content="2026-12-21">
+<meta property="article:author" content="余诺">
+<meta property="article:section" content="设计">
+<meta property="article:tag" content="React">
+<meta property="article:tag" content="PWA">
+<meta property="article:tag" content="离线优先">
+<meta property="article:tag" content="全文搜索">
+<meta property="article:tag" content="Capacitor">
+<script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.continueyn.site/#website",
+          "url": "https://www.continueyn.site/",
+          "name": "星梦·幻生",
+          "description": "余诺的个人作品集与技术博客",
+          "inLanguage": "zh-CN",
+          "publisher": { "@id": "https://www.continueyn.site/#person" }
+        },
+        {
+          "@type": "Person",
+          "@id": "https://www.continueyn.site/#person",
+          "name": "余诺",
+          "url": "https://www.continueyn.site/",
+          "image": "https://www.continueyn.site/assets/images/user.jpg",
+          "description": "全栈开发者，专注于前端开发、后端开发、编程竞赛",
+          "jobTitle": "全栈开发者",
+          "skills": ["前端开发", "后端开发", "Vue", "React", "TypeScript", "Node.js", "Python"],
+          "knowsAbout": ["Web开发", "全栈开发", "编程竞赛"],
+          "sameAs": [
+            "https://github.com/ContinueYN",
+            "https://blog.csdn.net"
+          ]
+        }
+      ]
+    }
+    </script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","@id":"https://www.continueyn.site/blog/24/#article","headline":"墨阅：纯前端离线文学阅读器的数据组织、全文搜索与多端封装","description":"离线文学阅读器：19 篇公版经典随包内置，全文搜索、续读、书签与主题排版全在本机完成，并可封装为安卓与 iOS 应用。","datePublished":"2026-12-21","dateModified":"2026-12-21","inLanguage":"zh-CN","articleSection":"设计","keywords":"React,PWA,离线优先,全文搜索,Capacitor","url":"https://www.continueyn.site/blog/24/","mainEntityOfPage":{"@type":"WebPage","@id":"https://www.continueyn.site/blog/24/"},"image":"https://www.continueyn.site/assets/images/user.jpg","author":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"publisher":{"@type":"Person","@id":"https://www.continueyn.site/#person","name":"余诺","url":"https://www.continueyn.site/"},"isPartOf":{"@type":"Blog","@id":"https://www.continueyn.site/blog/#blog","name":"余诺的技术博客"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"首页","item":"https://www.continueyn.site/"},{"@type":"ListItem","position":2,"name":"技术博客","item":"https://www.continueyn.site/blog/"},{"@type":"ListItem","position":3,"name":"墨阅：纯前端离线文学阅读器的数据组织、全文搜索与多端封装","item":"https://www.continueyn.site/blog/24/"}]}</script>
+</head>
+<body>
+    <div id="loadback" aria-label="正在加载余诺的作品集">
+      <div class="sky" aria-hidden="true"><canvas></canvas><i class="comet"></i><i class="comet"></i></div>
+      <div class="greeting">
+        <svg class="moon" viewBox="0 0 500 320" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="yn-halo">
+              <stop stop-color="#767fef" stop-opacity=".39"/>
+              <stop offset=".52" stop-color="#738df8" stop-opacity=".21"/>
+              <stop offset="1" stop-color="#4656b2" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="yn-glow">
+              <stop stop-color="#fff"/>
+              <stop offset=".12" stop-color="#fff3be" stop-opacity=".92"/>
+              <stop offset=".38" stop-color="#fcd9a6" stop-opacity=".25"/>
+              <stop offset="1" stop-color="#ffcf91" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-moon" x1="0" y1="0" x2=".75" y2="1">
+              <stop stop-color="#eafaff"/><stop offset=".3" stop-color="#b7deff"/>
+              <stop offset=".66" stop-color="#d5ccff"/><stop offset="1" stop-color="#ffe6ee"/>
+            </linearGradient>
+            <linearGradient id="yn-fur" x2=".85" y2=".65">
+              <stop stop-color="#151933"/><stop offset=".65" stop-color="#222447"/><stop offset="1" stop-color="#454578"/>
+            </linearGradient>
+            <linearGradient id="yn-ribbon">
+              <stop stop-color="#be94e9"/><stop offset=".6" stop-color="#eeacdb"/><stop offset="1" stop-color="#ffe1e8"/>
+            </linearGradient>
+            <linearGradient id="yn-ring">
+              <stop stop-color="#7ec8ff" stop-opacity=".5"/><stop offset=".4" stop-color="#e3efff"/>
+              <stop offset=".85" stop-color="#ecc3ff"/><stop offset="1" stop-color="#eec6ff" stop-opacity=".4"/>
+            </linearGradient>
+            <linearGradient id="yn-dawn" x1=".18" y1="0" x2=".8" y2="1">
+              <stop stop-color="#fff6bf"/><stop offset=".52" stop-color="#ffce8a"/><stop offset="1" stop-color="#ff9caa"/>
+            </linearGradient>
+            <radialGradient id="yn-daylight">
+              <stop stop-color="#fff9da"/><stop offset=".58" stop-color="#fff6d9" stop-opacity=".65"/>
+              <stop offset="1" stop-color="#fff9f1" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="yn-cloud" x2=".22" y2="1">
+              <stop stop-color="#fffdf6"/><stop offset=".5" stop-color="#fffcff"/>
+              <stop offset=".78" stop-color="#daebff"/><stop offset="1" stop-color="#afc9f4"/>
+            </linearGradient>
+            <linearGradient id="yn-blush" x1=".36" y1=".1" x2=".35" y2="1">
+              <stop stop-color="#fff"/><stop offset=".6" stop-color="#ffe1ea"/><stop offset="1" stop-color="#efb4d3"/>
+            </linearGradient>
+            <linearGradient id="yn-wing" x1="0" y1="0" x2=".45" y2="1">
+              <stop stop-color="#ffcaaa"/><stop offset=".7" stop-color="#ff8fa4"/><stop offset="1" stop-color="#c677b3"/>
+            </linearGradient>
+            <path id="yn-ray" d="M228 14V1 M237.3 18l.6-6 M246.75 17.6l1.05-6"/>
+            <g id="yn-quarter">
+              <use href="#yn-ray"/><use href="#yn-ray" transform="rotate(15 228 124)"/>
+              <use href="#yn-ray" transform="rotate(30 228 124)"/><use href="#yn-ray" transform="rotate(45 228 124)"/>
+              <use href="#yn-ray" transform="rotate(60 228 124)"/><use href="#yn-ray" transform="rotate(75 228 124)"/>
+            </g>
+            <path id="yn-flare" d="M0-12 Q1.5-1.4 9 0 Q1.5 1.4 0 12 Q-1.5 1.4-9 0 Q-1.5-1.4 0-12Z"/>
+          </defs>
+          <g class="nocturne">
+            <ellipse cx="250" cy="152" rx="225" ry="190" fill="url(#yn-halo)"/>
+            <g stroke="url(#yn-ring)" stroke-width=".75">
+              <circle cx="248" cy="143" r="129" opacity=".36" stroke-dasharray="1 5"/>
+              <circle cx="248" cy="143" r="121" opacity=".2"/>
+              <path d="M53 213C29 175 420 16 449 88" opacity=".64"/>
+              <ellipse cx="250" cy="150" rx="206" ry="39" transform="rotate(-16 250 150)" opacity=".28"/>
+            </g>
+            <g fill="#deebff">
+              <use href="#yn-flare" transform="translate(106 111) scale(.72)"/>
+              <use href="#yn-flare" transform="translate(367 48) scale(.61)"/>
+              <use href="#yn-flare" transform="translate(414 171) scale(.46)"/>
+              <use href="#yn-flare" transform="translate(300 264) scale(.45)"/>
+              <use href="#yn-flare" transform="translate(278 58) scale(.42)"/>
+              <circle cx="91" cy="139" r="1.6"/><circle cx="378" cy="115" r="1.8"/>
+              <circle cx="399" cy="70" r="2.3"/><circle cx="196" cy="34" r="2"/>
+              <circle cx="355" cy="235" r="2"/><circle cx="85" cy="250" r="1.5"/>
+            </g>
+            <g class="pendant" stroke="#fcd4da" stroke-width=".9">
+              <path d="M168 217 V279"/><circle cx="168" cy="260" r="2.5" fill="#ffd8ee"/>
+              <use href="#yn-flare" transform="translate(168 280) scale(.75)" fill="#ffe7cf"/>
+            </g>
+            <!-- 月牙由三层不同曲率的弧线构成，内缘用猫身遮住。 -->
+            <path d="M244 39A107 107 0 1 0 349 166C300 246 176 197 188 106Q194 65 244 39Z" fill="url(#yn-moon)" stroke="#fffbfa" stroke-width="1.6"/>
+            <path d="M236 42C114 89 156 253 275 246A106 106 0 0 1 236 42Z" fill="#f0fdff" opacity=".59"/>
+            <path d="M223 51C119 116 210 262 320 194C247 238 146 139 223 51Z" fill="#9893e7" opacity=".3"/>
+            <g fill="#fff" opacity=".85">
+              <use href="#yn-flare" transform="translate(170 153) scale(.97)"/>
+              <use href="#yn-flare" transform="translate(192 191) scale(.48)"/>
+              <use href="#yn-flare" transform="translate(281 225) scale(.49)"/>
+              <circle cx="160" cy="119" r="2"/><circle cx="184" cy="170" r="2.2"/><circle cx="252" cy="238" r="1.8"/>
+            </g>
+            <g class="lucky-star">
+              <circle cx="319" cy="89" r="42" fill="url(#yn-glow)"/>
+              <use href="#yn-flare" transform="translate(319 89) scale(2.1)" fill="#fff6d6"/>
+              <use href="#yn-flare" transform="translate(338 72) scale(.54)" fill="#fff1cf"/>
+              <path d="M315 110 Q317 124 331 129" stroke="#ffecb5" stroke-dasharray="1 4"/>
+            </g>
+          </g>
+          <g class="daylight">
+            <ellipse cx="232" cy="130" rx="205" ry="184" fill="url(#yn-daylight)"/>
+            <g class="sun-rays" stroke="#eca36b" stroke-width="1.45" stroke-linecap="round" opacity=".78">
+              <use href="#yn-quarter"/><use href="#yn-quarter" transform="rotate(90 228 124)"/>
+              <use href="#yn-quarter" transform="rotate(180 228 124)"/><use href="#yn-quarter" transform="rotate(270 228 124)"/>
+            </g>
+            <circle cx="228" cy="124" r="101" stroke="#fff" stroke-width="1.6"/>
+            <circle cx="228" cy="124" r="96" fill="url(#yn-dawn)"/>
+            <path d="M158 84Q174 53 208 47" stroke="#fff9de" stroke-width="4.5" stroke-linecap="round" opacity=".82"/>
+            <!-- 两缕侧光和远处的飞鸟 -->
+            <g stroke="#6483ad" stroke-width="2.1" stroke-linecap="round" opacity=".8">
+              <path d="M65 98Q76 97 81 104Q83 95 93 90M100 72Q106 71 111 76Q113 69 119 67"/>
+              <path d="M368 46Q377 47 380 54Q385 48 393 49"/>
+            </g>
+            <g stroke="#fff" stroke-width="1.25" fill="url(#yn-blush)">
+              <path d="M51 143C42 141 44 130 56 131C57 118 76 114 82 126C92 120 102 122 107 129C130 128 144 128 155 133C169 137 181 137 193 138C164 144 87 144 51 143Z"/>
+              <path d="M347 125Q354 116 366 118C371 105 390 103 398 113C412 92 439 105 437 120Q457 117 458 130Q413 135 337 130L304 128Z"/>
+            </g>
+            <path d="M349 137H421M80 150H120M151 96H205M177 89H217" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".82"/>
+            <path d="M86 211C83 197 96 185 114 187C118 163 141 153 158 169C177 153 201 170 200 187C238 178 253 198 274 193C271 170 307 158 323 168C340 131 389 146 393 181Q424 172 431 201Z" fill="url(#yn-blush)" stroke="white" stroke-width="2"/>
+            <!-- 云朵托住猫的脚，尾巴垂在云前面 -->
+            <path d="M85 227C68 224 63 198 91 197C99 178 124 177 132 192C141 183 154 184 162 193C175 163 214 163 224 193Q240 193 245 200Q282 201 298 193C307 172 330 169 344 185C366 161 399 176 399 198C427 186 453 199 444 216C438 229 411 228 396 229Q381 247 358 238C353 262 314 269 297 252C282 273 246 265 239 251C219 262 199 255 192 244C180 258 149 254 147 237Q124 249 110 226Z" fill="url(#yn-cloud)" stroke="#fff" stroke-width="2.6"/>
+            <path d="M115 219Q144 226 158 205Q134 215 115 219M293 241Q338 257 352 220Q321 238 293 241M347 222Q368 240 389 221Q369 230 347 222" fill="#fff" opacity=".72"/>
+            <g fill="#ffb359">
+              <use href="#yn-flare" transform="translate(122 160) scale(.68)"/>
+              <use href="#yn-flare" transform="translate(398 160) scale(.98)"/>
+              <use href="#yn-flare" transform="translate(328 215) scale(.58)"/>
+              <use href="#yn-flare" transform="translate(149 266) scale(.66)"/>
+              <circle cx="363" cy="95" r="2.6"/><circle cx="113" cy="114" r="2"/>
+            </g>
+            <g fill="#fff">
+              <use href="#yn-flare" transform="translate(187 117) scale(.8)"/>
+              <use href="#yn-flare" transform="translate(277 65) scale(.55)"/>
+            </g>
+            <path d="M321 97Q363 59 413 79T456 56" stroke="#de8b94" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="1 6"/>
+            <g class="butterfly">
+              <g class="wings" fill="url(#yn-wing)" stroke="#d97794" stroke-width=".9">
+                <path d="M321 98C303 95 302 73 310 74Q321 75 322 94Q335 62 349 74C354 82 340 94 332 95C351 102 334 118 321 98Z"/>
+                <path d="M324 95Q330 84 342 79M318 93L312 82" stroke="#fff7c6" stroke-width="2.4" stroke-linecap="round"/>
+                <circle cx="335" cy="101" r="2" fill="#fff5cc" stroke="none"/>
+              </g>
+              <path d="M316 103L326 90M318 101Q314 97 308 98M318 101L312 93" stroke="#a35777" stroke-width="1.5" stroke-linecap="round"/>
+            </g>
+          </g>
+          <!-- 两个主题共用同一只猫和飘带 -->
+          <g class="scarf" fill="url(#yn-ribbon)">
+            <path d="M245 147C229 130 217 143 202 128C209 146 220 143 235 151C222 150 210 155 197 153Q209 161 222 158L214 164Q236 161 246 151Z"/>
+            <path d="M237 147Q205 136 203 128Q207 139 237 147" fill="#ffe0f6"/>
+          </g>
+          <g class="tail" stroke-linecap="round">
+            <path d="M244 190C208 179 219 220 223 233C237 273 192 279 184 256C180 244 187 238 193 241" stroke="#202040" stroke-width="12"/>
+            <path d="M229 201C220 211 231 226 230 245C229 265 209 278 192 265" stroke="#57589c" stroke-width="2.8"/>
+          </g>
+          <path d="M247 143Q226 155 226 184Q220 193 230 201Q244 211 286 209Q293 202 281 199L278 176L283 181L280 167L284 171L273 141Z" fill="url(#yn-fur)"/>
+          <path d="M277 199Q273 179 274 167M262 205Q275 202 272 198" stroke="#b1b6e6" opacity=".6" stroke-linecap="round"/>
+          <path d="M239 182Q255 167 263 190Q267 202 253 204" stroke="#5a5c8e" stroke-width="1.5"/>
+          <path d="M237 117Q231 103 234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149L271 153Q248 157 232 142L227 137L233 136L228 131L234 131Q231 124 237 117Z" fill="url(#yn-fur)"/>
+          <path d="M236 91L239 111L250 105Z" fill="#b484b2"/><path d="M288 95L280 103L289 108Z" fill="#f3bdd6"/>
+          <path d="M234 86Q245 88 257 102Q267 98 276 102L292 88Q295 100 291 113Q297 119 297 126L302 129L298 134Q297 146 276 149" stroke="#d2d4ff" stroke-width="1.25" stroke-linecap="round"/>
+          <g class="eye"><ellipse cx="286" cy="121" rx="3.3" ry="4.4" fill="#ffe4ad"/><circle cx="287" cy="120" r="1.3" fill="white"/></g>
+          <path d="M296 128L302 129L298 131Z" fill="#ffdce5"/>
+          <path d="M288 133L307 130M288 135L305 136" stroke="#dddcff" stroke-width=".8"/>
+          <path d="M239 145Q255 154 278 145L280 152Q259 163 237 151Z" fill="url(#yn-ribbon)"/>
+          <circle cx="274" cy="156" r="4" fill="#fff2b9"/>
+          <use href="#yn-flare" transform="translate(250 124) scale(.56)" fill="#ffe4bb"/>
+          <g class="nocturne">
+            <path d="M53 207C43 259 448 151 449 88" stroke="url(#yn-ring)" opacity=".9" stroke-width="1"/>
+            <path d="M41 198C19 262 444 169 462 85" stroke="url(#yn-ring)" opacity=".4" stroke-width=".75" stroke-dasharray="2 5"/>
+            <g class="traveler" transform="translate(53 207)">
+              <circle r="17" fill="url(#yn-glow)"/><circle r="3" fill="#fffcf2"/>
+              <animateMotion dur="8s" repeatCount="indefinite" path="M0 0C-10 52 395 -56 396 -119C367 -191 -24 -32 0 0"/>
+            </g>
+            <use href="#yn-flare" transform="translate(378 148) scale(.97)" fill="#fff1e3"/>
+            <use href="#yn-flare" transform="translate(89 222) scale(.78)" fill="#f3ebff"/>
+          </g>
+        </svg>
+        <div class="copy">
+          <p id="loadbacktext">太苦了就先放一放，因为时间会冲淡一切</p>
+          <p id="loadbacktexteng" lang="en">It’s good to see you again.</p>
+        </div>
+        <div class="meter">
+          <div class="track" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="beam"></div></div>
+          <div class="readout"><span id="load-stage" role="status">正在加载</span><span id="load-value" aria-hidden="true">0%</span></div>
+        </div>
+      </div>
+    </div>
+    <div id="app"><article class="seo-article">
+<nav aria-label="面包屑"><a href="/">首页</a> / <a href="/blog/">技术博客</a> / <span>墨阅：纯前端离线文学阅读器的数据组织、全文搜索与多端封装</span></nav>
+<h1>墨阅：纯前端离线文学阅读器的数据组织、全文搜索与多端封装</h1>
+<p><time datetime="2026-12-21">2026-12-21</time> · 设计 · 22 分钟</p>
+<p>「墨阅」是一个我给自己做的现代文学阅读器：没有后端、没有账号、运行时零网络请求，19 篇公版经典直接编进 JavaScript 包，断网、飞行模式、甚至把 <code>dist/</code> 拷到 U 盘里双击都能读。它同时是 PWA 和 Capacitor 应用，同一份 Vite 产物分别装进浏览器、Android WebView 与 iOS WKWebView。这篇文章复盘三件事：内容如何组织，全文搜索与阅读状态如何实现，以及一套纯前端工程怎样被封装成三端安装包。</p>
+
+<h2>实现效果</h2>
+
+<h3>开箱即用的书库</h3>
+<p>首屏是 460px 宽的手机画幅（<code>.app-shell</code>，居中、两侧以 <code>#cfc6b4</code> 底色托底）：顶部“墨阅 / 现代文学 · 离线阅读”，下面是搜索框和五个体裁标签（全部 / 小说 / 散文 / 诗歌 / 戏剧），再往下是书卡列表。卡片左侧一条 8px 的“书脊”渐变（<code>--accent</code> → <code>--accent-soft</code>），右侧依次是书名、体裁徽标、作者、年份（有则显示）和最多两行的简介（<code>-webkit-line-clamp: 2</code>）。点卡片进入详情页：标题、体裁、作者、年份、简介、“开始阅读 / 继续阅读”主按钮和完整目录，目录每行带圆形序号。</p>
+<p>书库现有 19 部作品、9 位作者、31 章、186 个段落，正文合计约 2.07 万字：鲁迅《狂人日记》《孔乙己》《故乡》《祝福》与老舍《断魂枪》是小说；朱自清《背影》《荷塘月色》《春》《匆匆》、周作人《故乡的野菜》、郁达夫《故都的秋》、许地山《落花生》是散文；徐志摩《再别康桥》《偶然》《沙扬娜拉——赠日本女郎》、胡适《蝴蝶》《希望》、闻一多《死水》《红烛》是诗歌。<code>Genre</code> 联合类型里保留了“戏剧”，标签栏也有入口，但目前尚未收录戏剧作品，点进去是空网格。</p>
+<table>
+<thead><tr><th>体裁</th><th>作品数</th><th>章节数</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>小说</td><td>5</td><td>17</td><td>鲁迅四篇各 3–4 章；《断魂枪》3 章</td></tr>
+<tr><td>散文</td><td>7</td><td>7</td><td>每篇单章，按自然段切分</td></tr>
+<tr><td>诗歌</td><td>7</td><td>7</td><td>每篇单章，每一行诗是 <code>paragraphs</code> 里的一个元素</td></tr>
+<tr><td>戏剧</td><td>0</td><td>0</td><td>类型已预留</td></tr>
+</tbody>
+</table>
+
+<h3>搜索：边打字边出结果</h3>
+<p>搜索框输入即触发（没有防抖），<code>useMemo</code> 依赖 <code>q</code> 调用 <code>searchBooks(q)</code>，体裁标签随之隐藏，结果区先显示“找到 N 处匹配”，再逐条列出“《书名》 · 作者 · 章节名”和一段命中上下文摘要，无结果时显示“没有匹配的内容”。点任意结果直接跳到 <code>#/reader/{bookId}?ch={chapterIndex}</code> 并定位到该章。</p>
+
+<h3>阅读器：可控的排版与自动续读</h3>
+<p>阅读页是全屏单栏：顶栏（返回 / “《书名》 · 章名” / 目录 / Aa / ＋🔖），中间滚动区，底栏（上一章 · “当前章 / 总章数” · 下一章）。顶部“Aa”弹出的设置面板，与底部导航“设置”页共用同一组控件，共 5 组：主题（日间 / 护眼 / 夜间）、字号（小 / 中 / 大 / 特大 → 16 / 18 / 21 / 24px）、行距（紧凑 / 舒适 / 宽松 → 1.7 / 1.95 / 2.2）、正文字体（宋体 / 楷体 / 系统）、阅读宽度（窄 / 适中 / 宽 → 32 / 36 / 42rem）。任何一项改动立刻作用于整个应用并写入 localStorage，没有“保存”按钮；三种主题、四种字号、三种行距、三种字体、三种宽度的全部组合都会自动生效。</p>
+<p>续读体验：从详情页点“继续阅读”会带上记住的章节序号；进入阅读器后按上次保存的滚动比例把 <code>scrollTop</code> 恢复到原处。滚动过程中进度以 400ms 节流写入，切章时除“待恢复的那一章”之外都回到顶部。诗歌体裁段落不缩进（由 <code>data-poem</code> 控制），散文小说段落首行缩进 2em。目录以左侧抽屉滑出（宽 78%、上限 320px），点击遮罩或关闭按钮收起。</p>
+
+<h3>书签与设置</h3>
+<p>阅读页点“＋🔖”立刻弹出“已添加书签”的 toast（1.5 秒后自动消失），书签保存书名、章节序号和该章第一个非空段落的前 40 个字作为摘要。书签页按创建时间倒序列出“《书名》 · 章名”与“摘要”，点击回到对应章节，右侧“删除”按钮就地移除。设置页底部有“恢复默认阅读设置”，两段“关于”文字说明公版来源与“书签与进度只存本机、卸载即清”的存储策略。</p>
+
+<h3>三端交付</h3>
+<p><code>npm run build</code> 产出带 Service Worker 的 <code>dist/</code>；同一份产物经 <code>npx cap sync</code> 进入 <code>android/</code> 或 <code>ios/</code> 原生工程。安卓可以用 Android Studio 走 <code>Build APK(s)</code>，也可以命令行 <code>./gradlew assembleDebug</code> 出免签名 debug APK，还可以由 GitHub Actions 自动构建并上传产物；iOS 因为必须苹果签名，由仓库根目录的 <code>codemagic.yaml</code> 在云端 Mac 上做 Ad-Hoc 签名导出 IPA。</p>
+
+<h2>技术 / 设计 / 架构要点</h2>
+
+<h3>技术栈与目录</h3>
+<p>Vite 5 + React 18 + TypeScript 5，路由用 react-router-dom 6 的 <code>HashRouter</code>，PWA 用 vite-plugin-pwa 0.20（Workbox），原生封装用 Capacitor 5。运行时依赖只有 <code>react</code>、<code>react-dom</code>、<code>react-router-dom</code> 三个包，没有任何 UI 库、状态库、搜索库或字体包；开发依赖里多出的 <code>jsdom</code> 只服务于冒烟脚本。</p>
+<pre><code class="language-text">Literature/
+├── index.html  package.json  vite.config.ts  capacitor.config.ts  codemagic.yaml
+├── .github/workflows/build.yml       GitHub Actions：自动出安卓 debug APK
+├── docs/        BuildGuide.md · AndroidAPK.md · CloudBuild.md
+├── scripts/     _searchtest.ts · run-search-test.mjs · smoke.mjs · make_icons.py
+└── src/
+    ├── main.tsx            HashRouter &gt; SettingsProvider &gt; LibraryProvider &gt; App
+    ├── App.tsx             五条路由 + 底栏显隐 + ReaderRoute 的 key 重挂载
+    ├── data/books.ts       内容源：类型定义与 19 部作品（约 74KB）
+    ├── lib/storage.ts      localStorage 封装（moyue: 前缀）
+    ├── lib/search.ts       全文搜索与摘要窗口
+    ├── store/SettingsContext.tsx   阅读设置 Context + dataset 同步
+    ├── store/LibraryContext.tsx    书签与进度 Context（reducer 内落盘）
+    ├── components/         BookCard · BottomNav · ChapterDrawer · SettingsControls
+    ├── pages/              Library · BookDetail · Reader · Bookmarks · Settings
+    └── index.css           三套主题变量、五组排版变量与全部样式（约 14KB）
+</code></pre>
+
+<h3>内容模型：Book / Chapter / paragraphs 三层结构</h3>
+<blockquote><p>设计原则：数据只描述“阅读需要什么”，不描述“界面长什么样”。因此没有 HTML 字符串、没有分页信息、没有富文本标记，只有纯文本段落数组。</p></blockquote>
+<table>
+<thead><tr><th>类型</th><th>字段</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td rowspan="8"><code>Book</code></td><td><code>id</code></td><td>短横线小写，如 <code>luxun-kuangren-riji</code>，用于路由与进度键</td></tr>
+<tr><td><code>title</code> / <code>author</code></td><td>展示与搜索用；作者是中文名</td></tr>
+<tr><td><code>authorId</code></td><td>作者归并预留字段，如 <code>luxun</code>，当前界面未使用</td></tr>
+<tr><td><code>year?</code></td><td>可选年份；《故乡的野菜》《落花生》未填，所有展示处都做条件渲染</td></tr>
+<tr><td><code>genre</code></td><td><code>'小说' | '散文' | '诗歌' | '戏剧'</code></td></tr>
+<tr><td><code>intro</code></td><td>23–39 字简介，用于卡片两行截断与搜索“书级命中”摘要</td></tr>
+<tr><td><code>chapters</code></td><td><code>Chapter[]</code>，至少 1 章</td></tr>
+<tr><td><code>Chapter.id / title / paragraphs</code></td><td>章节 id 为“书名 id + 序号”，段落为 <code>string[]</code></td></tr>
+</tbody>
+</table>
+<p>章节 id 形如 <code>luxun-kuangren-riji-0</code>、<code>xuzhimo-zai-bie-kangqiao-1</code>，仅作 React <code>key</code> 与数据定位，不参与路由；路由统一用章节下标（<code>?ch=0</code>），因为搜索、书签、进度存的都是下标。按自然段（诗歌按行）切分的好处是渲染极简——<code>chapter.paragraphs.map</code> 直接出 <code>&lt;p&gt;</code>，缩进、行距、字号全部交给 CSS；搜索结果天然对齐到段，摘要窗口取段落子串即可。代价是没有段内格式（加粗、注释、脚注）的表达能力。当前最短的一章 48 字，最长 1921 字，这个长度区间也决定了阅读器选择滚动而非分页。</p>
+
+<h3>为什么把正文塞进 JS，而不是 <code>fetch</code> JSON</h3>
+<ul>
+<li><strong>离线一致</strong>：没有“内容请求”这一步，就不存在首屏失败、缓存版本错配、<code>file://</code> 下 <code>fetch</code> 被 CORS 拦截的问题。</li>
+<li><strong>同步可用</strong>：<code>import { books } from '../data/books'</code> 是静态导入，搜索、续读、书签解析在首次渲染时同步完成，不需要 loading 态与空窗期，也不需要额外的一次水合。</li>
+<li><strong>代价是包体与更新粒度</strong>：<code>books.ts</code> 源码约 74KB（UTF-8，每个汉字 3 字节），压缩后仍是首包的大头，改一个字就要重新构建整包；Vite 默认 500KB 的 chunk 警告阈值因此被调到 <code>chunkSizeWarningLimit: 1500</code>。作品规模涨到几百篇时，应改为按书动态 <code>import()</code> 或产出一份轻索引。</li>
+</ul>
+
+<h3>路由与外壳：HashRouter + 手机画幅</h3>
+<p>路由表五条：<code>/</code> 书库、<code>/book/:bookId</code> 详情、<code>/reader/:bookId</code> 阅读、<code>/bookmarks</code> 书签、<code>/settings</code> 设置，通配 <code>*</code> 回落书库。<code>App</code> 用 <code>useLocation().pathname.startsWith('/reader')</code> 决定是否显示底部导航——阅读页要全屏沉浸，其余页面保留三栏标签（书库 / 书签 / 设置）。<code>ReaderRoute</code> 是包在 <code>Reader</code> 外的一层小组件：<code>&lt;Reader key={bookId} /&gt;</code>，换书时强制完整重挂载，避免章节下标、<code>restored</code> ref、滚动位置在书与书之间串用。</p>
+<p>选 Hash 而不是 History 路由的原因与 Capacitor / 文件协议直接相关：原生 WebView 与 <code>file://</code> 没有服务器做 URL 重写，<code>navigateFallback</code> 也只在 Service Worker 激活后才接管导航；<code>#/book/luxun-kongyiji</code> 这种形式无论从哪个入口打开、是否刷新，路由都能在纯客户端还原。Vite 的 <code>base: './'</code> 同理，保证所有资源走相对路径，构建产物放到任意子目录或打包进 WebView 都能找到 JS / CSS / 图标。</p>
+
+<h3>状态分层</h3>
+<table>
+<thead><tr><th>状态</th><th>位置</th><th>持久化</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>阅读设置（主题、字号、行距、字体、宽度）</td><td><code>SettingsContext</code></td><td><code>moyue:settings</code></td><td>全局唯一；变更同步写入 <code>documentElement.dataset</code></td></tr>
+<tr><td>书签列表、每本书的阅读进度</td><td><code>LibraryContext</code></td><td><code>moyue:bookmarks</code>、<code>moyue:progress</code></td><td>全局唯一；reducer 内同步落盘</td></tr>
+<tr><td>搜索词、体裁筛选</td><td><code>Library</code> 组件 <code>useState</code></td><td>不持久化</td><td>离开书库即重置</td></tr>
+<tr><td>当前章节、抽屉 / 设置弹层 / toast</td><td><code>Reader</code> 组件 <code>useState</code></td><td>不持久化</td><td>起始章节可由 <code>?ch=</code> 还原</td></tr>
+<tr><td>书签页展示数据</td><td>由 <code>bookmarks</code> 派生</td><td>—</td><td>渲染时 join <code>books</code> 取书名与章名，再按 <code>createdAt</code> 倒序</td></tr>
+</tbody>
+</table>
+
+<h3>主题与排版：全部走 CSS 自定义属性</h3>
+<p>样式只有一个 <code>src/index.css</code>。开头定义三套主题变量（<code>[data-theme='day' | 'sepia' | 'night']</code>）和五组排版变量（<code>[data-fontsize]</code>、<code>[data-lh]</code>、<code>[data-ff]</code>、<code>[data-width]</code>），其余规则一律 <code>var()</code> 引用。组件完全不感知当前主题，只负责把设置写到 <code>document.documentElement.dataset</code>，样式层通过属性选择器联动；新增一套主题只需要再加一段变量块。</p>
+<table>
+<thead><tr><th>令牌</th><th>day</th><th>sepia</th><th>night</th></tr></thead>
+<tbody>
+<tr><td><code>--bg</code></td><td><code>#f3ede1</code></td><td><code>#e9dcc0</code></td><td><code>#15161a</code></td></tr>
+<tr><td><code>--surface</code></td><td><code>#fffdf8</code></td><td><code>#f3e9d2</code></td><td><code>#1e1f24</code></td></tr>
+<tr><td><code>--text</code></td><td><code>#2a2620</code></td><td><code>#43381f</code></td><td><code>#cfd2d6</code></td></tr>
+<tr><td><code>--muted</code></td><td><code>#8a8170</code></td><td><code>#8c7a52</code></td><td><code>#7c8088</code></td></tr>
+<tr><td><code>--accent</code> / <code>--accent-soft</code></td><td><code>#9c3b2e</code> / <code>#c9604f</code></td><td><code>#a9552b</code> / <code>#c47b4a</code></td><td><code>#e09483</code> / <code>#cf7d6a</code></td></tr>
+<tr><td><code>--border</code> / <code>--chip</code></td><td><code>#e6ddc9</code> / <code>#efe7d6</code></td><td><code>#d8c69c</code> / <code>#e1d2b0</code></td><td><code>#2c2e34</code> / <code>#26282e</code></td></tr>
+</tbody>
+</table>
+<p>阅读区的排版公式：<code>.reader-text</code> 设 <code>max-width: var(--reading-width)</code> 并 <code>margin: 0 auto</code>，再设 <code>font-family: var(--reading-font)</code>、<code>font-size: var(--reading-font-size)</code>、<code>line-height: var(--reading-lh)</code>；章节标题用 <code>1.15em</code> 相对字号随正文缩放，段落 <code>margin-bottom: 0.85em</code>、<code>text-indent: 2em</code>，诗歌通过 <code>.reader-text[data-poem='true'] .reader-paragraph</code> 覆盖为不缩进、<code>0.5em</code> 间距。字体栈全部是系统字体：宋体 <code>'Songti SC', 'SimSun', 'Noto Serif CJK SC', serif</code>，楷体 <code>'Kaiti SC', 'KaiTi', 'STKaiti', serif</code>，系统 <code>system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif</code>，因此没有任何 webfont 网络请求。外壳尺寸用 <code>100dvh</code> 加 <code>env(safe-area-inset-*)</code> 适配刘海屏与手势条：顶栏 <code>padding-top</code>、页面底部、底栏 <code>padding-bottom</code>、抽屉头部都留了安全区。</p>
+
+<h3>交付配置一览</h3>
+<table>
+<thead><tr><th>环节</th><th>文件</th><th>关键配置</th></tr></thead>
+<tbody>
+<tr><td>PWA 清单与注册</td><td><code>vite.config.ts</code></td><td><code>registerType: 'autoUpdate'</code>；manifest <code>name: '墨阅 · 现代文学离线阅读'</code>、<code>short_name: '墨阅'</code>、<code>theme_color: '#1f1b16'</code>、<code>background_color: '#f5f0e6'</code>、<code>display: 'standalone'</code>、<code>orientation: 'portrait'</code>、<code>start_url/scope: './'</code>、192/512 图标加一张 <code>maskable</code></td></tr>
+<tr><td>预缓存策略</td><td><code>vite.config.ts</code>（workbox）</td><td><code>globPatterns: ['**/*.{js,css,html,svg,png,woff2}']</code>、<code>navigateFallback: 'index.html'</code>、<code>cleanupOutdatedCaches: true</code>、<code>clientsClaim: true</code>、<code>devOptions.enabled: false</code></td></tr>
+<tr><td>构建目标</td><td><code>vite.config.ts</code></td><td><code>base: './'</code>、<code>build.target: 'es2018'</code>、<code>chunkSizeWarningLimit: 1500</code></td></tr>
+<tr><td>原生壳</td><td><code>capacitor.config.ts</code></td><td><code>appId: 'com.moyue.literature'</code>、<code>appName: '墨阅'</code>、<code>webDir: 'dist'</code>、<code>server.androidScheme: 'https'</code></td></tr>
+<tr><td>安卓 CI</td><td><code>.github/workflows/build.yml</code></td><td>push main 或手动触发；ubuntu-latest + Node 20；<code>npm install → npm run build → npx cap sync android → chmod +x ./gradlew → ./gradlew assembleDebug</code>；上传 <code>app-debug-apk</code>（<code>android/app/build/outputs/**/*.apk</code>）</td></tr>
+<tr><td>双端云构建</td><td><code>codemagic.yaml</code></td><td><code>android-build</code>（linux、Node 20、Java 17）与 <code>ios-build</code>（mac_mini、Xcode latest、CocoaPods；<code>ios_signing.distribution_type: ad_hoc</code>、<code>bundle_identifier: com.moyue.literature</code>；<code>pod install</code> 后 <code>xcodebuild</code> archive + <code>exportArchive</code>）</td></tr>
+<tr><td>本机命令</td><td><code>package.json</code></td><td><code>build: "tsc &amp;&amp; vite build"</code>、<code>cap:sync: "npm run build &amp;&amp; npx cap sync"</code></td></tr>
+</tbody>
+</table>
+
+<h3>验证脚本：没有测试框架的两个脚本</h3>
+<p><code>scripts/_searchtest.ts</code> 是针对搜索的断言集：<code>books</code> 非空；空串与纯空格查询返回 <code>[]</code>；按作者“鲁迅”有结果且每条结果 <code>author</code> 都是“鲁迅”；书名“狂人”的结果里包含《狂人日记》；正文“吃人”有结果；乱码词返回空。<code>scripts/run-search-test.mjs</code> 用 esbuild 把它打包成临时 ESM 再在 Node 里执行。<code>scripts/smoke.mjs</code> 则是产物级冒烟：在 jsdom 里补齐 <code>window / document / localStorage / requestAnimationFrame</code> 等全局后，直接 <code>import</code> 构建出来的 <code>dist/assets/index-*.js</code>，等 400ms 检查 <code>#root</code> 的 HTML——长度大于 50、包含“墨阅”“搜索”与书卡或“鲁迅”，通过则输出 <code>SMOKE_OK</code>。图标同样由脚本产出：<code>scripts/make_icons.py</code> 只用标准库 <code>zlib / struct / math</code> 手写 PNG 编码，画 512 与 192 的“翻开的书”几何图标和 <code>favicon.svg</code>，输出到 <code>public/icons</code>。</p>
+
+<h2>原理拆解</h2>
+
+<h3>离线优先：把“网络”从架构里删掉</h3>
+<p>常见 PWA 是“在线优先 + 缓存兜底”，这里反过来：构建期就把全部内容编进代码，运行时没有任何 <code>fetch</code>、没有 API 基址、没有环境变量。<strong>不变式</strong>是：应用的任一条读路径（书库、详情、阅读、搜索、书签）都只依赖 <code>books</code> 常量与 localStorage。Service Worker 的职责因此被弱化为“让 <code>index.html</code> 与静态资源在断网时也能打开”，不再需要复杂的缓存策略、过期时间、后台同步，也不需要处理“内容接口挂了但壳还在”的半可用状态——这种状态在架构上就不存在。代价同样清楚：更新内容是“发新版”而不是“改 CMS”，每改一个字都要重新构建安装包；这也解释了为什么作品都是公版经典，内容稳定、一次录入长期可用。</p>
+
+<h3>全文搜索：逐段子串匹配 + 固定窗口摘要</h3>
+<p><code>searchBooks(query)</code> 的算法可以精确写出来：</p>
+<ol>
+<li><strong>归一化</strong>：只做 <code>query.trim()</code>；空串或纯空白直接返回 <code>[]</code>。中文没有大小写，因此不做大小写折叠，也没有繁简转换、全角半角归一或拼音。</li>
+<li><strong>书级命中</strong>：若 <code>book.title.includes(q)</code> 或 <code>book.author.includes(q)</code>，产出一条 <code>chapterIndex: 0</code> 的命中，<code>chapterTitle</code> 取首章标题，摘要是“（书名 / 作者命中）”加 <code>intro</code>。搜索“鲁迅”时他的四部作品各贡献一条书级结果，再加上正文里出现“鲁迅”的段落命中。</li>
+<li><strong>章级正文命中</strong>：对每本书的每一章，按顺序扫描 <code>paragraphs</code>；一旦某段 <code>indexOf(q) &gt;= 0</code>，取上下文窗口 <code>[max(0, idx − 14), min(len, idx + q.length + 20)]</code>，开头被截断时前置“…”、结尾被截断时后置“…”，然后 <code>return</code> 结束这一章——即<strong>每章最多一个命中</strong>，取段落顺序上的第一个。</li>
+<li><strong>结果顺序</strong>即“书在数组中的顺序 → 章的先后”，<strong>没有相关度评分</strong>，也<strong>不做高亮切片</strong>：摘要是一整段纯文本，界面直接渲染。</li>
+</ol>
+<p>复杂度是 O(全部正文字符数)，当前 2 万字量级每次按键约两万次字符比较，主线程无感；代价是每个字符输入都完整扫一遍（无防抖、无倒排索引），数据涨到百万字量级时需要加 150ms 防抖或预建摘要索引。失效模式：单字查询（如“的”）会命中大量章节，结果条数上界等于总章数 31；查询词跨越分段时不会命中（匹配发生在单个段落内部）。这些边界在 <code>_searchtest.ts</code> 里都有对应断言。</p>
+<p>“固定窗口摘要”的好处是可预期：无论段落多长，都只截三十几个字加查询词，卡片高度稳定；两个条件 <code>start &gt; 0</code> 与 <code>end &lt; para.length</code> 分别决定前后省略号，避免在段首 / 段尾出现孤立的“…”。若查询词本身比窗口宽，终点 <code>idx + q.length + 20</code> 会随 <code>q.length</code> 自动撑开，保证命中词完整可读。相对地，这里选择了“每章只保留第一条命中”，让一部《狂人日记》不会用几十条“吃人”淹没搜索结果——想找该章的所有命中，点进结果后正文就在同一页。</p>
+
+<h3>续读进度：章节序号 + 滚动比例</h3>
+<p>进度模型不是“第几页”，而是二元组 <code>{ chapterIndex, ratio }</code>，<code>ratio ∈ [0, 1]</code> 定义为 <code>scrollTop / (scrollHeight − clientHeight)</code>，内容不足一屏（分母 ≤ 0）时取 0。选择比例而非像素值的原因：字号、行距、阅读宽度、主题、窗口尺寸都会改变 <code>scrollHeight</code>，像素偏移在重排后会漂移，比例近似不变。</p>
+<p>进入阅读器时起始状态由 URL 与存档共同决定，优先级是 <strong>URL 的 <code>?ch=</code> &gt; 存档章节 &gt; 0</strong>：<code>rawCh = chParam ? parseInt(chParam, 10) : NaN</code>，<code>clampedCh</code> 夹到 <code>[0, chapters.length − 1]</code>；只有没有 <code>?ch=</code>（或解析出 NaN）时才回退到 <code>progress.chapterIndex</code>。滚动比例只在“起始章恰好等于存档章”时恢复（<code>startChapter === progress.chapterIndex</code>），否则为 0——所以从目录点其他章节一定从顶部开始，而详情页“继续阅读”带的正是存档章，可连位置一并恢复。</p>
+<p>恢复时机在布局之后：<code>useEffect</code> 里用 <code>requestAnimationFrame</code> 回调读取 <code>scrollHeight</code> 并写 <code>scrollTop</code>；<code>restored</code> ref 记录“待恢复的章节与比例”，恢复一次后把章节置为 -1，之后同章内的重渲染不会再把用户滚走。切章走 <code>setChapterIndex</code>，既不更新 URL 也不重新挂载，同一个 effect 监听 <code>chapterIndex</code>，发现不是待恢复章就把 <code>scrollTop</code> 归零。</p>
+<p>写入端在 <code>onScroll</code> 里计算比例，用 <code>lastSave</code> ref 做 <strong>400ms 节流</strong>（<code>now − lastSave &gt; 400</code> 才 dispatch）。节流而非防抖，保证长滚动过程中持续落盘，突然关闭应用最多丢 400ms 的位置。每次 <code>setProgress</code> 都会让 Provider 重渲染，但只有消费 <code>useLibrary</code> 的组件参与，正文渲染成本仅仅是重新执行一次 <code>Reader</code> 函数体。</p>
+
+<h3>书签：章节级锚点 + 首段摘要</h3>
+<p>书签记录是 <code>{ id, bookId, chapterIndex, snippet, createdAt }</code>，粒度是<strong>章</strong>而不是段落：没有保存段落下标或字符偏移。添加时取当前章 <code>paragraphs.find((p) =&gt; p.trim())</code>（第一个非空段）的前 40 个字，满 40 字补“…”；取不到则退回章标题。点击书签跳到 <code>?ch={chapterIndex}</code>，落在章首；<code>id</code> 由 <code>Date.now().toString(36) + Math.random().toString(36).slice(2, 8)</code> 生成，<code>addBookmark</code> 里先按 id 去重再头插，书签页再按 <code>createdAt</code> 倒序。</p>
+<p>为什么不做段落级锚定？首版每章平均 6 段，章内位置已经由进度比例恢复；将来要精确到段落，可以低成本扩展为 <code>{ paragraphIndex }</code>，渲染时按 <code>key={i}</code> 与 <code>scrollIntoView</code> 定位。现在的分工是：<strong>进度精确到章内比例，书签精确到章并附带可读摘要</strong>，两者互不覆盖——加书签不会改动阅读进度，滚回原处也不会删掉书签。</p>
+
+<h3>无闪烁的主题水合与 reducer 里的副作用</h3>
+<p>主题闪白（FOUC）的来源是“先渲染默认主题、再读存储改正”。这里的做法是把读取提前到 Provider 的首次渲染：<code>SettingsProvider</code> 在函数体里同步调用 <code>load&lt;Partial&lt;Settings&gt;&gt;('settings', {})</code>，与 <code>DEFAULT</code> 合并后作为 <code>useReducer</code> 的初始值。模块静态导入、<code>books</code> 与 localStorage 都是同步的，所以第一帧提交时 <code>settings</code> 已是存档值；随后 <code>useEffect</code> 把五个字段写到 <code>document.documentElement.dataset</code>（<code>theme / fontsize / lh / ff / width</code>），CSS 属性选择器切换变量，同时把 <code>meta[name="theme-color"]</code> 改成 <code>#16171a</code>（夜间）或 <code>#1f1b16</code>（其余），让原生状态栏跟上。将 dataset 赋值放在 effect 而不是渲染体中，是为了避免渲染阶段的副作用；同一帧内 effect 先于浏览器绘制执行，所以视觉上无闪。</p>
+<p>合并用 <code>{ ...DEFAULT, ...stored }</code>，后续版本新增设置字段时老存档会自动补齐。细节上，<code>load</code> 在每次 Provider 渲染都会执行，但 <code>useReducer</code> 只取第一次的初始值，不会覆盖运行中修改；若在意这点开销，可包进懒初始化。另一个值得说明的取舍：两个 Context 的 <code>reducer</code> 内部都直接调用 <code>save()</code> 落盘。<code>reducer</code> 理论上是纯函数，这里靠 <code>save</code> 的幂等性（同一状态写同一份 JSON）保证 <code>React.StrictMode</code> 双次调用与重放都不会产生错误结果；换成“在组件 effect 里监听状态再保存”的写法，反而要处理首次挂载时用默认值覆盖存档的竞态。</p>
+
+<h3>滚动而非分页</h3>
+<p>阅读器是 <code>overflow-y: auto</code> 的 <code>.reader-scroll</code> 加段落流，而不是按屏分页。理由：①比例进度天然跨字号 / 宽度重排；②没有“下一页”的测量与重排成本（分页需要按容器高度累加段落、处理跨页断行）；③原生惯性滚动在 WebView 里手感最稳。代价是进度只能表示章内比例，显示不了“第几页 / 共几页”；超长章也要靠目录抽屉或底栏“下一章”跳转，所以阅读区尾部固定“—— 本章结束 ——”提示，底栏常驻前后章按钮与“当前章 / 总章数”。字号与宽度调整时文字重排，<code>scrollTop</code> 由浏览器按像素维持，比例会略有变化，下一次滚动时自动按新布局重算。</p>
+
+<h3>Service Worker 预缓存与更新</h3>
+<p><code>VitePWA</code> 的配置非常克制：<code>registerType: 'autoUpdate'</code> 表示新版本的 Service Worker 安装后自动跳过等待并接管；<code>clientsClaim: true</code> 让新 SW 立即控制当前页面；<code>cleanupOutdatedCaches: true</code> 清掉旧版本 precache；<code>workbox.globPatterns</code> 为 <code>**/*.{js,css,html,svg,png,woff2}</code>，构建时把整个 <code>dist/</code> 预缓存进 Cache Storage，离线首次打开也能拿到全部资源；<code>navigateFallback: 'index.html'</code> 兜住导航请求；<code>devOptions.enabled: false</code> 确保开发模式不被 SW 缓存干扰，只有 <code>vite build</code> 的产物才注册 SW。由于没有运行时接口请求，不需要任何 <code>runtimeCaching</code> 规则。更新路径上 <code>autoUpdate</code> 的代价是新版本激活瞬间页面会自动刷新，阅读位置靠 400ms 节流落盘的进度来恢复，所以更新基本无感。</p>
+
+<h3>原生封装：Capacitor WebView 桥</h3>
+<p><code>capacitor.config.ts</code> 只有四个字段：<code>appId: 'com.moyue.literature'</code>、<code>appName: '墨阅'</code>、<code>webDir: 'dist'</code>、<code>server.androidScheme: 'https'</code>。安卓端 WebView 用 https 方案加载本地资源，localStorage 等特性与浏览器一致；Hash 路由让本地文件的任意入口都能还原页面状态。<code>npx cap add android / ios</code> 只做一次，之后每次发版：<code>npm run build</code> → <code>npx cap sync</code>（等价于 copy + update，<code>package.json</code> 里的 <code>cap:sync</code> 脚本把它与构建串在一起）。</p>
+<p>安卓工程基于 AGP 8.0 + Gradle 8.0.2，<code>docs/AndroidAPK.md</code> 特意写明必须用 JDK 17（更高版本的系统 Java 会让 <code>gradlew</code> 报 “Unsupported class file major version”），最省事的路径是用自带 JDK 17 的 Android Studio 打开 <code>android</code> 文件夹，<code>Build APK(s)</code> 后取 <code>android\app\build\outputs\apk\debug\app-debug.apk</code>。<code>.github/workflows/build.yml</code> 则把这一步放到 ubuntu-latest、Node 20 上：<code>npm install → npm run build → npx cap sync android → chmod +x ./gradlew → ./gradlew assembleDebug</code>，把 <code>android/app/build/outputs/**/*.apk</code> 作为 artifact 上传，产物免签名可直接装。iOS 因为必须 Apple 签名，放在 <code>codemagic.yaml</code> 的 <code>ios-build</code> 里：mac_mini、<code>xcode: latest</code>、<code>ios_signing.distribution_type: ad_hoc</code>、<code>bundle_identifier: com.moyue.literature</code>，<code>pod install</code> 后 <code>xcodebuild</code> archive 再 <code>exportArchive</code> 成 IPA。<code>docs/CloudBuild.md</code> 也写明了现实约束：iOS 真机安装需要 99 美元/年的开发者账号并登记设备 UDID，不想折腾的用户可以走 PWA“添加到主屏幕”。</p>
+
+<h2>代码讲解</h2>
+
+<h3>1. 内容模型与一篇诗歌的完整数据（<code>src/data/books.ts</code>）</h3>
+<p>文件顶部先用三个类型把契约固定下来，再导出一个 <code>Book[]</code> 常量。诗歌的每一行是独立段落，所以渲染时无需处理行内换行；章节 <code>title</code> 在只有一章的散文 / 诗歌里通常与书名相同。</p>
+<pre><code class="language-ts">// 本文件所收录作品均为公版（public domain）中国现代文学经典，作者均已逝世逾五十年，仅供离线阅读与学习之用。
+export type Genre = '小说' | '散文' | '诗歌' | '戏剧';
+export interface Chapter {
+  id: string;
+  title: string;
+  paragraphs: string[];
+}
+export interface Book {
+  id: string;
+  title: string;
+  author: string;
+  authorId: string;
+  year?: number;
+  genre: Genre;
+  intro: string;
+  chapters: Chapter[];
+}
+export const books: Book[] = [
+  {
+    id: "xuzhimo-zai-bie-kangqiao", title: "再别康桥", author: "徐志摩", authorId: "xuzhimo",
+    year: 1928, genre: "诗歌", intro: "徐志摩重游剑桥的离别诗，意境柔美，惜别而不伤感。",
+    chapters: [{
+      id: "xuzhimo-zai-bie-kangqiao-1", title: "再别康桥",
+      paragraphs: [
+        "轻轻的我走了，", "正如我轻轻的来；", "我轻轻的招手，", "作别西天的云彩。",
+        // 以下各诗节与此同构，每行一个字符串元素
+      ]
+    }]
+  }
+];</code></pre>
+
+<h3>2. 全文搜索（<code>src/lib/search.ts</code>）</h3>
+<p>整个模块 52 行：一个 <code>SearchHit</code> 接口加一个函数。<code>SearchHit</code> 里没有“书对象引用”也没有“段落下标”，只带展示与跳转所需的最小字段（<code>bookId</code>、<code>bookTitle</code>、<code>author</code>、<code>chapterIndex</code>、<code>chapterTitle</code>、<code>snippet</code>），所以结果可以直接写进组件状态，不必持有大对象。正文命中用 <code>forEach</code> + 内部 <code>return</code> 实现“每章只取第一条”，<code>Array.prototype.forEach</code> 的回调 <code>return</code> 只相当于 <code>continue</code>，恰好是这里想要的语义。</p>
+<pre><code class="language-ts">import { books } from '../data/books';
+export interface SearchHit {
+  bookId: string; bookTitle: string; author: string; chapterIndex: number; // 第几章（从0开始）
+  chapterTitle: string; // 章节名
+  snippet: string; // 命中上下文片段
+}
+export function searchBooks(query: string): SearchHit[] {
+  const q = query.trim(); if (!q) return [];
+  const hits: SearchHit[] = [];
+  for (const book of books) {
+    // 书名 / 作者 命中：整本书只产出一条，摘要附 intro
+    if (book.title.includes(q) || book.author.includes(q)) {
+      hits.push({ bookId: book.id, bookTitle: book.title, author: book.author, chapterIndex: 0,
+        chapterTitle: book.chapters[0]?.title ?? '', snippet: '（书名 / 作者命中）' + book.intro });
+    }
+    // 正文命中：每章最多一条
+    book.chapters.forEach((ch, ci) =&gt; {
+      for (const para of ch.paragraphs) {
+        const idx = para.indexOf(q); if (idx &gt;= 0) {
+          const start = Math.max(0, idx - 14), end = Math.min(para.length, idx + q.length + 20);
+          const snippet = (start &gt; 0 ? '…' : '') + para.slice(start, end) + (end &lt; para.length ? '…' : '');
+          hits.push({ bookId: book.id, bookTitle: book.title, author: book.author,
+            chapterIndex: ci, chapterTitle: ch.title, snippet });
+          return; // 每章最多一个命中，控制结果规模
+        }
+      }
+    });
+  }
+  return hits;
+}</code></pre>
+
+<h3>3. 存储封装与设置水合（<code>src/lib/storage.ts</code> + <code>src/store/SettingsContext.tsx</code>）</h3>
+<p><code>storage.ts</code> 只有两个泛型函数：<code>load&lt;T&gt;(key, fallback)</code> 与 <code>save&lt;T&gt;(key, value)</code>，统一加 <code>moyue:</code> 前缀，<code>JSON.parse</code> 与 <code>localStorage</code> 访问都包在 <code>try/catch</code> 里——读失败（损坏的 JSON、隐私模式禁用存储）返回兜底值，写失败（配额满）静默忽略，阅读本身不受影响。下面是 <code>SettingsProvider</code> 的初始化段落，可以看到“同步 load → 合并 DEFAULT → useReducer 初始值 → effect 写 dataset”的完整顺序。</p>
+<pre><code class="language-ts">// src/lib/storage.ts
+const PREFIX = 'moyue:';
+
+export function load&lt;T&gt;(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(PREFIX + key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch { return fallback; }
+}
+
+export function save&lt;T&gt;(key: string, value: T): void {
+  try { localStorage.setItem(PREFIX + key, JSON.stringify(value)); }
+  catch { /* 隐私模式 / 配额满：静默失败，不影响阅读 */ }
+}
+
+// src/store/SettingsContext.tsx
+export function SettingsProvider({ children }: { children: ReactNode }) {
+  const stored = load&lt;Partial&lt;Settings&gt;&gt;('settings', {});
+  const [state, dispatch] = useReducer(reducer, { settings: { ...DEFAULT, ...stored } });
+  useEffect(() =&gt; {
+    const d = document.documentElement;
+    d.dataset.theme = state.settings.theme;
+    d.dataset.fontsize = state.settings.fontSize;
+    d.dataset.lh = state.settings.lineHeight;
+    d.dataset.ff = state.settings.fontFamily;
+    d.dataset.width = state.settings.width;
+    // 另外同步 meta[name="theme-color"]：night 为 #16171a，其余 #1f1b16
+  }, [state.settings]);
+  // …构造 value（settings / update / reset）并返回 Provider
+}</code></pre>
+
+<h3>4. 书签与进度（<code>src/store/LibraryContext.tsx</code>）</h3>
+<p>书签和进度放在同一个 Context、同一个 reducer 里，因为它们都是“随读随写、必须落盘”的小状态；三个 action 分支在返回新状态之前同步调用 <code>save</code>，保证内存与存储永远一致。注意 <code>setProgress</code> 用 <code>{ ...s.progress, [a.p.bookId]: a.p }</code> 按书 id 建索引，<code>getProgress(bookId)</code> 就是一次 O(1) 查表；<code>addBookmark</code> 先过滤同 id 再头插，实现“重复添加只保留一条”。</p>
+<pre><code class="language-ts">type Action =
+  | { type: 'addBookmark'; b: Bookmark }
+  | { type: 'removeBookmark'; id: string }
+  | { type: 'setProgress'; p: ReadingProgress };
+
+function reducer(s: State, a: Action): State {
+  switch (a.type) {
+    case 'addBookmark': {
+      const bookmarks = [a.b, ...s.bookmarks.filter((x) =&gt; x.id !== a.b.id)];
+      save('bookmarks', bookmarks);
+      return { ...s, bookmarks };
+    }
+    case 'removeBookmark': {
+      const bookmarks = s.bookmarks.filter((x) =&gt; x.id !== a.id);
+      save('bookmarks', bookmarks);
+      return { ...s, bookmarks };
+    }
+    case 'setProgress': {
+      const progress = { ...s.progress, [a.p.bookId]: a.p };
+      save('progress', progress);
+      return { ...s, progress };
+    }
+  }
+}
+// Provider 中的初始状态
+const [state, dispatch] = useReducer(reducer, {
+  bookmarks: load('bookmarks', [] as Bookmark[]),
+  progress: load('progress', {} as Record&lt;string, ReadingProgress&gt;)
+});
+// …value：uid() 生成 id，addBookmark 补 createdAt，setProgress 补 updatedAt</code></pre>
+
+<h3>5. 阅读器：起始章节与续读位置恢复（<code>src/pages/Reader.tsx</code>）</h3>
+<p>这几行是续读逻辑的全部入口。先把 URL 的 <code>?ch=</code> 解析成 <code>rawCh</code> 并夹紧为 <code>clampedCh</code>；URL 没带时回退到存档章节。随后用 <code>useState(startChapter)</code> 初始化当前章，用 <code>restored</code> ref 记住“开局要恢复哪一章的哪个比例”。恢复 effect 监听 <code>chapterIndex</code>，在 <code>requestAnimationFrame</code> 里等布局稳定后计算 <code>max = scrollHeight − clientHeight</code> 并写回，然后立刻把 <code>restored.ch</code> 置为 -1，保证只恢复一次。</p>
+<pre><code class="language-ts">const chParam = params.get('ch');
+const rawCh = chParam ? parseInt(chParam, 10) : NaN;
+const clampedCh = book
+  ? Math.min(Math.max(0, Number.isNaN(rawCh) ? 0 : rawCh), book.chapters.length - 1)
+  : 0;
+const startChapter = Number.isNaN(rawCh) ? (progress ? progress.chapterIndex : 0) : clampedCh;
+const startRatio = progress &amp;&amp; startChapter === progress.chapterIndex ? progress.ratio : 0;
+const [chapterIndex, setChapterIndex] = useState(startChapter);
+const scrollRef = useRef&lt;HTMLDivElement&gt;(null);
+const restored = useRef({ ch: startChapter, ratio: startRatio });
+// 切章时定位滚动位置（首次进入按续读比例恢复，其余回到顶部）
+useEffect(() =&gt; {
+  const el = scrollRef.current;
+  if (!el) return;
+  const raf = requestAnimationFrame(() =&gt; {
+    if (restored.current.ch === chapterIndex) {
+      const max = el.scrollHeight - el.clientHeight;
+      el.scrollTop = restored.current.ratio * max;
+      restored.current = { ch: -1, ratio: 0 };
+    } else {
+      el.scrollTop = 0;
+    }
+  });
+  return () =&gt; cancelAnimationFrame(raf);
+}, [chapterIndex]);</code></pre>
+
+<h3>6. 阅读器：滚动节流与添加书签（<code>src/pages/Reader.tsx</code>）</h3>
+<p><code>handleScroll</code> 绑定在 <code>.reader-scroll</code> 的 <code>onScroll</code> 上，比例公式与 400ms 节流都在这里；<code>handleAddBookmark</code> 取当前章第一个非空段落的前 40 字做摘要，满 40 字补省略号，空章退回章标题，再通过 <code>addBookmark</code> 交给 Context 生成 id 与时间戳。</p>
+<pre><code class="language-ts">const lastSave = useRef(0);
+
+function handleScroll() {
+  const el = scrollRef.current;
+  if (!el || !book) return;
+  const max = el.scrollHeight - el.clientHeight;
+  const ratio = max &gt; 0 ? el.scrollTop / max : 0;
+  const now = Date.now();
+  if (now - lastSave.current &gt; 400) {
+    lastSave.current = now;
+    setProgress({ bookId: book.id, chapterIndex, ratio });
+  }
+}
+
+function handleAddBookmark() {
+  if (!book) return;
+  const ch = book.chapters[chapterIndex];
+  const first = (ch.paragraphs.find((p) =&gt; p.trim()) || '').slice(0, 40);
+  const snippet = first + (first.length &gt;= 40 ? '…' : '');
+  addBookmark({ bookId: book.id, chapterIndex, snippet: snippet || ch.title });
+  setToast('已添加书签');
+}</code></pre>
+<p>书签跳转和搜索跳转都只拼 URL：<code>nav(`/reader/${b.bookId}?ch=${b.chapterIndex}`)</code>、<code>nav(`/reader/${hit.bookId}?ch=${hit.chapterIndex}`)</code>。因为 <code>ReaderRoute</code> 用 <code>bookId</code> 做 key，换书必然重挂载，起始章与比例的计算对“首次进入”“从书签进入”“从搜索进入”是同一条路径；同一本书内只改查询串不会触发重挂载，读者被带回顶部只是因为起始章与服务端无关的那一次渲染。</p>
+
+<h3>7. 主题与阅读排版令牌（<code>src/index.css</code>）</h3>
+<p>三段代码展示了“主题→变量→排版”的链路：主题块只重定义颜色令牌；排版块把设置值翻译成尺寸 / 行高 / 字体 / 宽度四类变量；<code>.reader-text</code> 消费这些变量。文本层面没有任何根据主题或设置分支的 JSX，<code>Reader.tsx</code> 只需要 <code>&lt;article className="reader-text" data-poem={isPoem}&gt;</code> 一行。</p>
+<pre><code class="language-css">:root,
+[data-theme='day'] {
+  --bg: #f3ede1;
+  --surface: #fffdf8;
+  --text: #2a2620;
+  --muted: #8a8170;
+  --accent: #9c3b2e;
+  --accent-soft: #c9604f;
+}
+[data-theme='night'] {
+  --bg: #15161a;
+  --surface: #1e1f24;
+  --text: #cfd2d6;
+  --accent: #e09483;
+}
+[data-fontsize='md'] { --reading-font-size: 18px; }
+[data-lh='loose'] { --reading-lh: 1.95; }
+[data-width='normal'] { --reading-width: 36rem; }
+
+.reader-text {
+  max-width: var(--reading-width);
+  margin: 0 auto;
+  font-family: var(--reading-font);
+  font-size: var(--reading-font-size);
+  line-height: var(--reading-lh);
+  color: var(--text);
+}</code></pre>
+
+<h3>8. PWA 与构建配置（<code>vite.config.ts</code>）</h3>
+<p>整个 Vite 配置的核心是 <code>VitePWA</code> 插件的一段对象：清单字段决定安装到主屏后的名字、主题色与方向；<code>workbox</code> 段的四个键决定离线能力——预缓存全部产物、导航回退到 <code>index.html</code>、清理旧缓存、新 SW 立即接管；<code>devOptions.enabled: false</code> 让开发服务器不注册 Service Worker。其余两行是 <code>base: './'</code>（相对资源路径，适配 <code>file://</code> 与 Capacitor）以及 <code>build.target: 'es2018'</code>、<code>chunkSizeWarningLimit: 1500</code>。</p>
+<pre><code class="language-ts">VitePWA({
+  registerType: 'autoUpdate',
+  includeAssets: ['icons/icon-192.png', 'icons/icon-512.png', 'favicon.svg'],
+  manifest: {
+    name: '墨阅 · 现代文学离线阅读',
+    short_name: '墨阅',
+    description: '纯前端、离线可用、零联网的现代文学精品阅读应用',
+    theme_color: '#1f1b16',
+    background_color: '#f5f0e6',
+    display: 'standalone',
+    orientation: 'portrait',
+    start_url: './',
+    scope: './',
+    icons: [
+      { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+    ]
+  },
+  workbox: {
+    globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+    navigateFallback: 'index.html',
+    cleanupOutdatedCaches: true,
+    clientsClaim: true
+  },
+  devOptions: { enabled: false }
+})</code></pre>
+<p>最后交代 Capacitor 侧的两个衔接点：<code>capacitor.config.ts</code> 里的 <code>webDir: 'dist'</code> 与 Vite 输出目录一致，<code>npx cap sync</code> 把这份产物拷进 <code>android/app/src/main/assets/public</code> 与 iOS 的 <code>App/App/public</code>，<code>server.androidScheme: 'https'</code> 让 Android WebView 以 https 源加载本地页面；原生工程本身（<code>android/</code>、<code>ios/</code>）由 <code>npx cap add</code> 生成、不随源码维护，CI 里的 <code>build.yml</code> 与 <code>codemagic.yaml</code> 分别承担安卓免签名 debug 包与 iOS Ad-Hoc 签名包。从“把内容写进 TS”到“手机上点开就能读”，整条链路没有一处运行时服务端依赖——这正是「墨阅」这个名字想表达的：离线，但不将就。</p>
+<p><span>React</span> <span>PWA</span> <span>离线优先</span> <span>全文搜索</span> <span>Capacitor</span></p>
+</article></div>
+    <script>
+      (() => {
+        const root = document.getElementById('loadback')
+        const app = document.getElementById('app')
+        const track = root.querySelector('.track')
+        const beam = root.querySelector('.beam')
+        const value = root.querySelector('#load-value')
+        const stage = root.querySelector('#load-stage')
+        const copy = root.querySelector('.copy')
+        const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+        const started = performance.now()
+        const poems = [
+          '林深见鹿，海蓝见鲸',
+          '妄念浮响，昨梦今语',
+          '闲身翻为蜗争笑，世味聊从蝶梦看',
+          '冷影共玄眠雨夜，暖辉同皓醒黎曦',
+          '祸兮福之所倚，福兮祸之所伏',
+          '命不在我，时也命也'
+        ]
+        let target = 0, shown = 0, raf = 0, last = started, failed = false
+        let poem = 0, rotateTimer = 0, changeTimer = 0
+        app.inert = true
+        function rotate() {
+          copy.classList.add('changing')
+          changeTimer = setTimeout(() => {
+            copy.classList.add('poem')
+            root.querySelector('#loadbacktext').textContent = poems[poem++ % poems.length]
+            root.querySelector('#loadbacktexteng').textContent = ''
+            copy.classList.remove('changing')
+            rotateTimer = setTimeout(rotate, 4400)
+          }, reduce ? 0 : 500)
+        }
+        if (!reduce) rotateTimer = setTimeout(rotate, 3800)
+        function stopPoems() {
+          clearTimeout(rotateTimer)
+          clearTimeout(changeTimer)
+          copy.classList.remove('changing')
+        }
+        function report(label) {
+          if (stage.textContent !== label) stage.textContent = label
+        }
+        function paint(now) {
+          raf = 0
+          const dt = Math.max(0, now-last)
+          last = now
+          // 只插值到已完成的任务，网络中断时进度自然停住。
+          shown = reduce ? target : shown + (target-shown)*(1-Math.exp(-dt/135))
+          if (target-shown < .45) shown = target
+          const n = Math.floor(shown)
+          beam.style.width = shown + '%'
+          track.setAttribute('aria-valuenow', String(n))
+          value.textContent = n + '%'
+          if (shown < target) raf = requestAnimationFrame(paint)
+          else if (shown === 100) {
+            report('准备就绪')
+            setTimeout(leave, reduce ? 0 : Math.max(230, started+1570-now))
+          }
+        }
+        function progress(percent, label) {
+          if (failed || window.__loadingComplete) return
+          target = Math.max(target, Math.min(99,percent))
+          report(label)
+          if (!raf && target > shown) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function finish() {
+          if (failed || window.__loadingComplete) return
+          window.__loadingComplete = true
+          stopPoems()
+          window.dispatchEvent(new Event('loading-complete'))
+          target = 100
+          if (!raf) {
+            last = performance.now()
+            raf = requestAnimationFrame(paint)
+          }
+        }
+        function leave() {
+          if (window.__revealDone) return
+          window.__revealDone = true
+          root.classList.add('leaving')
+          window.removeEventListener('resize',resize)
+          clearTimeout(resizeId)
+          const remove = () => {
+            app.inert = false
+            root.remove()
+            window.removeEventListener('error', resourceError, true)
+            delete window.__siteLoader
+          }
+          if (reduce) remove()
+          else setTimeout(remove,740)
+        }
+        function error(label) {
+          if (failed || window.__loadingComplete) return
+          failed = true
+          cancelAnimationFrame(raf)
+          stopPoems()
+          report(label + '未能完成')
+        }
+        function resourceError(event) {
+          const el = event.target
+          if (el instanceof HTMLScriptElement && el.type === 'module') error('加载页面')
+          if (el instanceof HTMLLinkElement && el.rel === 'stylesheet') error('加载样式')
+        }
+        window.addEventListener('error', resourceError, true)
+        window.__siteLoader = { progress, finish, error }
+
+        // 静态星尘只在尺寸变化时采样。移动的光点和流星由独立小元素合成。
+        const sky = root.querySelector('.sky')
+        const canvas = sky.querySelector('canvas')
+        const ctx = canvas.getContext('2d')
+        let resizeId = 0
+        // 白天的云海沿屏幕边缘分层。只在首次绘制和调整窗口时生成。
+        function clouds(w, h, rand) {
+          const span = Math.min(w, h)
+          function bank(x, y, size, side, shades, opacity) {
+            ctx.save()
+            ctx.translate(x, y)
+            ctx.scale(side*size, size)
+            ctx.globalAlpha = opacity
+            const g = ctx.createLinearGradient(0, -130, 0, 120)
+            shades.forEach((color, i) => g.addColorStop(i/(shades.length-1), color))
+            ctx.fillStyle = g
+            ctx.fill(new Path2D('M-60 -101 Q-19 -153 26 -118 C76 -141 122 -93 115 -64 Q141 -74 159 -53 C172 -77 227 -61 224 -19 Q255 -40 276 -17 Q315 -43 333 3 Q366 -6 372 19 Q432 25 505 29 C380 43 256 33 225 43 Q315 45 386 62 C468 65 497 107 560 125 L-60 150Z'))
+            ctx.restore()
+          }
+          const cool = ['#fffefe','#fffaffbd','#d5deff57','#ebebff00']
+          const warm = ['#fff9ee','#fff8fcee','#ffc4d265','#ffe2ee00']
+          const size = Math.min(1.7,Math.max(.6, w/1050))
+          bank(0, h*.30,size*.76,1,cool,.76)
+          bank(w, h*.20,size*.61,-1,cool,.72)
+          bank(w, h*.66,size,-1,cool,.9)
+          bank(0, h*.75,size*1.17,1,warm,.85)
+          bank(w, h*.91,size*1.42,-1,warm,.98)
+          bank(0, h*1.04,size*1.5,1,cool,.91)
+          for (let i=0; i<Math.min(1000,w*h/1400); i++) {
+            const x=rand()*w, y=rand()*h, r=.35+rand()**6*span*.004
+            ctx.globalAlpha = .3+.64*rand()
+            ctx.fillStyle = i%8 ? '#fff' : '#ffc98b'
+            ctx.beginPath()
+            ctx.arc(x,y,r,0,2*Math.PI)
+            ctx.fill()
+          }
+        }
+        function field() {
+          if (!ctx) return
+          const w = sky.clientWidth, h = sky.clientHeight
+          const dpr = Math.min(2, window.devicePixelRatio || 1)
+          canvas.width = Math.round(w*dpr)
+          canvas.height = Math.round(h*dpr)
+          ctx.setTransform(dpr,0,0,dpr,0,0)
+          let seed = 8128
+          const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+          if (!document.documentElement.classList.contains('dark')) return clouds(w,h,rand)
+          const scatter = () => (rand()+rand()+rand()+rand()-2)*.5
+          const span = Math.min(w,h)
+          const band = t => h*(.84 - .69*t + .05*Math.sin(9*t))
+          ctx.globalCompositeOperation = 'lighter'
+          for (let i=0; i<170; i++) {
+            const t = rand()*1.2-.1
+            const x = t*w, y = band(t)+scatter()*span*.43, r = (rand()*.15+.02)*span
+            const g = ctx.createRadialGradient(x,y,0,x,y,r)
+            const color = t < .48 ? '87,165,255' : rand()<.5 ? '140,126,247' : '235,116,194'
+            g.addColorStop(0,'rgba('+color+','+(.075*Math.abs(t-.5)*2)+')')
+            g.addColorStop(1,'rgba('+color+',0)')
+            ctx.fillStyle = g
+            ctx.fillRect(x-r,y-r,2*r,2*r)
+          }
+          const count = Math.min(5200, w*h/320+500)
+          for (let i=0; i<count; i++) {
+            const t = rand(), x = w*t, y = i % 3 ? band(t)+scatter()*span*.4 : h*rand()
+            const r = .36+rand()**5*1.36
+            ctx.globalAlpha = (rand()*.7+.16) * Math.min(1,.32 + Math.abs(t-.5)*1.6)
+            ctx.fillStyle = i%7 ? '#cadaff' : '#ffcbde'
+            ctx.fillRect(x,y,r,r)
+            if (i%60===1) {
+              const g = ctx.createRadialGradient(x,y,0,x,y,9)
+              g.addColorStop(0,'#a2caff8a')
+              g.addColorStop(1,'#7389ff00')
+              ctx.fillStyle = g
+              ctx.fillRect(x-9,y-9,18,18)
+            }
+          }
+        }
+        function resize() {
+          clearTimeout(resizeId)
+          resizeId = setTimeout(field,120)
+        }
+        if (!document.documentElement.classList.contains('dark')) {
+          const petals = [[6,34,20],[21,22,15],[15,69,26],[36,84,16],[71,18,19],[81,41,14],[92,31,26],[88,76,23],[65,88,13]]
+          petals.forEach(([x,y,s],i) => {
+            const el = document.createElement('i')
+            el.className = 'petal'
+            el.style.cssText = 'left:'+x+'%;top:'+y+'%;--size:'+s+'px;--angle:'+(i*53)+'deg;--time:'+(5+i%4)+'s;--delay:-'+(i*1.7)+'s'
+            sky.appendChild(el)
+          })
+        }
+        field()
+        window.addEventListener('resize',resize)
+        ;[[9,63],[15,34],[28,53],[32,19],[24,78],[42,85],[63,12],[68,52],[76,34],[87,24],[94,43],[80,77],[9,18],[64,83],[5,83],[88,63]].forEach(([x,y],i)=>{
+          const el = document.createElement('i')
+          el.className = 'spark'
+          el.style.cssText = 'left:'+x+'%;top:'+y+'%;--s:'+(6+i*7%10)+'px;--period:'+(1.6+i%5*.44)+'s;animation-delay:-'+(i*.41)+'s'
+          sky.appendChild(el)
+        })
+      })()
+    </script>
+    
+    <!-- 结构化数据 -->
+    <link rel="stylesheet" crossorigin href="/assets/index-YqTBYW55.css">
+</body>
+</html>

@@ -414,6 +414,7 @@ function buildShatter(measured) {
       lines: clone.querySelectorAll('.swing-line'),
       docks: clone.querySelectorAll('.swing-dock'),
       avatar: clone.querySelector('.avatar'),
+      svgs: clone.querySelectorAll('.animated-svg'),
       paths: clone.querySelectorAll('.animated-svg path'),
       fades: clone.querySelectorAll('.fade-in-up'),
       drawn: false,
@@ -713,6 +714,16 @@ function finishHeroFlyIn() {
 // 起笔时字号很大，描边绘制（前 70%）与填充（后 30%）全程同时向真实字位平移并
 // 缩回 1 倍大小，不再“先原地画完再归位”；完成时刻与碎片飞入结束同帧对齐
 const FLIGHT_DRAW_SHARE = 0.7 // 飞入时长中用于描边的比例（其余为填充）
+// 直接更新这几个 SVG 的可见性，避免在整张 Hero 容器上切类触发数百节点重算样式
+function setFlightGlyphsHidden(hidden) {
+  const visibility = hidden ? 'hidden' : ''
+  for (const src of [yuSvg.value, nuoSvg.value]) {
+    if (src) src.style.visibility = visibility
+  }
+  for (const shard of shardEls) {
+    for (const svg of shard.svgs) svg.style.visibility = visibility
+  }
+}
 const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 
 // 页脚回归：整体略微前倾，最后 6% 才收至静止，交界处速度连续，倒放沿同一路径。
@@ -782,8 +793,7 @@ function startCalligraphyFlight(t0) {
     drawMs,
     items,
   }
-  heroRef.value?.classList.add('is-calli-flight')
-  shatterRef.value?.classList.add('is-flight')
+  setFlightGlyphsHidden(true)
 }
 
 function updateCalligraphyFlight(now) {
@@ -832,8 +842,7 @@ function updateCalligraphyFlight(now) {
 function finishCalligraphyFlight() {
   flight = null
   if (calliOverlayRef.value) calliOverlayRef.value.textContent = ''
-  heroRef.value?.classList.remove('is-calli-flight')
-  shatterRef.value?.classList.remove('is-flight')
+  setFlightGlyphsHidden(false)
   // 交还真实 svg：把平滑显示进度瞬时对齐到当前滚动状态，避免归位后描边回跳
   drawStartT = drawStartT || performance.now()
   displayP = 1
@@ -1695,15 +1704,6 @@ onBeforeUnmount(() => {
   z-index: 60;
   overflow: hidden;
   pointer-events: none;
-}
-
-/* 飞行期间隐藏真实卡片与碎片克隆里的书法字，由覆盖层代演，避免双影 */
-.hero.is-calli-flight .calligraphy-line svg {
-  visibility: hidden;
-}
-
-.shatter-layer.is-flight :deep(.animated-svg) {
-  visibility: hidden;
 }
 
 /* 入场动画滚动守卫：透明全屏层，落在 3D 转场层（9998）下方覆盖页面，拦截滚轮/触摸滚动键 */

@@ -150,8 +150,7 @@ function drawIris(ctx: Context, p: number, night: boolean) {
   ctx.fillRect(-radius, -radius, 2 * radius, 2 * radius)
 }
 
-export function drawLoop(canvas: HTMLCanvasElement, p: number) {
-  const w = canvas.clientWidth, h = canvas.clientHeight
+export function drawLoop(canvas: HTMLCanvasElement, p: number, w: number, h: number) {
   const ctx = clearLayer(canvas, w, h)
   if (!ctx) return
   ctx.save()

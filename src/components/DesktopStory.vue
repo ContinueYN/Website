@@ -72,11 +72,15 @@ let lastTime = 0
 const curtain = ref(null)
 const blackout = 0.31
 let loopP = null
+let headerEl = null
+let loopW = 0
+let loopH = 0
 const bottom = () => document.documentElement.scrollHeight - innerHeight
 const homeSide = () => loopP === null ? window.scrollY <= 1 : loopP >= blackout
 function renderLoop(p) {
   const canvas = curtain.value
   const layout = canvas.parentElement
+  const header = headerEl?.isConnected ? headerEl : (headerEl = document.querySelector('.header'))
   const wasHome = homeSide()
   loopP = p
   if (wasHome !== homeSide()) {
@@ -93,19 +97,33 @@ function renderLoop(p) {
     ? String(0.28 + 0.72 * smoothstep(range(p, 0.484, 0.634))) : ''
   const flying = range(p, 0.714, 1)
   hero.value.replayIntro(flying)
-  track.value.style.opacity = homeSide() && !flying ? '0' : ''
+  const trackOpacity = homeSide() && !flying ? '0' : ''
+  if (track.value.style.opacity !== trackOpacity) track.value.style.opacity = trackOpacity
   if (p === 0 || p === 1) {
     loopP = null
     canvas.style.display = ''
     canvas.width = 0
+    loopW = loopH = 0
     layout.inert = false
-    layout.style.removeProperty('--loop-dock')
+    if (header?.style.getPropertyValue('--loop-dock')) header.style.removeProperty('--loop-dock')
     return
   }
   if (!layout.inert) layout.inert = true
-  layout.style.setProperty('--loop-dock', String(homeSide() ? smoothstep(range(p, 0.84, 0.99)) : 1))
-  canvas.style.display = p < 0.73 ? 'block' : 'none'
-  if (p < 0.73) drawLoop(canvas, p)
+  if (header) {
+    const dock = String(homeSide() ? smoothstep(range(p, 0.84, 0.99)) : 1)
+    if (header.style.getPropertyValue('--loop-dock') !== dock) header.style.setProperty('--loop-dock', dock)
+  }
+  const showCanvas = p < 0.73
+  const display = showCanvas ? 'block' : 'none'
+  if (canvas.style.display !== display) canvas.style.display = display
+  if (showCanvas) {
+    // 画布是 fixed 铺满视口；进入循环时量一次，缩放窗口后再由 measure 清空重测。
+    if (!loopW || !loopH) {
+      loopW = canvas.clientWidth
+      loopH = canvas.clientHeight
+    }
+    if (loopW && loopH) drawLoop(canvas, p, loopW, loopH)
+  }
 }
 
 function cancelLoop() {
@@ -435,7 +453,10 @@ function measure() {
   render(progress)
   // 尺寸变化后从同一段的相对位置继续，不能沿用旧视口的像素终点。
   if (playing && animated) playCue(cues[playing.index], playing.dir, lastTime)
-  if (loopP !== null && animated) renderLoop(loopP)
+  if (loopP !== null && animated) {
+    loopW = loopH = 0
+    renderLoop(loopP)
+  }
   input.sync()
 }
 

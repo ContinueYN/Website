@@ -210,20 +210,6 @@
         letter-spacing: .19em;
       }
       #loadback #load-value { color: var(--pearl); letter-spacing: .1em; font: 15px/1.4 Georgia,serif; font-variant-numeric: tabular-nums }
-      #loadback #load-retry {
-        position: absolute;
-        left: 50%;
-        transform: translateX(-50%);
-        white-space: nowrap;
-        margin: 18px auto 0;
-        color: white;
-        border: 1px solid #b8ceff7a;
-        border-radius: 24px;
-        background: #818bc430;
-        padding: 8px 26px;
-        cursor: pointer;
-        font: inherit;
-      }
       /* 日间是一幅独立的晨景，文字、进度与插画沿用夜间布局。 */
       html:not(.dark) #loadback .nocturne, html.dark #loadback .daylight { display: none }
       html:not(.dark) #loadback {
@@ -251,7 +237,6 @@
       }
       html:not(.dark) #loadback .beam::after { background: #e66f97 }
       html:not(.dark) #loadback .beam::before { background: radial-gradient(circle,#fff 15%,#ffe9ed96 42%,transparent 70%) }
-      html:not(.dark) #loadback #load-retry { color: var(--pearl); background: #ffffffb3; border-color: #929bbe90 }
       #loadback .sun-rays { transform-origin: 228px 124px; animation: yuno-rays 65s linear infinite }
       #loadback .butterfly { transform-origin: 321px 97px; animation: yuno-hover 4.5s ease-in-out infinite }
       #loadback .wings { transform-origin: 321px 97px; animation: yuno-wings .92s ease-in-out infinite alternate }
@@ -297,8 +282,6 @@
         #loadback .moon { width: min(100vw,58vh); margin-bottom: 10px }
       }
       @media (max-height: 490px) {
-        #loadback .greeting:has(#load-retry:not([hidden])) { transform: translateY(-5vh) }
-        #loadback #load-retry { margin-top: 5px; padding: 5px 22px }
         #loadback .moon { width: min(64vh,80vw) }
         #loadback .meter { margin-top: 24px }
         #loadback #loadbacktexteng { margin-top: 2px; font-size: 14px }
@@ -488,7 +471,6 @@
         <div class="meter">
           <div class="track" role="progressbar" aria-label="页面加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="beam"></div></div>
           <div class="readout"><span id="load-stage" role="status">正在加载</span><span id="load-value" aria-hidden="true">0%</span></div>
-          <button id="load-retry" type="button" hidden>重新加载</button>
         </div>
       </div>
     </div>
@@ -501,7 +483,6 @@
         const beam = root.querySelector('.beam')
         const value = root.querySelector('#load-value')
         const stage = root.querySelector('#load-stage')
-        const retry = root.querySelector('#load-retry')
         const copy = root.querySelector('.copy')
         const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
         const started = performance.now()
@@ -592,8 +573,7 @@
           failed = true
           cancelAnimationFrame(raf)
           stopPoems()
-          report(label + '失败')
-          retry.hidden = false
+          report(label + '未能完成')
         }
         function resourceError(event) {
           const el = event.target
@@ -601,15 +581,6 @@
           if (el instanceof HTMLLinkElement && el.rel === 'stylesheet') error('加载样式')
         }
         window.addEventListener('error', resourceError, true)
-        retry.onclick = () => location.reload()
-        // 慢网时提供手动重试，绝不按超时时间跳过资源。
-        const slow = setTimeout(() => {
-          if (!window.__loadingComplete) retry.hidden = false
-        },20000)
-        window.addEventListener('loading-complete', () => {
-          clearTimeout(slow)
-          retry.hidden = true
-        }, { once:true })
         window.__siteLoader = { progress, finish, error }
 
         // 静态星尘只在尺寸变化时采样。移动的光点和流星由独立小元素合成。

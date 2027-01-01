@@ -1562,6 +1562,12 @@ const submitAction = async () => {
   letter-spacing: 0.06em;
 }
 
+/* 左侧文案区到箭头分割线为止：库默认文字中心比该区域中心偏左 3px，
+   保留原有留白和箭头位置，只把文字在分割线左侧区域居中。 */
+.btn-send > :deep(span.relative) {
+  translate: 3px 0;
+}
+
 /* ============ 竖排大标题：CON / TACT 双列阶梯错落 ============ */
 /* 竖排标题：字形由实时液体着色器直接填充，不垫背景卡片。 */
 .side-title {
